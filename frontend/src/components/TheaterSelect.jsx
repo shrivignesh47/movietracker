@@ -18,6 +18,7 @@ export default function TheaterSelect({
   cityLabel = '',
   placeholder = 'Search your theatre…',
   allowCustom = true,
+  loading = false,
 }) {
   const [query, setQuery] = useState(value || '');
   const [open, setOpen] = useState(false);
@@ -101,7 +102,7 @@ export default function TheaterSelect({
     }`;
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className={`relative ${open ? 'z-40' : ''}`}>
       <div className="relative">
         <Building2
           size={17}
@@ -145,7 +146,7 @@ export default function TheaterSelect({
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full mt-2 z-50 max-h-72 overflow-y-auto rounded-2xl border border-white/10 bg-dark-900/98 backdrop-blur-xl shadow-2xl py-2"
+          className="absolute left-0 right-0 top-full mt-2 z-50 max-h-72 overflow-y-auto rounded-2xl border border-white/15 bg-[#0f1115] shadow-2xl py-2"
         >
           {/* Always-on "all theatres" option */}
           <button
@@ -221,7 +222,14 @@ export default function TheaterSelect({
             </button>
           )}
 
-          {!matches.length && !showCustom && (
+          {loading && !matches.length && (
+            <div className="px-4 py-3 text-sm text-white/50 flex items-center gap-2">
+              <span className="w-3.5 h-3.5 border-2 border-accent-500 border-t-transparent rounded-full animate-spin shrink-0" />
+              Loading theatres{cityLabel ? ` in ${cityLabel}` : ''}…
+            </div>
+          )}
+
+          {!loading && !matches.length && !showCustom && (
             <div className="px-4 py-3 text-sm text-white/40 flex items-center gap-2">
               <MapPin size={14} /> No theatre matches. Keep typing to use your own.
             </div>

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Film, Ticket, RefreshCw, ArrowRight, Layers } from 'lucide-react';
+import { Search, Film, Ticket, RefreshCw, ArrowRight, Layers, X } from 'lucide-react';
 import { movies } from '../api';
 import { motion } from 'framer-motion';
 import CitySearch from './CitySearch';
@@ -21,23 +21,45 @@ export default function TrackerSection({ id = 'tracker' }) {
   const [touched, setTouched] = useState(false);
   const [loadNote, setLoadNote] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const movieWrapRef = useRef(null);
+  const movieInputRef = useRef(null);
+  const reqIdRef = useRef(0);
   const navigate = useNavigate();
 
-  const handleCityChange = (code, name) => {
-    setCityCode(code);
-    setCityName(name);
-    setMovieList([]);
-    setTouched(false);
+  useEffect(() => {
+    const onDoc = (e) => {
+      if (movieWrapRef.current && !movieWrapRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, []);
+
+  const goToMovie = (m) => {
+    setDropdownOpen(false);
+    setActiveIdx(-1);
+    navigate(
+      `/movies/${m.source}/${m.source_movie_id}?city_code=${cityCode}` +
+      `&slug=${encodeURIComponent(m.slug || '')}` +
+      (m.alt_movie_id
+        ? `&alt_id=${encodeURIComponent(m.alt_movie_id)}&alt_slug=${encodeURIComponent(m.alt_slug || '')}`
+        : '')
+    );
   };
 
-  const loadMovies = async () => {
-    if (!cityCode) return;
+  const fetchCityMovies = async (code, showResults = false) => {
+    if (!code) return;
+    const reqId = ++reqIdRef.current;
     setLoading(true);
-    setTouched(true);
+    if (showResults) setTouched(true);
     setLoadNote('');
     try {
       // Both platforms at once — BookMyShow and District merged, tagged per card.
-      const res = await movies('both', cityCode);
+      const res = await movies('both', code);
+      if (reqId !== reqIdRef.current) return;
       const data = res.data?.movies || res.data || [];
       setMovieList(Array.isArray(data) ? data : []);
       if (!Array.isArray(data) || data.length === 0) {
@@ -49,16 +71,47 @@ export default function TrackerSection({ id = 'tracker' }) {
         );
       }
     } catch (_) {
-      setMovieList([]);
-      setLoadNote('');
+      if (reqId === reqIdRef.current) {
+        setMovieList([]);
+        setLoadNote('');
+      }
     } finally {
+      if (reqId === reqIdRef.current) setLoading(false);
+    }
+  };
+
+  const handleCityChange = (code, name) => {
+    setCityCode(code);
+    setCityName(name);
+    setMovieList([]);
+    setTouched(false);
+    setActiveIdx(-1);
+    if (code) {
+      fetchCityMovies(code, false);
+    } else {
+      reqIdRef.current++;
       setLoading(false);
     }
   };
 
+  const loadMovies = async () => {
+    if (!cityCode) return;
+    setDropdownOpen(false);
+    if (movieList.length > 0 && !loading) {
+      setTouched(true);
+      return;
+    }
+    await fetchCityMovies(cityCode, true);
+  };
+
+  const q = query.trim().toLowerCase();
   const searched = movieList.filter((m) =>
-    m.title.toLowerCase().includes(query.trim().toLowerCase())
+    !q ||
+    m.title.toLowerCase().includes(q) ||
+    String(m.language || '').toLowerCase().includes(q) ||
+    String(m.genre || '').toLowerCase().includes(q)
   );
+  const predictions = searched.slice(0, 15);
   // "Now showing" also carries untagged movies — they aren't on any upcoming list.
   const filtered = searched.filter((m) =>
     statusFilter === 'all'
@@ -67,6 +120,26 @@ export default function TrackerSection({ id = 'tracker' }) {
         ? m.release_status === 'upcoming'
         : m.release_status !== 'upcoming'
   );
+
+  const onMovieKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setDropdownOpen(true);
+      setActiveIdx((i) => Math.min(i + 1, predictions.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (dropdownOpen && activeIdx >= 0 && predictions[activeIdx]) {
+        goToMovie(predictions[activeIdx]);
+      } else {
+        loadMovies();
+      }
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
+    }
+  };
 
   return (
     <section id={id} className="scroll-mt-24">
@@ -85,20 +158,129 @@ export default function TrackerSection({ id = 'tracker' }) {
           </div>
 
           {/* Search */}
-          <div className="flex-1">
+          <div ref={movieWrapRef} className={`flex-1 relative ${dropdownOpen ? 'z-40' : ''}`}>
             <label className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3 block">
               Movie name
             </label>
             <div className="relative">
-              <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
+              <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none z-10" />
               <input
+                ref={movieInputRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setDropdownOpen(true);
+                  setActiveIdx(-1);
+                }}
+                onFocus={() => setDropdownOpen(true)}
+                onKeyDown={onMovieKeyDown}
                 placeholder="Search movies…"
-                className="glass-input pl-11"
+                autoComplete="off"
+                role="combobox"
+                aria-expanded={dropdownOpen}
+                aria-autocomplete="list"
+                className="glass-input pl-11 pr-10"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setActiveIdx(-1);
+                    movieInputRef.current?.focus();
+                    setDropdownOpen(true);
+                  }}
+                  aria-label="Clear movie search"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white transition-colors"
+                >
+                  <X size={15} />
+                </button>
+              )}
             </div>
+
+            {dropdownOpen && (
+              <div
+                role="listbox"
+                className="absolute left-0 right-0 top-full mt-2 z-50 max-h-80 overflow-y-auto rounded-2xl border border-white/15 bg-[#0f1115] shadow-2xl py-2"
+              >
+                {!cityCode ? (
+                  <div className="px-4 py-3 text-sm text-white/50">
+                    Select a city first to see movie predictions.
+                  </div>
+                ) : loading && movieList.length === 0 ? (
+                  <div className="px-4 py-3 text-sm text-white/50 flex items-center gap-2">
+                    <RefreshCw size={14} className="animate-spin text-accent-400" />
+                    Loading movies{cityName ? ` in ${cityName}` : ''}…
+                  </div>
+                ) : predictions.length === 0 ? (
+                  <div className="px-4 py-3 text-sm text-white/40">
+                    {movieList.length > 0
+                      ? `No movies matching “${query.trim()}” in ${cityName || 'this city'}.`
+                      : loadNote || 'No movies found for this city.'}
+                  </div>
+                ) : (
+                  predictions.map((m, i) => {
+                    const isUpcoming = m.release_status === 'upcoming';
+                    const letter = (m.title || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || 'M';
+                    const sources = Array.isArray(m.sources) && m.sources.length ? m.sources : [m.source];
+                    return (
+                      <button
+                        key={m.id || m.source_movie_id || `${m.title}-${i}`}
+                        type="button"
+                        role="option"
+                        aria-selected={i === activeIdx}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => goToMovie(m)}
+                        onMouseEnter={() => setActiveIdx(i)}
+                        className={`w-full text-left px-4 py-2.5 flex items-center gap-3 transition-colors ${
+                          i === activeIdx ? 'bg-accent-500/15' : 'hover:bg-white/5'
+                        }`}
+                      >
+                        <div className="w-9 h-12 rounded-lg bg-white/5 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                          {m.poster_url ? (
+                            <img src={m.poster_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                          ) : (
+                            <span className="text-sm font-black font-display text-white/30">{letter}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold text-white truncate">
+                            {m.title}
+                          </span>
+                          <span className="block text-[11px] text-white/45 truncate">
+                            {[m.language, m.genre].filter(Boolean).join(' · ') || 'Movie'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                              isUpcoming
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                            }`}
+                          >
+                            {isUpcoming ? 'Upcoming' : 'Showing'}
+                          </span>
+                          {sources.map((s) => (
+                            <span
+                              key={s}
+                              className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                                s === 'bookmyshow'
+                                  ? 'bg-blue-500/10 text-blue-300 border-blue-400/25'
+                                  : 'bg-purple-500/10 text-purple-300 border-purple-400/25'
+                              }`}
+                            >
+                              {SOURCE_LABEL[s] || s}
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
 
           {/* Action */}

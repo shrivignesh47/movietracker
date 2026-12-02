@@ -144,7 +144,8 @@ create table if not exists public.alerts (
   status text default 'pending', -- 'pending', 'triggered', 'error'
   created_at timestamptz default now(),
   last_notified_at timestamptz,
-  last_checked_at timestamptz
+  last_checked_at timestamptz,
+  last_check_note text
 );
 
 -- Ensure columns exist if table was already created
@@ -158,6 +159,8 @@ alter table public.alerts add column if not exists last_checked_at timestamptz;
 alter table public.alerts add column if not exists language text;
 alter table public.alerts add column if not exists target_date text;
 alter table public.alerts add column if not exists alt_source_movie_id text;
+-- why the last check is still "watching" (shown on the Alerts page)
+alter table public.alerts add column if not exists last_check_note text;
 
 -- indexes for polling performance
 create index if not exists idx_alerts_active on public.alerts(is_active);

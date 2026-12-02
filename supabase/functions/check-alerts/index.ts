@@ -81,6 +81,26 @@ async function fetchBmsRegions(): Promise<BmsRegion[] | null> {
 const bmsNorm = (s: string) =>
   String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
+/** Alphanumeric-only form for venue matching (stored slugs vs display names). */
+const theaterNorm = (s: string) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * Venue matching must tolerate how the alert was stored: a slug picked from an
+ * older suggestion list ("karpagam-grandplex-sundarapuram") has to match the
+ * platform's display name ("Karpagam Grandplex, Sundarapuram"), and also the
+ * shorter form ("Karpagam Grandplex"). One-way includes can't do that.
+ */
+function theaterMatches(venueName: string, targetNorm: string): boolean {
+  const n = theaterNorm(venueName);
+  if (!n || !targetNorm) return false;
+  if (n === targetNorm) return true;
+  // Substring matching needs a real target — a stray 1–2 char query must not
+  // "match" every venue in the city.
+  if (targetNorm.length < 3) return false;
+  if (n.includes(targetNorm)) return true;
+  return targetNorm.includes(n) && n.length >= 5;
+}
+
 function bmsCommonPrefix(a: string, b: string): number {
   const n = Math.min(a.length, b.length);
   let i = 0;
@@ -297,15 +317,19 @@ async function checkBookMyShow(alert: any) {
   let et = String(alert.source_movie_id ?? "").trim().toUpperCase();
   if (!/^ET\d+$/.test(et)) et = "";
   let slug = String(alert.slug ?? "").trim();
+  const neededResolve = !et || !slug;
 
-  if (!et || !slug) {
+  if (neededResolve) {
     const found = await bmsResolveMovie(region, et || null, alert.movie_title);
     if (!found) return { open: false, note: "movie not found in BMS listing" };
     et = found.et;
     slug = found.slug;
   }
+  // Only propagated once a movie page actually loads with these ids, so a bad
+  // resolve can never be persisted and replayed every minute.
+  const resolved = neededResolve && et && slug ? { resolvedEt: et, resolvedSlug: slug } : {};
 
-  const target = String(alert.theater_name ?? "").trim().toLowerCase();
+  const target = theaterNorm(String(alert.theater_name ?? ""));
   const language = String(alert.language ?? "").trim() || null;
   const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(alert.target_date ?? ""))
     ? String(alert.target_date).replace(/-/g, "")
@@ -341,13 +365,13 @@ async function checkBookMyShow(alert: any) {
     if (!firstVenueName) firstVenueName = venues[0].name;
 
     if (!target) {
-      return { open: true, theaterName: venues[0].name, bookableUrl };
+      return { open: true, theaterName: venues[0].name, bookableUrl, ...resolved };
     }
-    const match = venues.find((v) => v.name.toLowerCase().includes(target));
-    if (match) return { open: true, theaterName: match.name, bookableUrl };
+    const match = venues.find((v) => theaterMatches(v.name, target));
+    if (match) return { open: true, theaterName: match.name, bookableUrl, ...resolved };
   }
 
-  return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet" };
+  return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet", ...resolved };
 }
 
 // ---------------------------------------------------------------------------
@@ -398,7 +422,7 @@ async function checkDistrict(alert: any) {
     ];
     if (!cinemas.length) return { open: false, note: "no cinemas listed" };
 
-    const target = String(alert.theater_name ?? "").trim().toLowerCase();
+    const target = theaterNorm(String(alert.theater_name ?? ""));
     const language = String(alert.language ?? "").trim().toLowerCase();
 
     // session.mcd → language title, from District's Language filter bucket
@@ -427,7 +451,7 @@ async function checkDistrict(alert: any) {
       });
       if (!sessions.length) continue;
       if (!firstVenueName) firstVenueName = name;
-      if (!target || name.toLowerCase().includes(target)) {
+      if (!target || theaterMatches(name, target)) {
         return {
           open: true,
           theaterName: name,
@@ -519,10 +543,25 @@ serve(async (req) => {
       }
 
       const primaryIsDistrict = alert.source === "district";
-      let bookingStatus = primaryIsDistrict
+      const primaryStatus: any = primaryIsDistrict
         ? await checkDistrict(alert)
         : await checkBookMyShow(alert);
+      let bookingStatus = primaryStatus;
       let platform = primaryIsDistrict ? "District" : "BookMyShow";
+
+      // A fresh title→ET resolve succeeded (and the page loaded with it) —
+      // remember the ids so later runs skip the listing walk entirely.
+      if (
+        primaryStatus.resolvedEt &&
+        primaryStatus.resolvedSlug &&
+        (String(alert.source_movie_id ?? "") !== primaryStatus.resolvedEt ||
+          String(alert.slug ?? "") !== primaryStatus.resolvedSlug)
+      ) {
+        await supabaseAdmin
+          .from("alerts")
+          .update({ source_movie_id: primaryStatus.resolvedEt, slug: primaryStatus.resolvedSlug })
+          .eq("id", alert.id);
+      }
 
       // The alert can carry the same movie's id on the other platform —
       // bookings sometimes open there first, so check it too before giving up.
@@ -569,6 +608,7 @@ serve(async (req) => {
               status: "triggered",
               last_notified_at: nowIso,
               last_checked_at: nowIso,
+              last_check_note: null,
             })
             .eq("id", alert.id);
 
@@ -580,14 +620,22 @@ serve(async (req) => {
             notified: !!(botToken && chatId),
           });
         } else {
-          await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso }).eq("id", alert.id);
+          await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso, last_check_note: null }).eq("id", alert.id);
           results.push({ id: alert.id, movie: alert.movie_title, status: "already_triggered" });
         }
         continue;
       }
 
-      // Not open yet: keep watching, remember when we last checked.
-      await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso }).eq("id", alert.id);
+      // Not open yet: keep watching, remember when we last checked and why
+      // it's still waiting (surfaced on the Alerts page). Triggered alerts are
+      // one-shot — they never go back to "waiting", so they carry no note.
+      await supabaseAdmin
+        .from("alerts")
+        .update({
+          last_checked_at: nowIso,
+          last_check_note: alert.status === "triggered" ? null : (bookingStatus.note ?? null),
+        })
+        .eq("id", alert.id);
 
       results.push({
         id: alert.id,

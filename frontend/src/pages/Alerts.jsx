@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bell, Ticket, Trash2, Pause, Play, Plus,
-  Bot, AlertTriangle, CheckCircle, RefreshCw, Calendar, Languages
+  Bot, AlertTriangle, CheckCircle, RefreshCw, Calendar, Languages, Search
 } from 'lucide-react';
 import { alerts, telegram } from '../api';
 import AlertModal from '../components/AlertModal';
@@ -267,7 +267,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/60">
           <span>📍 {alert.city_name || alert.city_code}</span>
           <span>•</span>
-          <span>🎭 {alert.theater_name ? alert.theater_name : 'All theaters in city'}</span>
+          <span>🎭 {alert.theater_name ? prettyTheater(alert.theater_name) : 'All theaters in city'}</span>
           {alert.language && (
             <>
               <span>•</span>
@@ -293,11 +293,18 @@ function AlertCard({ alert, onToggle, onDelete }) {
             <>
               <span>•</span>
               <span className="text-[11px] text-white/40">
-                Last checked: {new Date(alert.last_checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                Checked {relTime(alert.last_checked_at)}
               </span>
             </>
           )}
         </div>
+
+        {active && !isTriggered && alert.last_check_note && (
+          <p className="mt-1.5 text-[11px] text-amber-300/85 flex items-start gap-1.5" title="The scanner ran and reported this">
+            <Search size={12} className="mt-0.5 shrink-0" />
+            <span>{friendlyNote(alert.last_check_note)}</span>
+          </p>
+        )}
       </div>
 
       <div className="flex items-center gap-2 self-end sm:self-center">
@@ -322,4 +329,43 @@ function AlertCard({ alert, onToggle, onDelete }) {
       </div>
     </motion.div>
   );
+}
+
+/** "3 min ago" style freshness — proves the every-minute scanner is alive. */
+function relTime(iso) {
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+/** Older alerts stored a slug ("karpagam-grandplex-sundarapuram") — show it readably. */
+function prettyTheater(name) {
+  if (!name.includes('-')) return name;
+  return name
+    .split('-')
+    .map((w) => (w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+    .join(' ');
+}
+
+/** Translate the scanner's raw note into something a user can act on. */
+function friendlyNote(note) {
+  const map = {
+    'movie not found in BMS listing':
+      "Not in BookMyShow's list for this city yet — we keep checking every minute.",
+    'booking not open yet': "Listed on BookMyShow, but bookings haven't opened yet.",
+    'target theater not on sale yet':
+      'Bookings are open in this city, but not at your theatre yet.',
+    'no district movie id': "We couldn't pin this movie on District yet — still checking.",
+    'no cinemas listed': 'District lists the movie, but no cinemas with shows yet.',
+    'bms page not found': "BookMyShow's page for this movie isn't live yet — still checking.",
+    'no showtimes payload': "BookMyShow hasn't published showtimes yet.",
+    'bms regions unavailable': 'BookMyShow is unreachable right now — retrying next minute.',
+    'bms does not cover': 'BookMyShow does not operate in this city.',
+  };
+  for (const [k, v] of Object.entries(map)) {
+    if (note.startsWith(k)) return v;
+  }
+  return `Last check: ${note}`;
 }

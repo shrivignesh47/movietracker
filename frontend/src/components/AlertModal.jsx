@@ -1,14 +1,23 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X, Bell, Calendar, Send, CheckCircle, RefreshCw,
-  ExternalLink, Sparkles, Bot
+  ExternalLink, Sparkles, Bot, Film
 } from 'lucide-react';
-import { alerts, telegram } from '../api';
+import { alerts, telegram, movies as fetchCityMovies, theaters as fetchTheaters } from '../api';
 import TheaterSelect from './TheaterSelect';
 import CitySearch from './CitySearch';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
+
+const cityMoviesCache = new Map();
+const cityTheatersCache = new Map();
+
+const normTitle = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Platforms a merged movie entry is actually listed on. */
+const moviePlatforms = (m) =>
+  Array.isArray(m?.sources) && m.sources.length ? m.sources : [m?.source].filter(Boolean);
 
 /**
  * Structured alert flow: pick theatre → pick date → connect Telegram →
@@ -28,10 +37,17 @@ export default function AlertModal({
   const navigate = useNavigate();
 
   const [movieTitle, setMovieTitle] = useState('');
+  const [selectedMovieMeta, setSelectedMovieMeta] = useState(null);
+  const [cityMovies, setCityMovies] = useState([]);
+  const [movieOpen, setMovieOpen] = useState(false);
+  const [movieActive, setMovieActive] = useState(-1);
+  const movieWrapRef = useRef(null);
   const [source, setSource] = useState('bookmyshow');
   const [cityCode, setCityCode] = useState('');
   const [cityName, setCityName] = useState('');
   const [theater, setTheater] = useState('');
+  const [fetchedSuggestions, setFetchedSuggestions] = useState([]);
+  const [loadingTheaters, setLoadingTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -43,10 +59,14 @@ export default function AlertModal({
   useEffect(() => {
     if (!open) return;
     setMovieTitle(initial.movieTitle || '');
+    setSelectedMovieMeta(null);
+    setMovieOpen(false);
+    setMovieActive(-1);
     setSource(initial.source || 'bookmyshow');
     setCityCode(initial.cityCode || '');
     setCityName(initial.cityName || '');
     setTheater(initial.theater || '');
+    setFetchedSuggestions([]);
     setTargetDate(initial.targetDate || '');
     setSaved(false);
     setOtp(null);
@@ -56,10 +76,162 @@ export default function AlertModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  useEffect(() => {
+    const onDoc = (e) => {
+      if (movieWrapRef.current && !movieWrapRef.current.contains(e.target)) setMovieOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, []);
+
   const connected = !!tgStatus?.connected;
   const botName = tgStatus?.bot_username || 'Theatre_Movie_tracker_bot';
-  const suggestions = Array.isArray(initial.suggestions) ? initial.suggestions : [];
+  const initialSuggestions = Array.isArray(initial.suggestions) ? initial.suggestions : [];
+  const suggestions = initialSuggestions.length > 0 ? initialSuggestions : fetchedSuggestions;
   const showDates = Array.isArray(initial.showDates) ? initial.showDates : [];
+
+  // Selecting a movie from the list: commit it, and if it's only listed on
+  // one platform, watch it there — an alert against a platform that doesn't
+  // list the movie could never fire.
+  const pickMovieFromList = (m) => {
+    setMovieTitle(m.title);
+    setSelectedMovieMeta(m);
+    setMovieOpen(false);
+    setMovieActive(-1);
+    const srcs = moviePlatforms(m);
+    if (srcs.length === 1 && srcs[0] !== source) setSource(srcs[0]);
+  };
+
+  // Load city movies + city theatres whenever cityCode/source changes and we don't already have suggestions.
+  useEffect(() => {
+    if (!open || !cityCode) {
+      setCityMovies([]);
+      setFetchedSuggestions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const loadCityData = async () => {
+      let list = cityMoviesCache.get(cityCode);
+      if (!list) {
+        try {
+          const res = await fetchCityMovies('both', cityCode);
+          list = Array.isArray(res.data?.movies) ? res.data.movies : [];
+          if (list.length) cityMoviesCache.set(cityCode, list);
+        } catch {
+          list = [];
+        }
+      }
+      if (cancelled) return;
+      setCityMovies(list);
+
+      if (initialSuggestions.length > 0) return;
+
+      const cacheKey = `${source}:${cityCode}`;
+      const cachedTheaters = cityTheatersCache.get(cacheKey);
+      if (cachedTheaters) {
+        setFetchedSuggestions(cachedTheaters);
+        return;
+      }
+
+      // The platforms have no city-wide theatre list — but every currently
+      // showing movie carries its city's venues, so borrow one to discover
+      // real theatres before the user even types a title.
+      const supports = (m) =>
+        source === 'bookmyshow'
+          ? m.source === 'bookmyshow'
+          : m.source === 'district' || (m.source === 'bookmyshow' && m.alt_movie_id);
+      const candidate =
+        list.find((m) => supports(m) && m.release_status !== 'upcoming' && m.source_movie_id) ||
+        list.find((m) => supports(m) && m.is_bookable && m.source_movie_id) ||
+        list.find((m) => supports(m) && m.source_movie_id);
+
+      if (!candidate) {
+        setFetchedSuggestions([]);
+        return;
+      }
+
+      setLoadingTheaters(true);
+      try {
+        const useAlt = candidate.source !== source && candidate.alt_movie_id;
+        const mId = useAlt ? candidate.alt_movie_id : candidate.source_movie_id;
+        const mSlug = useAlt ? candidate.alt_slug : candidate.slug;
+        const res = await fetchTheaters(source, mId, cityCode, {
+          slug: mSlug || null,
+          altId: useAlt ? candidate.source_movie_id : candidate.alt_movie_id || null,
+          altSlug: useAlt ? candidate.slug : candidate.alt_slug || null,
+        });
+        if (cancelled) return;
+        const sugg = Array.isArray(res.data?.suggestions) && res.data.suggestions.length
+          ? res.data.suggestions
+          : (res.data?.theaters || []).map((t) => ({
+              id: t.id,
+              name: t.name,
+              address: t.address,
+              chain: t.chain,
+              distance: t.distance,
+            }));
+        if (sugg.length) cityTheatersCache.set(cacheKey, sugg);
+        setFetchedSuggestions(sugg);
+      } catch {
+        if (!cancelled) setFetchedSuggestions([]);
+      } finally {
+        if (!cancelled) setLoadingTheaters(false);
+      }
+    };
+
+    loadCityData();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, cityCode, source]);
+
+  // A movie picked from the list gets its own venue list (its theatres can be
+  // a subset of the city's) — refetch suggestions for that exact movie.
+  useEffect(() => {
+    if (!open || !selectedMovieMeta || !cityCode) return;
+    if (initialSuggestions.length > 0) return; // movie page already carries real ones
+    const m = selectedMovieMeta;
+    const metaIsBms = m.source === 'bookmyshow';
+    const wantBms = source === 'bookmyshow';
+    let mId;
+    let mSlug;
+    let altId = null;
+    let altSlug = null;
+    if (wantBms === metaIsBms) {
+      mId = m.source_movie_id;
+      mSlug = m.slug || null;
+      altId = m.alt_movie_id || null;
+      altSlug = m.alt_slug || null;
+    } else {
+      // selected platform is the "other" one for this entry → use its folded ids
+      mId = m.alt_movie_id || null;
+      mSlug = m.alt_slug || null;
+      altId = m.source_movie_id || null;
+      altSlug = m.slug || null;
+    }
+    if (!mId) return;
+
+    let cancelled = false;
+    setLoadingTheaters(true);
+    (async () => {
+      try {
+        const res = await fetchTheaters(source, mId, cityCode, {
+          slug: mSlug,
+          altId,
+          altSlug,
+        });
+        if (cancelled) return;
+        const sugg = Array.isArray(res.data?.suggestions) ? res.data.suggestions : [];
+        setFetchedSuggestions(sugg);
+      } catch {
+        if (!cancelled) setFetchedSuggestions([]);
+      } finally {
+        if (!cancelled) setLoadingTheaters(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, selectedMovieMeta, source, cityCode]);
 
   // While an OTP is on screen, listen for the bot linking the account.
   useEffect(() => {
@@ -118,18 +290,43 @@ export default function AlertModal({
       toast.error('Connect Telegram first — that is where the alert is delivered.');
       return;
     }
+    // Resolve the movie's ids for the selected platform: picked from the list
+    // → its folded ids; untouched title from the movie page → original ids.
+    // (Never reuse the movie page's ids after the title was edited away.)
+    const sameAsInitial = normTitle(movieTitle) === normTitle(initial.movieTitle || '');
+    const meta = selectedMovieMeta;
+    let primaryId = null;
+    let primarySlug = null;
+    let altId = null;
+    if (meta) {
+      const metaIsBms = meta.source === 'bookmyshow';
+      const wantBms = source === 'bookmyshow';
+      if (metaIsBms === wantBms) {
+        primaryId = meta.source_movie_id || null;
+        primarySlug = meta.slug || null;
+        altId = meta.alt_movie_id || null;
+      } else {
+        primaryId = meta.alt_movie_id || null;
+        primarySlug = meta.alt_slug || null;
+        altId = meta.source_movie_id || null;
+      }
+    } else if (sameAsInitial && source === (initial.source || 'bookmyshow')) {
+      primaryId = initial.sourceMovieId || null;
+      primarySlug = initial.slug || null;
+      altId = initial.altSourceMovieId || null;
+    }
     setSaving(true);
     try {
       const { error } = await alerts.create({
         movie_title: movieTitle.trim(),
         source,
-        source_movie_id: initial.sourceMovieId || null,
-        slug: initial.slug || null,
-        alt_source_movie_id: initial.altSourceMovieId || null,
+        source_movie_id: primaryId,
+        slug: primarySlug,
+        alt_source_movie_id: altId,
         city_code: cityCode || initial.cityCode || 'hyderabad',
         city_name: cityName || initial.cityName || null,
         theater_name: theater.trim() || null,
-        language: initial.language || null,
+        language: meta?.language || (sameAsInitial ? initial.language : null) || null,
         target_date: targetDate || null,
         is_active: true,
         status: 'pending',
@@ -250,15 +447,97 @@ export default function AlertModal({
                 </div>
 
                 {/* 1 — Movie */}
-                <div>
+                <div ref={movieWrapRef} className={`relative ${movieOpen ? 'z-40' : ''}`}>
                   {stepLabel(1, 'Movie')}
                   <input
                     type="text"
                     value={movieTitle}
-                    onChange={(e) => setMovieTitle(e.target.value)}
+                    onChange={(e) => {
+                      setMovieTitle(e.target.value);
+                      if (selectedMovieMeta) {
+                        setSelectedMovieMeta(null);
+                        // back to the city-wide theatre list
+                        const cached = cityTheatersCache.get(`${source}:${cityCode}`);
+                        if (cached?.length) setFetchedSuggestions(cached);
+                      }
+                      if (showCity && cityCode) {
+                        setMovieOpen(true);
+                        setMovieActive(-1);
+                      }
+                    }}
+                    onFocus={() => {
+                      if (showCity && cityCode && cityMovies.length > 0) setMovieOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!movieOpen) return;
+                      const list = cityMovies
+                        .filter((m) => m.title.toLowerCase().includes(movieTitle.trim().toLowerCase()))
+                        .slice(0, 10);
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setMovieActive((i) => Math.min(i + 1, list.length - 1));
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setMovieActive((i) => Math.max(i - 1, 0));
+                      } else if (e.key === 'Enter' && movieActive >= 0 && list[movieActive]) {
+                        e.preventDefault();
+                        pickMovieFromList(list[movieActive]);
+                      } else if (e.key === 'Escape') {
+                        setMovieOpen(false);
+                      }
+                    }}
                     placeholder="e.g. Avengers: Doomsday"
                     className="glass-input text-sm py-3.5"
+                    autoComplete="off"
                   />
+                  {showCity && movieOpen && cityCode && (() => {
+                    const q = movieTitle.trim().toLowerCase();
+                    const matches = cityMovies
+                      .filter((m) => !q || m.title.toLowerCase().includes(q))
+                      .slice(0, 10);
+                    if (!matches.length) return null;
+                    return (
+                      <div
+                        role="listbox"
+                        className="absolute left-0 right-0 top-full mt-2 z-50 max-h-64 overflow-y-auto rounded-2xl border border-white/15 bg-[#0f1115] shadow-2xl py-2"
+                      >
+                        {matches.map((m, i) => {
+                          const isUpcoming = m.release_status === 'upcoming';
+                          return (
+                            <button
+                              key={m.source_movie_id || m.title + i}
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => pickMovieFromList(m)}
+                              onMouseEnter={() => setMovieActive(i)}
+                              className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                                i === movieActive ? 'bg-accent-500/15' : 'hover:bg-white/5'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Film size={14} className="text-white/40 shrink-0" />
+                                <div className="min-w-0">
+                                  <span className="block text-sm font-semibold text-white truncate">{m.title}</span>
+                                  {m.language && (
+                                    <span className="block text-[11px] text-white/40 truncate">{m.language}</span>
+                                  )}
+                                </div>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border shrink-0 ${
+                                  isUpcoming
+                                    ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                                }`}
+                              >
+                                {isUpcoming ? 'Upcoming' : 'Showing'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* City + platform (custom alerts only) */}
@@ -300,12 +579,15 @@ export default function AlertModal({
                     value={theater}
                     onChange={setTheater}
                     cityLabel={cityLabel}
+                    loading={loadingTheaters}
                     placeholder={suggestions.length ? 'Search your theatre…' : 'Theatre name (e.g. Cinepolis)…'}
                   />
                   <p className="text-[11px] text-white/40 mt-1.5">
-                    {suggestions.length
-                      ? `${suggestions.length} theatre${suggestions.length !== 1 ? 's' : ''} found for this movie — pick yours, or leave blank to watch every theatre.`
-                      : 'Leave blank to get notified as soon as ANY theatre opens booking.'}
+                    {loadingTheaters
+                      ? `Finding theatres in ${cityLabel || 'your city'}…`
+                      : suggestions.length
+                        ? `${suggestions.length} theatre${suggestions.length !== 1 ? 's' : ''} found${cityLabel ? ` in ${cityLabel}` : ''} — pick yours, or leave blank to watch every theatre.`
+                        : 'Leave blank to get notified as soon as ANY theatre opens booking.'}
                   </p>
                 </div>
 

@@ -14,8 +14,10 @@ Telegram within ~60 seconds.
   badge, with All / Now showing / Upcoming filter pills. No manual toggle.
 - **Language picker** — multi-language movies (Ramayana → Telugu / Hindi) ask
   which language you want before showing showtimes.
-- **Suggested theatres** — the alert flow suggests the real theatres we know for
-  that movie + city (a dropdown), then the show date, then Telegram.
+- **Suggested theatres** — the alert flow suggests real theatres two ways: the
+  city's known venues load as soon as you pick a city, then narrow to the exact
+  movie's venues the moment you pick a title (with a live movie autocomplete).
+  Then show date, then Telegram.
 - **Structured confirm flow** — theatre → date → connect Telegram →
   *"We'll check it for you"*, and the scanner pings you the minute it opens.
 
@@ -305,8 +307,10 @@ bot (`/disconnect`).
    (or **“BookMyShow Rate-Limited — Retry Soon”** when BMS throttles us), or a
    **“Missing your theatre? … Click here to set an alert”** panel when the
    movie has no live shows in that city yet.
-2. The structured modal walks you through it: **movie → theatre (suggested
-   dropdown of every theatre we know for that movie/city) → show date (chips
+2. The structured modal walks you through it: **movie (autocomplete over the
+   city's real listings — picking one pins its `ET…`/`MV…` ids and auto-selects
+   the platform that lists it) → theatre (suggested dropdown: every theatre we
+   know for that city, narrowed to the chosen movie) → show date (chips
    or free date) → Telegram OTP gate → “We'll check it for you”**.
    Multi-language movies also pin a `language` (Telugu vs Hindi).
 3. The `alerts` row lands with `status='pending'`, `is_active=true`,
@@ -320,7 +324,10 @@ bot (`/disconnect`).
      often open for a *future* date while today has no shows,
    - parses venue cards → `{name, sessions}`, filtered by `language`
      (format string `Hindi • 2D | BARCO…` → first segment),
-   - matches the target theater by name,
+   - matches the target theater by **normalized name** (alnum-only, both
+     directions — so a stored slug like `karpagam-grandplex-sundarapuram`
+     matches the display name `Karpagam Grandplex, Sundarapuram`; a resolved
+     `ET…`/slug is written back to the row so later runs skip the listing walk),
    - **checks the alt platform too** (`alt_source_movie_id`) before giving up —
      bookings often open on District before BMS, or vice versa.
 5. The moment a matching venue has sessions:
@@ -328,15 +335,18 @@ bot (`/disconnect`).
    - sets `status='triggered'`, `last_notified_at=now()`,
    - **one notification per alert** — reruns return `already_triggered`
      (no spam).
-6. If not open yet → `status='watching'` with a note such as
-   `target theater not on sale yet`, and only `last_checked_at` updates.
+6. If not open yet → `status='watching'`, `last_checked_at` updates and the
+   scanner's reason lands in `last_check_note` (e.g. `target theater not on
+   sale yet`, `movie not found in BMS listing`) — the Alerts page translates it
+   to a plain-English line under each alert, next to a relative
+   *"Checked 2 min ago"* timestamp, so a waiting alert always explains itself.
 
 **Three alert flavors:**
 
 | Kind | `theater_name` | Triggers when |
 |---|---|---|
 | Movie-level | `NULL` | *any* theater in the city has sessions |
-| Theater-level | e.g. `Cinepolis` | that specific theater (name substring match) has sessions |
+| Theater-level | e.g. `Cinepolis` | that specific theater (normalized name match — display names and stored slugs both work) has sessions |
 | Language/date-scoped | either | additionally filtered by `language` and/or `target_date` |
 
 **Chat id resolution order:** `alerts.telegram_chat_id` → `profiles` →

@@ -116,7 +116,7 @@ export default function Layout() {
         <motion.div
           initial={{ opacity: 0, x: '100%' }}
           animate={{ opacity: 1, x: 0 }}
-          className="fixed inset-0 z-60 bg-dark-950/97 backdrop-blur-sm flex flex-col md:hidden"
+          className="fixed inset-0 z-[60] bg-dark-950/95 backdrop-blur-sm flex flex-col md:hidden"
         >
           <div className="p-4 border-b border-white/10 flex items-center justify-between">
             <span className="font-bold text-lg font-display">Menu</span>

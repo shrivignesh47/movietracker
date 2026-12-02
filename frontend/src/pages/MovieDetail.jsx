@@ -13,6 +13,135 @@ import { motion } from 'framer-motion';
 const prettyCity = (code) =>
   code ? code.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : '';
 
+const normTheaterName = (s) =>
+  String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+const PLATFORM_LABEL = { bookmyshow: 'BookMyShow', district: 'District' };
+const PLATFORM_SHORT = { bookmyshow: 'BMS', district: 'District' };
+
+function mergePlatformPayloads(entries) {
+  const valid = entries.filter((e) => e.data && (e.data.movie || (e.data.theaters || []).length));
+  if (!valid.length) {
+    const first = entries[0]?.data || {};
+    return {
+      movie: null,
+      theaters: [],
+      suggestions: [],
+      languages: [],
+      showDates: [],
+      blocked: entries.some((e) => e.data?.blocked),
+      notListed: entries.every((e) => e.data?.notListed !== false),
+      note: first.note || '',
+      stats: { cinemaCount: 0, sessionCount: 0 },
+      sourcesUsed: [],
+      bookingLinks: [],
+      date: first.date || null,
+    };
+  }
+
+  // Merge movie metadata
+  let mergedMovie = null;
+  const bookingLinks = [];
+  const sourcesWithShows = [];
+  const sourcesWithMovie = [];
+
+  for (const { source, data } of valid) {
+    if (data.movie) {
+      sourcesWithMovie.push(source);
+      if (!mergedMovie) {
+        mergedMovie = { ...data.movie };
+      } else {
+        mergedMovie = {
+          ...mergedMovie,
+          poster_url: mergedMovie.poster_url || data.movie.poster_url,
+          language: mergedMovie.language || data.movie.language,
+          genre: mergedMovie.genre || data.movie.genre,
+          duration: mergedMovie.duration || data.movie.duration,
+          censor: mergedMovie.censor || data.movie.censor,
+          release_date: mergedMovie.release_date || data.movie.release_date,
+        };
+      }
+      if (data.movie.bookable_url) {
+        bookingLinks.push({
+          source,
+          label: PLATFORM_LABEL[source] || source,
+          url: data.movie.bookable_url,
+        });
+      }
+    }
+    if ((data.theaters || []).length > 0) {
+      sourcesWithShows.push(source);
+    }
+  }
+
+  // Merge theaters by normalized name
+  const theaterMap = new Map();
+  const mergedTheaters = [];
+  for (const { source, data } of valid) {
+    for (const t of data.theaters || []) {
+      const key = normTheaterName(t.name) || `${source}:${t.id}`;
+      const taggedSessions = (t.sessions || []).map((s) => ({ ...s, platform: source }));
+      const existing = theaterMap.get(key);
+      if (existing) {
+        if (!existing.sources.includes(source)) existing.sources.push(source);
+        existing.sessions.push(...taggedSessions);
+        if (!existing.address && t.address) existing.address = t.address;
+        if (!existing.chain && t.chain) existing.chain = t.chain;
+        if (existing.distance == null && t.distance != null) existing.distance = t.distance;
+      } else {
+        const entry = {
+          ...t,
+          sources: [source],
+          sessions: taggedSessions,
+        };
+        theaterMap.set(key, entry);
+        mergedTheaters.push(entry);
+      }
+    }
+  }
+
+  // Merge suggestions by normalized name
+  const suggMap = new Map();
+  for (const { data } of valid) {
+    for (const s of data.suggestions || []) {
+      const key = normTheaterName(s.name);
+      if (key && !suggMap.has(key)) suggMap.set(key, s);
+    }
+  }
+
+  const showDates = [...new Set(valid.flatMap((e) => e.data.showDates || []))].sort();
+  const langMap = new Map();
+  for (const { data } of valid) {
+    for (const l of data.languages || []) {
+      const k = String(l).trim().toLowerCase();
+      if (k && !langMap.has(k)) langMap.set(k, l);
+    }
+  }
+
+  const activeSources = sourcesWithShows.length ? sourcesWithShows : sourcesWithMovie;
+  const note = mergedTheaters.length
+    ? ''
+    : valid.map((e) => e.data.note).find(Boolean) || '';
+
+  return {
+    movie: mergedMovie,
+    theaters: mergedTheaters,
+    suggestions: [...suggMap.values()],
+    languages: [...langMap.values()],
+    showDates,
+    blocked: entries.every((e) => e.data?.blocked),
+    notListed: false,
+    note,
+    stats: {
+      cinemaCount: mergedTheaters.length,
+      sessionCount: mergedTheaters.reduce((n, t) => n + (t.sessions?.length || 0), 0),
+    },
+    sourcesUsed: activeSources,
+    bookingLinks,
+    date: valid.map((e) => e.data.date).find(Boolean) || null,
+  };
+}
+
 export default function MovieDetail() {
   const { source, movieId } = useParams();
   const [searchParams] = useSearchParams();
@@ -33,7 +162,8 @@ export default function MovieDetail() {
   const [notListed, setNotListed] = useState(false);
   const [note, setNote] = useState('');
   const [stats, setStats] = useState(null);
-  const [sourceUsed, setSourceUsed] = useState(source);
+  const [sourcesUsed, setSourcesUsed] = useState([source]);
+  const [bookingLinks, setBookingLinks] = useState([]);
   const [selectedTheater, setSelectedTheater] = useState('');
   const [theaterQuery, setTheaterQuery] = useState('');
   const [language, setLanguage] = useState('');
@@ -50,29 +180,62 @@ export default function MovieDetail() {
   // Language lives in a ref so changing it never re-creates loadMovie
   // (which would otherwise loop through the effect below).
   const langRef = useRef('');
+  // Cache per-platform responses so switching languages never re-fetches BMS
+  // (avoids BMS Cloudflare rate-limits wiping out already-loaded shows).
+  const bmsCacheRef = useRef(new Map());
+  const districtCacheRef = useRef(new Map());
 
   const loadMovie = useCallback(async (date) => {
     setLoading(true);
     try {
-      const res = await theaters(source, movieId, cityCode, {
-        date: date || null,
-        slug,
-        language: langRef.current || null,
-        altId,
-        altSlug,
-      });
-      const data = res.data || {};
-      setMovie(data.movie || null);
-      setTheaterList(data.theaters || []);
-      setSuggestions(data.suggestions || []);
-      setLanguages(data.languages || []);
-      setShowDates(data.showDates || []);
-      setBlocked(!!data.blocked);
-      setNotListed(!!data.notListed);
-      setNote(data.note || '');
-      setStats(data.stats || null);
-      setSourceUsed(data.source_used || source);
-      if (data.date && !date) setActiveDate(data.date);
+      const altSource = source === 'bookmyshow' ? 'district' : 'bookmyshow';
+      const reqLang = langRef.current || null;
+      const dateKey = date || '__default__';
+
+      const fetchPlatform = async (src, id, s) => {
+        if (src === 'bookmyshow') {
+          const cached = bmsCacheRef.current.get(dateKey);
+          if (cached && ((cached.theaters || []).length > 0 || cached.movie)) {
+            return { source: src, data: cached };
+          }
+          const r = await theaters(src, id, cityCode, { date: date || null, slug: s || null, language: null });
+          const d = r.data || {};
+          if ((d.theaters || []).length > 0 || (d.movie && !d.blocked)) {
+            bmsCacheRef.current.set(dateKey, d);
+          }
+          return { source: src, data: d };
+        }
+        const dKey = `${dateKey}:${reqLang || ''}`;
+        const cached = districtCacheRef.current.get(dKey);
+        if (cached) return { source: src, data: cached };
+        const r = await theaters(src, id, cityCode, { date: date || null, slug: s || null, language: reqLang });
+        const d = r.data || {};
+        if (!d.blocked) districtCacheRef.current.set(dKey, d);
+        return { source: src, data: d };
+      };
+
+      const calls = [fetchPlatform(source, movieId, slug)];
+      if (altId) {
+        calls.push(
+          fetchPlatform(altSource, altId, altSlug).catch(() => ({ source: altSource, data: null }))
+        );
+      }
+
+      const settled = await Promise.all(calls);
+      const merged = mergePlatformPayloads(settled);
+
+      setMovie(merged.movie);
+      setTheaterList(merged.theaters);
+      setSuggestions(merged.suggestions);
+      setLanguages(merged.languages);
+      setShowDates(merged.showDates);
+      setBlocked(merged.blocked);
+      setNotListed(merged.notListed);
+      setNote(merged.note);
+      setStats(merged.stats);
+      setSourcesUsed(merged.sourcesUsed.length ? merged.sourcesUsed : [source]);
+      setBookingLinks(merged.bookingLinks);
+      if (merged.date && !date) setActiveDate(merged.date);
       if (date) setActiveDate(date);
     } catch (err) {
       toast.error('Failed to load showtimes');
@@ -94,14 +257,16 @@ export default function MovieDetail() {
     langRef.current = lang;
     setLanguage(lang);
     setLangPicked(true);
-    loadMovie(activeDate || null);
+    if (source === 'district' || altId) {
+      loadMovie(activeDate || null);
+    }
   };
 
   const cityLabel = prettyCity(cityCode);
 
   // Which ids the alert should watch: the platform that actually answered,
   // plus the other platform's id so openings on either side are caught.
-  const alertSource = sourceUsed || source;
+  const alertSource = sourcesUsed[0] || source;
   const alertMovieId = movie?.source_movie_id || movieId;
   const alertAltId = alertMovieId && alertMovieId !== movieId ? movieId : (altId || null);
 
@@ -211,16 +376,32 @@ export default function MovieDetail() {
     );
   }
 
-  const totalSessions = theaterList.reduce((n, t) => n + (t.sessions?.length || 0), 0);
   const needsLanguageChoice = languages.length > 1 && !language && !langPicked;
-  const platformLabel = sourceUsed === 'district' ? 'District' : 'BookMyShow';
+  const platformLabel = sourcesUsed
+    .map((s) => PLATFORM_LABEL[s] || s)
+    .join(' + ');
 
   const query = theaterQuery.trim().toLowerCase();
-  const visibleTheaters = theaterList.filter((t) => {
+  const langLower = language.trim().toLowerCase();
+  const langFilteredTheaters = !langLower
+    ? theaterList
+    : theaterList
+        .map((t) => ({
+          ...t,
+          sessions: (t.sessions || []).filter((s) => {
+            if (s.language) return s.language.toLowerCase() === langLower;
+            // District sessions don't carry s.language; they are filtered server-side
+            return s.platform === 'district';
+          }),
+        }))
+        .filter((t) => t.sessions.length > 0);
+
+  const visibleTheaters = langFilteredTheaters.filter((t) => {
     if (selectedTheater) return t.name === selectedTheater;
     if (query) return t.name.toLowerCase().includes(query) || String(t.chain || '').toLowerCase().includes(query);
     return true;
   });
+  const totalSessions = visibleTheaters.reduce((n, t) => n + (t.sessions?.length || 0), 0);
 
   return (
     <div className="space-y-8 pb-10">
@@ -293,8 +474,20 @@ export default function MovieDetail() {
                   )}
                 </div>
               </div>
-              <div className="flex gap-3">
-                {movie.bookable_url && (
+              <div className="flex flex-wrap gap-3">
+                {bookingLinks.length > 0 ? (
+                  bookingLinks.map((b) => (
+                    <a
+                      key={b.source}
+                      href={b.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-primary flex-1 lg:flex-none justify-center text-sm px-5 py-3"
+                    >
+                      <Ticket size={17} /> Book on {b.label} <ExternalLink size={14} />
+                    </a>
+                  ))
+                ) : movie.bookable_url ? (
                   <a
                     href={movie.bookable_url}
                     target="_blank"
@@ -303,7 +496,7 @@ export default function MovieDetail() {
                   >
                     <Ticket size={18} /> Book now <ExternalLink size={14} />
                   </a>
-                )}
+                ) : null}
               </div>
             </div>
           </div>
@@ -339,7 +532,7 @@ export default function MovieDetail() {
             ))}
           </div>
           <button
-            onClick={() => { setLangPicked(true); loadMovie(); }}
+            onClick={() => { setLangPicked(true); }}
             className="text-xs text-white/40 hover:text-white transition-colors underline underline-offset-4"
           >
             Show all languages
@@ -355,7 +548,7 @@ export default function MovieDetail() {
               </label>
               <div className="flex flex-wrap gap-2.5">
                 <button
-                  onClick={() => { langRef.current = ''; setLanguage(''); setLangPicked(true); loadMovie(activeDate || null); }}
+                  onClick={() => pickLanguage('')}
                   className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-all ${
                     !language
                       ? 'bg-gradient-to-r from-accent-500 to-cinema-600 text-white border-transparent shadow-neon'
@@ -537,6 +730,18 @@ function TheaterCard({ theater }) {
             {theater.chain && (
               <span className="badge bg-white/5 text-white/50 border-white/10">{theater.chain}</span>
             )}
+            {(theater.sources || []).map((src) => (
+              <span
+                key={src}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                  src === 'bookmyshow'
+                    ? 'bg-blue-500/10 text-blue-300 border-blue-400/30'
+                    : 'bg-purple-500/10 text-purple-300 border-purple-400/30'
+                }`}
+              >
+                {PLATFORM_SHORT[src] || src}
+              </span>
+            ))}
           </div>
           {theater.address && (
             <p className="text-xs text-white/40 mt-1 flex items-start gap-1">
@@ -583,6 +788,15 @@ function TheaterCard({ theater }) {
                 )}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/45">
+                {s.platform && (
+                  <span
+                    className={`font-bold uppercase ${
+                      s.platform === 'bookmyshow' ? 'text-blue-300' : 'text-purple-300'
+                    }`}
+                  >
+                    {PLATFORM_SHORT[s.platform] || s.platform}
+                  </span>
+                )}
                 {s.price != null && <span className="text-accent-400 font-bold">₹{s.price}+</span>}
                 {s.language && <span className="truncate font-semibold">{s.language}</span>}
                 {s.format && <span className="truncate">{s.format}</span>}

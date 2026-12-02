@@ -102,7 +102,7 @@ export default function CitySearch({ source, value, onChange, placeholder = 'Sea
   const showList = open && (results.length > 0 || loading);
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className={`relative ${showList ? 'z-40' : ''}`}>
       <MapPin
         size={18}
         className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none z-10"
@@ -145,7 +145,7 @@ export default function CitySearch({ source, value, onChange, placeholder = 'Sea
       {showList && (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-full mt-2 z-50 max-h-72 overflow-y-auto rounded-2xl border border-white/10 bg-dark-900/95 backdrop-blur-xl shadow-2xl py-2"
+          className="absolute left-0 right-0 top-full mt-2 z-50 max-h-72 overflow-y-auto rounded-2xl border border-white/15 bg-[#0f1115] shadow-2xl py-2"
         >
           {loading && results.length === 0 && (
             <div className="px-4 py-3 text-sm text-white/40 flex items-center gap-2">

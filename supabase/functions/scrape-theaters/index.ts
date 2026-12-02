@@ -74,7 +74,7 @@ const titleCase = (s: string) =>
 // ---------------------------------------------------------------------------
 
 /** One showtime call. 204 / empty body = not open for that date. */
-async function fetchShowtimes(contentId: string, cityKey: string, date: string) {
+async function fetchShowtimes(contentId: string, cityKey: string, date: string, movieCode = "") {
   // lat/lng are cosmetic (city_key alone decides which cinemas come back —
   // verified: 0,0 returns the same set), so unknown cities just send 0,0.
   const city = CITIES[cityKey] ?? { lat: 0, lng: 0, name: cityKey };
@@ -84,7 +84,7 @@ async function fetchShowtimes(contentId: string, cityKey: string, date: string) 
     channel: "mweb",
     child_site_id: "1",
     platform: "district",
-    movieCode: "",
+    movieCode,
     city_key: cityKey,
     content_id: contentId,
     date,
@@ -138,23 +138,28 @@ function minPrice(session: any): number | null {
   return prices.length ? Math.min(...prices) : null;
 }
 
-function sessionsOf(cinema: any) {
+function sessionsOf(cinema: any, langMap?: Map<string, string>) {
   const list = Array.isArray(cinema?.sessions) ? cinema.sessions : [];
   return list
-    .map((s: any) => ({
-      sid: String(s?.sid ?? ""),
-      time: istTime(String(s?.showTime ?? "")),
-      iso: s?.showTime ?? null,
-      format: String(s?.scrnFmt ?? ""),
-      audi: String(s?.audi ?? ""),
-      subtitle: s?.subtitle ?? null,
-      price: minPrice(s),
-      avail: typeof s?.avail === "number" ? s.avail : null,
-      total: typeof s?.total === "number" ? s.total : null,
-      color: s?.statusColor ?? null,
-      mcd: String(s?.mcd ?? ""),
-      tiers: tiersOf(s),
-    }))
+    .map((s: any) => {
+      const mcd = String(s?.mcd ?? "");
+      const lang = mcd && langMap ? langMap.get(mcd.toLowerCase()) ?? null : null;
+      return {
+        sid: String(s?.sid ?? ""),
+        time: istTime(String(s?.showTime ?? "")),
+        iso: s?.showTime ?? null,
+        language: lang,
+        format: String(s?.scrnFmt ?? ""),
+        audi: String(s?.audi ?? ""),
+        subtitle: s?.subtitle ?? null,
+        price: minPrice(s),
+        avail: typeof s?.avail === "number" ? s.avail : null,
+        total: typeof s?.total === "number" ? s.total : null,
+        color: s?.statusColor ?? null,
+        mcd,
+        tiers: tiersOf(s),
+      };
+    })
     .filter((s: any) => s.sid);
 }
 
@@ -335,7 +340,58 @@ async function districtPayload(p: TheatersParams): Promise<any> {
 
   const data = result.data;
   const langMap = districtLangMap(data);
-  const cinemas = cinemasOf(data);
+  let cinemas = cinemasOf(data);
+
+  // District's v5/movie API only returns the default language when movieCode="".
+  // Fetch the requested language's movieCode (or all missing language keys when
+  // language is null) so multi-language movies like Ramayana (Tamil + Hindi)
+  // include every language's showtimes.
+  const presentMcds = new Set(
+    cinemas.flatMap((c: any) => sessionsOf(c).map((s: any) => s.mcd.toLowerCase())).filter(Boolean)
+  );
+  const keysToFetch: string[] = [];
+  if (language) {
+    const want = language.toLowerCase();
+    for (const [key, title] of langMap) {
+      if (title.toLowerCase() === want && !presentMcds.has(key)) keysToFetch.push(key);
+    }
+  } else if (langMap.size > 1) {
+    for (const key of langMap.keys()) {
+      if (!presentMcds.has(key)) keysToFetch.push(key);
+    }
+  }
+
+  if (keysToFetch.length > 0) {
+    const extraResults = await Promise.all(
+      keysToFetch.slice(0, 4).map((k) => fetchShowtimes(contentId, cityKey, usedDate, k).catch(() => null))
+    );
+    const byCinemaId = new Map<string, any>();
+    for (const c of cinemas) {
+      const cid = String(c?.id ?? c?.cinemaInfo?.providerId ?? c?.cinemaInfo?.name ?? "");
+      if (cid) byCinemaId.set(cid, { ...c, sessions: [...(Array.isArray(c?.sessions) ? c.sessions : [])] });
+    }
+    for (const er of extraResults) {
+      if (!er || er.status !== 200 || !er.data) continue;
+      for (const c of cinemasOf(er.data)) {
+        const cid = String(c?.id ?? c?.cinemaInfo?.providerId ?? c?.cinemaInfo?.name ?? "");
+        if (!cid) continue;
+        const existing = byCinemaId.get(cid);
+        const extraSessions = Array.isArray(c?.sessions) ? c.sessions : [];
+        if (existing) {
+          const seenSids = new Set(existing.sessions.map((s: any) => String(s?.sid ?? "")));
+          for (const s of extraSessions) {
+            if (s?.sid && !seenSids.has(String(s.sid))) {
+              seenSids.add(String(s.sid));
+              existing.sessions.push(s);
+            }
+          }
+        } else {
+          byCinemaId.set(cid, { ...c, sessions: [...extraSessions] });
+        }
+      }
+    }
+    cinemas = [...byCinemaId.values()];
+  }
 
   // Suggestions: every cinema in the city for this movie, bookable or not —
   // this is what the "your theatre isn't open yet" alert flow picks from.
@@ -357,12 +413,12 @@ async function districtPayload(p: TheatersParams): Promise<any> {
   suggestions.sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99));
 
   // All sessions first (drives the language chips), then apply the filter.
-  const allSessions = cinemas.flatMap((c: any) => sessionsOf(c));
+  const allSessions = cinemas.flatMap((c: any) => sessionsOf(c, langMap));
   const languages = districtLanguages(data, allSessions);
 
   const theaters = cinemas
     .map((c: any) => {
-      const filtered = filterDistrictSessions(sessionsOf(c), language, langMap);
+      const filtered = filterDistrictSessions(sessionsOf(c, langMap), language, langMap);
       return theaterFromCinema(c, filtered);
     })
     .filter((t: any) => t.sessions.length > 0)
