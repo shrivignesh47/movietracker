@@ -14,10 +14,15 @@ Telegram within ~60 seconds.
   badge, with All / Now showing / Upcoming filter pills. No manual toggle.
 - **Language picker** — multi-language movies (Ramayana → Telugu / Hindi) ask
   which language you want before showing showtimes.
-- **Suggested theatres** — the alert flow suggests real theatres two ways: the
-  city's known venues load as soon as you pick a city, then narrow to the exact
-  movie's venues the moment you pick a title (with a live movie autocomplete).
-  Then show date, then Telegram.
+- **Suggested theatres** — the alert flow suggests real theatres as a **city-wide
+  union from both platforms**: picking a city sweeps venue data from every
+  now-showing title on BookMyShow *and* District (neither platform exposes a
+  city-wide venue list), and picking a title merges that movie's own venues
+  *in front* — the list never narrows, so theatres that haven't started
+  listing the movie stay selectable. Unions accumulate per city in
+  `localStorage` (they only ever grow across opens/reloads), and a thin
+  listing snapshot triggers one fresh-list retry. Then show date, then
+  Telegram.
 - **Structured confirm flow** — theatre → date → connect Telegram →
   *"We'll check it for you"*, and the scanner pings you the minute it opens.
 
@@ -361,10 +366,15 @@ bot (`/disconnect`).
 | `/start <otp>` | Link this chat to the website account that generated the OTP |
 | `/start` | Welcome + instructions |
 | `/status` | Link status for this chat |
-| `/alerts` | List this user's alerts with status (each shown as `#id`) |
+| `/alerts` | List every alert this chat receives, with status (each shown as `#id`) |
 | `/cancel` | List active alerts as `/cancel #id` choices; `/cancel #id` stops watching one, `/cancel all` stops them all |
 | `/help` | Command list |
 | `/disconnect` | Unlink this chat |
+
+> **Chat-scoped commands:** several website accounts can share one Telegram
+> chat, so `/status`, `/alerts` and `/cancel` cover *everything routed to this
+> chat* — the OTP-linked user plus any profile/alerts carrying this
+> `telegram_chat_id` — not just the linked account.
 
 ---
 
@@ -373,7 +383,7 @@ bot (`/disconnect`).
 | Function | Method / auth | Purpose |
 |---|---|---|
 | `check-alerts` | POST · `x-cron-secret` **or** user JWT | Scans all `is_active` alerts; BMS region resolver + buytickets date-chip walk + venue session parsing + theater match + language/date filter; District cinema/session check with Language-bucket filter; second pass on the alt platform (`alt_source_movie_id`) before giving up; sends Telegram on first open. Returns `{ok, checked, notified, results:[{id, movie, theater, status: watching\|triggered\|already_triggered, note}]}` |
-| `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP |
+| `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP. Commands are **chat-scoped** — union of the linked user, profiles with this `telegram_chat_id`, and alerts addressed to the chat |
 | `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual` |
 | `telegram-alerts` | POST | Sends a message (incl. `is_test:true`) to a given `telegram_chat_id` |
 | `scrape-movies` | POST | `{source: 'bookmyshow'\|'district'\|'both', city_code}` → live movie listings (ET ids, posters, language, genre, slug, `release_status`, `release_date`). BookMyShow reads **two lists** — `discover/movies` (→ `now_showing`) and `discover/upcoming-movies-<slug>` (→ `upcoming`, region-slug pattern verified across regions) — with `discover/home` as fallback; District parses grid cards + inline links + JSON-LD and `MovieData` `release_date` epochs (future date → `upcoming`). `both` merges both platforms into one card per movie with `sources[]` + `alt_movie_id`/`alt_slug` (cross-platform id), statuses folded (`upcoming` wins when platforms disagree) and a `counts` breakdown (`now_showing`/`upcoming`/`untagged`). Honest `{blocked, notListed, note}` states |

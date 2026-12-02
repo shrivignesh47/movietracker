@@ -203,6 +203,33 @@ serve(async (req) => {
       });
     }
 
+    // Resolve everything visible from THIS chat. Several website accounts can
+    // share one Telegram chat, so commands must cover the linked user plus any
+    // profile/alerts routed to this chat — not just the telegram_links row.
+    const chatScopeFilter = async (): Promise<{ filter: string; userIds: string[] }> => {
+      const { data: link } = await supabaseAdmin
+        .from("telegram_links")
+        .select("user_id")
+        .eq("telegram_chat_id", chatId)
+        .maybeSingle();
+      const { data: chatProfiles } = await supabaseAdmin
+        .from("profiles")
+        .select("id")
+        .eq("telegram_chat_id", chatId);
+      const userIds = [
+        ...new Set(
+          [link?.user_id, ...(chatProfiles ?? []).map((p: any) => p.id)].filter(
+            Boolean
+          )
+        ),
+      ];
+      const parts = [
+        ...userIds.map((u) => `user_id.eq.${u}`),
+        `telegram_chat_id.eq.${chatId}`,
+      ];
+      return { filter: parts.join(","), userIds };
+    };
+
     // 3) /status command
     if (text === "/status") {
       const { data: link } = await supabaseAdmin
@@ -211,24 +238,26 @@ serve(async (req) => {
         .eq("telegram_chat_id", chatId)
         .maybeSingle();
 
-      if (!link) {
+      const { filter, userIds } = await chatScopeFilter();
+      const { count } = await supabaseAdmin
+        .from("alerts")
+        .select("id", { count: "exact", head: true })
+        .or(filter)
+        .eq("is_active", true);
+
+      if (!link && userIds.length === 0) {
         await sendTelegram(
           botToken,
           chatId,
           `ℹ️ *Status: Not Connected*\n\nThis Telegram account is not yet linked to MovieTracker.\n\nSend your 6-digit OTP from the website to connect!`
         );
       } else {
-        const { count } = await supabaseAdmin
-          .from("alerts")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", link.user_id)
-          .eq("is_active", true);
-
-        const email = (link.profiles as any)?.email || "Linked user";
+        const email = (link?.profiles as any)?.email || "Linked user";
+        const active = count ?? 0;
         await sendTelegram(
           botToken,
           chatId,
-          `✅ *Account Connected*\n\n👤 *User:* ${email}\n💬 *Chat ID:* \`${chatId}\`\n🔔 *Active Alerts:* ${count ?? 0}\n\nWe're actively watching ticket openings for you!`
+          `✅ *Account Connected*\n\n👤 *User:* ${email}\n💬 *Chat ID:* \`${chatId}\`\n🔔 *Active Alerts:* ${active}\n\nWe're actively watching ticket openings for you!`
         );
       }
       return new Response(JSON.stringify({ ok: true }), {
@@ -236,36 +265,23 @@ serve(async (req) => {
       });
     }
 
-    // 4) /alerts command
+    // 4) /alerts command — every alert this chat receives (any website account)
     if (text === "/alerts") {
-      const { data: link } = await supabaseAdmin
-        .from("telegram_links")
-        .select("user_id")
-        .eq("telegram_chat_id", chatId)
-        .maybeSingle();
-
-      if (!link) {
-        await sendTelegram(
-          botToken,
-          chatId,
-          `⚠️ Please connect your account first by sending your 6-digit OTP from the website.`
-        );
-        return new Response(JSON.stringify({ ok: true }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
+      const { filter, userIds } = await chatScopeFilter();
 
       const { data: userAlerts } = await supabaseAdmin
         .from("alerts")
         .select("*")
-        .eq("user_id", link.user_id)
+        .or(filter)
         .order("created_at", { ascending: false });
 
       if (!userAlerts || userAlerts.length === 0) {
         await sendTelegram(
           botToken,
           chatId,
-          `🔔 *No Active Alerts*\n\nYou haven't set any movie alerts yet. Visit the website to track your first movie!`
+          userIds.length === 0
+            ? `⚠️ Please connect your account first by sending your 6-digit OTP from the website.`
+            : `🔔 *No Active Alerts*\n\nYou haven't set any movie alerts yet. Visit the website to track your first movie!`
         );
       } else {
         let msgText = `🔔 *Your Tracked Movie Alerts (${userAlerts.length}):*\n\n`;
@@ -293,13 +309,9 @@ serve(async (req) => {
 
     // 5) /cancel command — stop watching one alert (or list them)
     if (text === "/cancel" || text.startsWith("/cancel ")) {
-      const { data: link } = await supabaseAdmin
-        .from("telegram_links")
-        .select("user_id")
-        .eq("telegram_chat_id", chatId)
-        .maybeSingle();
+      const { filter, userIds } = await chatScopeFilter();
 
-      if (!link) {
+      if (userIds.length === 0) {
         await sendTelegram(
           botToken,
           chatId,
@@ -317,7 +329,7 @@ serve(async (req) => {
         const { data: active } = await supabaseAdmin
           .from("alerts")
           .select("id, movie_title, city_name, city_code, theater_name")
-          .eq("user_id", link.user_id)
+          .or(filter)
           .eq("is_active", true)
           .order("created_at", { ascending: false });
 
@@ -343,12 +355,12 @@ serve(async (req) => {
         });
       }
 
-      // /cancel all → stop every active alert of this user
+      // /cancel all → stop every active alert this chat receives
       if (arg.toLowerCase() === "all") {
         const { data: cancelled } = await supabaseAdmin
           .from("alerts")
           .update({ is_active: false })
-          .eq("user_id", link.user_id)
+          .or(filter)
           .eq("is_active", true)
           .select("id, movie_title");
 
@@ -384,7 +396,7 @@ serve(async (req) => {
         .from("alerts")
         .select("id, movie_title, is_active")
         .eq("id", alertId)
-        .eq("user_id", link.user_id)
+        .or(filter)
         .maybeSingle();
 
       if (!target) {
@@ -413,7 +425,7 @@ serve(async (req) => {
         .from("alerts")
         .update({ is_active: false })
         .eq("id", target.id)
-        .eq("user_id", link.user_id);
+        .or(filter);
 
       await sendTelegram(
         botToken,

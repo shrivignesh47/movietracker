@@ -13,7 +13,82 @@ import { motion, AnimatePresence } from 'framer-motion';
 const cityMoviesCache = new Map();
 const cityTheatersCache = new Map();
 
+// Persisted city-wide theatre unions (per city, {at, list}) so the list keeps
+// accumulating across reloads/sessions — listings rotate, one sweep is rarely
+// the full picture.
+const CITY_THEATERS_LS = 'mt_city_theaters_v1';
+try {
+  const raw = localStorage.getItem(CITY_THEATERS_LS);
+  if (raw) {
+    for (const [k, v] of Object.entries(JSON.parse(raw) || {})) {
+      if (!cityTheatersCache.has(k) && Array.isArray(v?.list)) cityTheatersCache.set(k, v);
+    }
+  }
+} catch { /* ignore corrupt storage */ }
+const persistCityTheaters = () => {
+  try {
+    const newest = [...cityTheatersCache.entries()]
+      .sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0))
+      .slice(0, 12);
+    localStorage.setItem(CITY_THEATERS_LS, JSON.stringify(Object.fromEntries(newest)));
+  } catch { /* storage full/blocked — keep in-memory cache only */ }
+};
+
+/** Evenly spaced picks across a pool — different runs sample different movies. */
+const spreadPicks = (pool, count) => {
+  if (!pool.length || count <= 0) return [];
+  const step = pool.length <= count ? 1 : Math.ceil(pool.length / count);
+  const picks = [];
+  for (let i = 0; i < pool.length && picks.length < count; i += step) {
+    picks.push(pool[i]);
+  }
+  return picks;
+};
+
+// Cities whose movie snapshot already got one thin-list retry this session.
+const retriedLists = new Set();
+
 const normTitle = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+const normTheater = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Deduped union of suggestion lists — movie's own theatres first, then the
+ * city-wide ones. Near-duplicates across platforms collapse in two passes:
+ *  1. exact / bidirectional-containment on the normalized string (the same
+ *     rule as the alert matcher), and
+ *  2. token-set subset — catches the pairs where the extra address tokens sit
+ *     MID-string so containment fails: "PVR: Brookefields Mall, Coimbatore"
+ *     vs "PVR Brookefields Mall, Krishnaswamy Road, Coimbatore".
+ * The token pass needs ≥4 tokens on the short side and a strict superset so
+ * genuinely different branches ("X: Area A, City" vs "X: Area B, City") and
+ * short chain names never collapse into one.
+ */
+const mergeSuggestions = (...lists) => {
+  const out = [];
+  const tokens = (s) => s.split(' ').filter(Boolean);
+  for (const list of lists) {
+    for (const s of list || []) {
+      if (!s || !s.name) continue;
+      const n = normTheater(s.name);
+      const toks = tokens(n);
+      const dup = out.some((o) => {
+        const on = normTheater(o.name);
+        if (on === n) return true;
+        if (n.length > 3 && on.length > 3 && (on.includes(n) || n.includes(on))) return true;
+        const otoks = tokens(on);
+        const [a, b] = toks.length <= otoks.length ? [toks, otoks] : [otoks, toks];
+        if (a.length >= 4 && b.length > a.length) {
+          const setB = new Set(b);
+          if (a.every((t) => setB.has(t))) return true;
+        }
+        return false;
+      });
+      if (!dup) out.push(s);
+    }
+  }
+  return out;
+};
 
 /** Platforms a merged movie entry is actually listed on. */
 const moviePlatforms = (m) =>
@@ -46,7 +121,8 @@ export default function AlertModal({
   const [cityCode, setCityCode] = useState('');
   const [cityName, setCityName] = useState('');
   const [theater, setTheater] = useState('');
-  const [fetchedSuggestions, setFetchedSuggestions] = useState([]);
+  const [citySuggestions, setCitySuggestions] = useState([]);   // city-wide union (both platforms)
+  const [movieSuggestions, setMovieSuggestions] = useState([]); // picked movie's own theatres
   const [loadingTheaters, setLoadingTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
   const [saving, setSaving] = useState(false);
@@ -66,7 +142,8 @@ export default function AlertModal({
     setCityCode(initial.cityCode || '');
     setCityName(initial.cityName || '');
     setTheater(initial.theater || '');
-    setFetchedSuggestions([]);
+    setCitySuggestions([]);
+    setMovieSuggestions([]);
     setTargetDate(initial.targetDate || '');
     setSaved(false);
     setOtp(null);
@@ -87,7 +164,10 @@ export default function AlertModal({
   const connected = !!tgStatus?.connected;
   const botName = tgStatus?.bot_username || 'Theatre_Movie_tracker_bot';
   const initialSuggestions = Array.isArray(initial.suggestions) ? initial.suggestions : [];
-  const suggestions = initialSuggestions.length > 0 ? initialSuggestions : fetchedSuggestions;
+  // Always the union: the movie's own theatres first (most relevant), then
+  // every other theatre we know in the city from BOTH platforms — including
+  // ones that haven't started listing this movie yet.
+  const suggestions = mergeSuggestions(initialSuggestions, movieSuggestions, citySuggestions);
   const showDates = Array.isArray(initial.showDates) ? initial.showDates : [];
 
   // Selecting a movie from the list: commit it, and if it's only listed on
@@ -102,11 +182,15 @@ export default function AlertModal({
     if (srcs.length === 1 && srcs[0] !== source) setSource(srcs[0]);
   };
 
-  // Load city movies + city theatres whenever cityCode/source changes and we don't already have suggestions.
+  // Load city movies + a city-wide theatre list. Neither platform exposes a
+  // city-wide venue endpoint, but every currently-showing movie carries its
+  // city's venues — so borrow a few seeds PER PLATFORM and union them. This
+  // covers theatres that haven't started listing the picked movie yet, and it
+  // keeps running even when the movie page already supplied its own list.
   useEffect(() => {
     if (!open || !cityCode) {
       setCityMovies([]);
-      setFetchedSuggestions([]);
+      setCitySuggestions([]);
       return;
     }
 
@@ -125,56 +209,137 @@ export default function AlertModal({
       if (cancelled) return;
       setCityMovies(list);
 
-      if (initialSuggestions.length > 0) return;
-
-      const cacheKey = `${source}:${cityCode}`;
-      const cachedTheaters = cityTheatersCache.get(cacheKey);
-      if (cachedTheaters) {
-        setFetchedSuggestions(cachedTheaters);
-        return;
+      // City-wide union is cached per city (localStorage-backed, so it
+      // survives reloads) and ACCUMULATES: every top-up merges fresh seeds
+      // into what we already know — the list only ever grows.
+      const cachedEntry = cityTheatersCache.get(cityCode);
+      const cachedTheaters = Array.isArray(cachedEntry) ? cachedEntry : cachedEntry?.list;
+      const cacheFresh =
+        !Array.isArray(cachedEntry) &&
+        cachedEntry?.at &&
+        Date.now() - cachedEntry.at < 5 * 60 * 1000;
+      if (cachedTheaters?.length) {
+        setCitySuggestions(cachedTheaters); // stale-while-revalidate
+        if (cacheFresh) return;
       }
 
-      // The platforms have no city-wide theatre list — but every currently
-      // showing movie carries its city's venues, so borrow one to discover
-      // real theatres before the user even types a title.
-      const supports = (m) =>
-        source === 'bookmyshow'
-          ? m.source === 'bookmyshow'
-          : m.source === 'district' || (m.source === 'bookmyshow' && m.alt_movie_id);
-      const candidate =
-        list.find((m) => supports(m) && m.release_status !== 'upcoming' && m.source_movie_id) ||
-        list.find((m) => supports(m) && m.is_bookable && m.source_movie_id) ||
-        list.find((m) => supports(m) && m.source_movie_id);
+      // Neither platform has a city-wide venue endpoint, so borrow venue
+      // data from seed movies PER PLATFORM. A movie's venues only cover the
+      // theatres playing THAT movie, and the listings rotate between calls —
+      // so sample seeds SPREAD across every platform-available title (both
+      // statuses folded via alt ids), then top up from the cache.
+      const platformId = (m, platform) =>
+        m.source === platform ? m.source_movie_id : m.alt_movie_id;
+      const keyOf = (m) =>
+        `${m.source_movie_id || ''}:${m.alt_movie_id || ''}:${normTitle(m.title)}`;
+      // Titles to borrow venue data from: platform-available, now-showing
+      // first (upcoming rarely has venues yet — only added in retry mode).
+      const seedsFor = (movieList, platform, count, exclude, includeUpcoming = false) => {
+        const avail = movieList.filter(
+          (m) => platformId(m, platform) && !exclude?.has(keyOf(m))
+        );
+        const nowShowing = avail.filter((m) => m.release_status !== 'upcoming');
+        const picks = spreadPicks(nowShowing, count);
+        // upcoming titles rarely have venues yet — only used in retry mode,
+        // or when now-showing is empty (all-new city)
+        if ((includeUpcoming || !picks.length) && picks.length < count) {
+          picks.push(
+            ...spreadPicks(
+              avail.filter((m) => m.release_status === 'upcoming'),
+              count - picks.length
+            )
+          );
+        }
+        return picks;
+      };
 
-      if (!candidate) {
-        setFetchedSuggestions([]);
-        return;
-      }
+      const fetchSeed = async (m, platform) => {
+        const metaIsBms = m.source === 'bookmyshow';
+        const wantBms = platform === 'bookmyshow';
+        let mId;
+        let mSlug;
+        let altId = null;
+        let altSlug = null;
+        if (wantBms === metaIsBms) {
+          mId = m.source_movie_id;
+          mSlug = m.slug || null;
+          altId = m.alt_movie_id || null;
+          altSlug = m.alt_slug || null;
+        } else {
+          mId = m.alt_movie_id || null;
+          mSlug = m.alt_slug || null;
+          altId = m.source_movie_id || null;
+          altSlug = m.slug || null;
+        }
+        if (!mId) return [];
+        try {
+          const res = await fetchTheaters(platform, mId, cityCode, {
+            slug: mSlug,
+            altId,
+            altSlug,
+          });
+          return Array.isArray(res.data?.suggestions) && res.data.suggestions.length
+            ? res.data.suggestions
+            : (res.data?.theaters || []).map((t) => ({
+                id: t.id,
+                name: t.name,
+                address: t.address,
+                chain: t.chain,
+                distance: t.distance,
+              }));
+        } catch {
+          return [];
+        }
+      };
+
+      const tried = new Set();
+      const wave = async (movieList, includeUpcoming = false) => {
+        const bms = seedsFor(movieList, 'bookmyshow', 40, tried, includeUpcoming);
+        const dist = seedsFor(movieList, 'district', 60, tried, includeUpcoming);
+        [...bms, ...dist].forEach((m) => tried.add(keyOf(m)));
+        const seeds = [
+          ...bms.map((m) => [m, 'bookmyshow']),
+          ...dist.map((m) => [m, 'district']),
+        ];
+        if (!seeds.length) return [];
+        return Promise.all(seeds.map(([m, p]) => fetchSeed(m, p)));
+      };
 
       setLoadingTheaters(true);
       try {
-        const useAlt = candidate.source !== source && candidate.alt_movie_id;
-        const mId = useAlt ? candidate.alt_movie_id : candidate.source_movie_id;
-        const mSlug = useAlt ? candidate.alt_slug : candidate.slug;
-        const res = await fetchTheaters(source, mId, cityCode, {
-          slug: mSlug || null,
-          altId: useAlt ? candidate.source_movie_id : candidate.alt_movie_id || null,
-          altSlug: useAlt ? candidate.slug : candidate.alt_slug || null,
-        });
+        // Wave 1: sweep every now-showing platform-available title in the
+        // snapshot (the wide releases carry most venues).
+        const w1 = await wave(list);
         if (cancelled) return;
-        const sugg = Array.isArray(res.data?.suggestions) && res.data.suggestions.length
-          ? res.data.suggestions
-          : (res.data?.theaters || []).map((t) => ({
-              id: t.id,
-              name: t.name,
-              address: t.address,
-              chain: t.chain,
-              distance: t.distance,
-            }));
-        if (sugg.length) cityTheatersCache.set(cacheKey, sugg);
-        setFetchedSuggestions(sugg);
-      } catch {
-        if (!cancelled) setFetchedSuggestions([]);
+        // merge with anything we already knew for this city (accumulation)
+        let union = mergeSuggestions(cachedTheaters || [], ...w1);
+
+        // scrape-movies snapshots vary between calls — a thin one misses the
+        // venue-rich titles. If the union still looks small, retry once with
+        // a FRESH list, only titles we haven't tried (incl. upcoming).
+        if (union.length < 15 && !retriedLists.has(cityCode)) {
+          retriedLists.add(cityCode);
+          try {
+            const res = await fetchCityMovies('both', cityCode);
+            const list2 = Array.isArray(res.data?.movies) ? res.data.movies : [];
+            if (list2.length) {
+              const w2 = await wave(list2, true);
+              if (cancelled) return;
+              union = mergeSuggestions(union, ...w2);
+              if (list2.length > list.length) {
+                cityMoviesCache.set(cityCode, list2);
+                setCityMovies(list2);
+              }
+            }
+          } catch { /* keep what we have */ }
+        }
+
+        if (cancelled) return;
+        if (union.length) {
+          cityTheatersCache.set(cityCode, { at: Date.now(), list: union });
+          persistCityTheaters();
+        }
+        setCitySuggestions(union);
       } finally {
         if (!cancelled) setLoadingTheaters(false);
       }
@@ -183,13 +348,13 @@ export default function AlertModal({
     loadCityData();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, cityCode, source]);
+  }, [open, cityCode]);
 
   // A movie picked from the list gets its own venue list (its theatres can be
-  // a subset of the city's) — refetch suggestions for that exact movie.
+  // a subset of the city's) — merge it IN FRONT of the city-wide union, never
+  // replace the union, so theatres that haven't started listing it stay listed.
   useEffect(() => {
     if (!open || !selectedMovieMeta || !cityCode) return;
-    if (initialSuggestions.length > 0) return; // movie page already carries real ones
     const m = selectedMovieMeta;
     const metaIsBms = m.source === 'bookmyshow';
     const wantBms = source === 'bookmyshow';
@@ -222,9 +387,9 @@ export default function AlertModal({
         });
         if (cancelled) return;
         const sugg = Array.isArray(res.data?.suggestions) ? res.data.suggestions : [];
-        setFetchedSuggestions(sugg);
+        setMovieSuggestions(sugg);
       } catch {
-        if (!cancelled) setFetchedSuggestions([]);
+        if (!cancelled) setMovieSuggestions([]);
       } finally {
         if (!cancelled) setLoadingTheaters(false);
       }
@@ -456,9 +621,8 @@ export default function AlertModal({
                       setMovieTitle(e.target.value);
                       if (selectedMovieMeta) {
                         setSelectedMovieMeta(null);
-                        // back to the city-wide theatre list
-                        const cached = cityTheatersCache.get(`${source}:${cityCode}`);
-                        if (cached?.length) setFetchedSuggestions(cached);
+                        // back to the city-wide theatre list (movie's own drop out of the merge)
+                        setMovieSuggestions([]);
                       }
                       if (showCity && cityCode) {
                         setMovieOpen(true);
