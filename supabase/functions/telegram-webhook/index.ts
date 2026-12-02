@@ -63,7 +63,8 @@ serve(async (req) => {
     const msg = body.message;
     const chatId = msg.chat?.id;
     const fromUser = msg.from;
-    const text = (msg.text || "").trim();
+    // Strip the "@botname" Telegram appends to commands used in groups.
+    const text = (msg.text || "").trim().replace(/^\/([A-Za-z0-9_]+)@[A-Za-z0-9_]+/, "/$1");
     const username = fromUser?.username || "";
     const firstName = fromUser?.first_name || "Movie Fan";
 
@@ -141,7 +142,7 @@ serve(async (req) => {
           await sendTelegram(
             botToken,
             chatId,
-            `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!\n\n🍿 *What happens now?*\n• Set alerts for any movie & theater on the website (e.g. *Avengers: Doomsday* at *Cinepolis*).\n• The second bookings open, you will receive an instant alert right here with the direct booking link!\n\n📋 *Helpful commands:*\n/alerts — View your tracked movies\n/status — Check account connection\n/help — Show commands`
+            `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!\n\n🍿 *What happens now?*\n• Set alerts for any movie & theater on the website (e.g. *Avengers: Doomsday* at *Cinepolis*).\n• The second bookings open, you will receive an instant alert right here with the direct booking link!\n\n📋 *Helpful commands:*\n/alerts — View your tracked movies\n/cancel — Stop watching an alert\n/status — Check account connection\n/help — Show commands`
           );
           return new Response(JSON.stringify({ ok: true }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -268,13 +269,21 @@ serve(async (req) => {
         );
       } else {
         let msgText = `🔔 *Your Tracked Movie Alerts (${userAlerts.length}):*\n\n`;
-        userAlerts.forEach((a, i) => {
-          const status = a.is_active ? "🟢 Watching" : "⏸️ Paused";
-          msgText += `${i + 1}. *${a.movie_title}*\n`;
+        userAlerts.forEach((a) => {
+          const status = !a.is_active
+            ? "⏸️ Paused"
+            : a.status === "triggered"
+            ? "🚨 Already opened"
+            : "🟢 Watching";
+          msgText += `\`#${a.id}\` *${a.movie_title}*\n`;
           msgText += `   📍 City: ${a.city_name || a.city_code} | Platform: ${a.source}\n`;
           if (a.theater_name) msgText += `   🎭 Theater: ${a.theater_name}\n`;
           msgText += `   ⚡ Status: ${status}\n\n`;
         });
+        const firstActive = userAlerts.find((a) => a.is_active);
+        if (firstActive) {
+          msgText += `🛑 To stop watching one: \`/cancel #${firstActive.id}\` (or \`/cancel\` to see the list)`;
+        }
         await sendTelegram(botToken, chatId, msgText);
       }
       return new Response(JSON.stringify({ ok: true }), {
@@ -282,19 +291,153 @@ serve(async (req) => {
       });
     }
 
-    // 5) /help command
-    if (text === "/help") {
+    // 5) /cancel command — stop watching one alert (or list them)
+    if (text === "/cancel" || text.startsWith("/cancel ")) {
+      const { data: link } = await supabaseAdmin
+        .from("telegram_links")
+        .select("user_id")
+        .eq("telegram_chat_id", chatId)
+        .maybeSingle();
+
+      if (!link) {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `⚠️ Please connect your account first by sending your 6-digit OTP from the website.`
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const arg = text.split(/\s+/)[1]?.replace(/^#/, "") ?? "";
+
+      // /cancel with no argument → show what can be cancelled
+      if (!arg) {
+        const { data: active } = await supabaseAdmin
+          .from("alerts")
+          .select("id, movie_title, city_name, city_code, theater_name")
+          .eq("user_id", link.user_id)
+          .eq("is_active", true)
+          .order("created_at", { ascending: false });
+
+        if (!active || active.length === 0) {
+          await sendTelegram(
+            botToken,
+            chatId,
+            `✅ *Nothing to cancel*\n\nYou have no active alerts right now.`
+          );
+        } else {
+          let t = `🛑 *Cancel an alert*\n\nReply with the number to stop watching it:\n\n`;
+          active.forEach((a) => {
+            t += `\`/cancel #${a.id}\` → *${a.movie_title}*\n`;
+            t += `   📍 ${a.city_name || a.city_code}`;
+            if (a.theater_name) t += ` | 🎭 ${a.theater_name}`;
+            t += `\n`;
+          });
+          t += `\nOr send \`/cancel all\` to stop every alert.`;
+          await sendTelegram(botToken, chatId, t);
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      // /cancel all → stop every active alert of this user
+      if (arg.toLowerCase() === "all") {
+        const { data: cancelled } = await supabaseAdmin
+          .from("alerts")
+          .update({ is_active: false })
+          .eq("user_id", link.user_id)
+          .eq("is_active", true)
+          .select("id, movie_title");
+
+        const n = cancelled?.length ?? 0;
+        await sendTelegram(
+          botToken,
+          chatId,
+          n === 0
+            ? `✅ *Nothing to cancel*\n\nYou have no active alerts right now.`
+            : `🛑 *Cancelled ${n} alert${n === 1 ? "" : "s"}*\n\nWe've stopped watching:\n${cancelled!
+                .map((a) => `• *${a.movie_title}*`)
+                .join("\n")}\n\nRe-enable or delete them anytime on the website.`
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      // /cancel <id> → stop one alert (only this user's)
+      const alertId = Number(arg);
+      if (!Number.isInteger(alertId) || alertId <= 0) {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `❓ *Unknown alert*\n\nSend \`/cancel\` on its own to see your alert numbers, then reply \`/cancel #123\`.`
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { data: target } = await supabaseAdmin
+        .from("alerts")
+        .select("id, movie_title, is_active")
+        .eq("id", alertId)
+        .eq("user_id", link.user_id)
+        .maybeSingle();
+
+      if (!target) {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `❓ *No alert #${alertId}*\n\nThat alert doesn't exist (or isn't yours). Send \`/cancel\` to see your list.`
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      if (!target.is_active) {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `ℹ️ *Already paused*\n\n*${target.movie_title}* (#${target.id}) is not being watched.`
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      await supabaseAdmin
+        .from("alerts")
+        .update({ is_active: false })
+        .eq("id", target.id)
+        .eq("user_id", link.user_id);
+
       await sendTelegram(
         botToken,
         chatId,
-        `🤖 *MovieTracker Bot Commands:*\n\n• Send \`123456\` (6-digit OTP) to link your account\n• /status — Check account connection\n• /alerts — List all your active alerts\n• /help — Show this help message\n\nNeed to disconnect? You can disconnect anytime from the website or send /disconnect here.`
+        `🛑 *Alert cancelled*\n\n*${target.movie_title}* (#${target.id}) — we've stopped watching it. No more messages for this alert.\n\nRe-enable it anytime from the website, or set a new one.`
       );
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // 6) /disconnect command
+    // 6) /help command
+    if (text === "/help") {
+      await sendTelegram(
+        botToken,
+        chatId,
+        `🤖 *MovieTracker Bot Commands:*\n\n• Send \`123456\` (6-digit OTP) to link your account\n• /status — Check account connection\n• /alerts — List all your alerts\n• /cancel — Stop watching an alert (\`/cancel #id\` or \`/cancel all\`)\n• /help — Show this help message\n\nNeed to disconnect? You can disconnect anytime from the website or send /disconnect here.`
+      );
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // 7) /disconnect command
     if (text === "/disconnect") {
       await supabaseAdmin.from("telegram_links").delete().eq("telegram_chat_id", chatId);
       await supabaseAdmin
