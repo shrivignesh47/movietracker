@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
-import { User, Shield, Bell, Users, AlertCircle, ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bell, Users, AlertCircle, ChevronRight } from 'lucide-react';
 import AdminBilling from '../components/AdminBilling';
+import Login from './Login';
+import AdminHealth, { adminDate } from '../components/AdminHealth';
 import AdminOffers from '../components/AdminOffers';
 import { supabase, admin } from '../api';
 import { toast } from 'react-hot-toast';
@@ -12,8 +14,19 @@ export default function AdminPage() {
   const [allAlerts, setAllAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [access, setAccess] = useState(null);
-  const [tab, setTab] = useState('offers');
-  const [activeOnly, setActiveOnly] = useState(false);
+  const [tab, setTab] = useState('alerts');
+  const [trackerFilter, setTrackerFilter] = useState('All');
+  const [alertError, setAlertError] = useState(false);
+
+  const refreshAlerts = async () => {
+    try {
+      const { data } = await admin.alerts();
+      setAllAlerts(data.alerts);
+      setAlertError(false);
+    } catch {
+      setAlertError(true);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -23,7 +36,14 @@ export default function AdminPage() {
     return () => data.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (access !== 'granted' || tab !== 'alerts') return;
+    const timer = setInterval(refreshAlerts, 30_000);
+    return () => clearInterval(timer);
+  }, [access, tab]);
+
   const loadData = async () => {
+    setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { setAccess('guest'); return; }
@@ -39,13 +59,9 @@ export default function AdminPage() {
         return;
       }
 
-      const [uRes, aRes] = await Promise.all([
-        admin.users(),
-        admin.alerts(),
-      ]);
+      const [uRes] = await Promise.all([admin.users(), refreshAlerts()]);
       setAccess('granted');
       setUsers(uRes.data || []);
-      setAllAlerts(aRes.data?.alerts || []);
       if (uRes.error) toast.error('Could not load customer accounts');
     } catch (err) {
       toast.error('Failed to load admin data');
@@ -87,8 +103,17 @@ export default function AdminPage() {
     );
   }
 
-  if (access === 'guest') return <Navigate to="/login?from=%2Fwebuildin%2Fadmin" replace />;
-  if (access !== 'granted') return <Navigate to="/" replace />;
+  if (access === 'guest') return <Login onAdminSignIn={loadData} />;
+  if (access !== 'granted') return (
+    <section className="glass-panel p-6 mt-8 max-w-lg mx-auto space-y-4">
+      <h1 className="text-xl font-bold">Superadmin access required</h1>
+      <p className="text-sm text-white/60">Sign in with an account that has Superadmin access.</p>
+      <button className="btn-primary" onClick={async () => {
+        const { error } = await supabase.auth.signOut();
+        if (error) toast.error(error.message);
+      }}>Switch account</button>
+    </section>
+  );
 
   return (
     <div className="space-y-8">
@@ -101,6 +126,8 @@ export default function AdminPage() {
           <ChevronRight size={16} /> Back to dashboard
         </Link>
       </div>
+
+      <AdminHealth />
 
       <div className="flex flex-wrap gap-1 border-b border-white/10 mb-8">
         <button className={tab === 'offers' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('offers')}>Prices and coupons</button>
@@ -134,11 +161,18 @@ export default function AdminPage() {
         </motion.div>
       ) : (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <label className="flex gap-2 items-center mb-4 text-sm">
-            <input type="checkbox" checked={activeOnly} onChange={(event) => setActiveOnly(event.target.checked)} />
-            Active tracking only
-          </label>
-          <AlertList alerts={activeOnly ? allAlerts.filter((alert) => trackerStatus(alert) === 'Active') : allAlerts} onToggle={handleToggleAdminAlert} />
+          <div className="flex gap-3 items-end mb-4">
+            <label className="text-sm">Tracking status
+              <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
+                {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered (unverified)', 'Paused', 'Expired'].map((value) =>
+                  <option key={value}>{value}</option>
+                )}
+              </select>
+            </label>
+            <button className="btn-outline" onClick={refreshAlerts}>Refresh</button>
+          </div>
+          {alertError ? <p role="alert">Trackers could not be loaded. Use Refresh to try again.</p> :
+            <AlertList alerts={allAlerts.filter((alert) => trackerFilter === 'All' || trackerStatus(alert) === trackerFilter)} onToggle={handleToggleAdminAlert} />}
         </motion.div>
       )}
     </div>
@@ -201,9 +235,12 @@ function UserList({ users, onSetRole }) {
 }
 
 function trackerStatus(alert) {
-  if (alert.status === 'triggered') return 'Triggered';
+  if (alert.status === 'triggered') {
+    return { sent: 'Pushed', failed: 'Push failed', not_linked: 'No Telegram link',
+      not_configured: 'Bot not configured' }[alert.telegram_delivery] || 'Triggered (unverified)';
+  }
   if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return 'Expired';
-  return alert.is_active ? 'Active' : 'Paused';
+  return alert.is_active ? 'Watching' : 'Paused';
 }
 
 function AlertList({ alerts, onToggle }) {
@@ -217,13 +254,14 @@ function AlertList({ alerts, onToggle }) {
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">City / Source</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Theater</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Status</th>
+            <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Last checked (IST)</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-white/10">
           {alerts.map((a) => {
             const status = trackerStatus(a);
-            const active = status === 'Active';
+            const active = status === 'Watching';
             return (
               <tr key={a.id} className="hover:bg-white/5 transition-colors">
                 <td className="px-6 py-4">
@@ -240,14 +278,17 @@ function AlertList({ alerts, onToggle }) {
                 </td>
                 <td className="px-6 py-4">
                   <span className={`px-3 py-1 rounded-full text-[10px] font-bold border ${
-                    active ? 'bg-green-500/20 text-green-400 border-green-500/30' : 'bg-accent-500/20 text-accent-400 border-accent-500/30'
+                    (active || status === 'Pushed') ? 'bg-green-500/20 text-green-400 border-green-500/30' : 'bg-accent-500/20 text-accent-400 border-accent-500/30'
                   }`}>
                     {status}
                   </span>
+                  {status === 'Pushed' && <p className="mt-1 text-xs text-white/50">{adminDate(a.last_notified_at)} IST</p>}
+                  {active && a.last_check_note && <p className="mt-1 text-xs text-white/50">{a.last_check_note}</p>}
                 </td>
+                <td className="px-6 py-4 text-xs text-white/70">{adminDate(a.last_checked_at)}</td>
                 <td className="px-6 py-4">
                   <button
-                    disabled={status === 'Expired' || status === 'Triggered'}
+                    disabled={!['Watching', 'Paused'].includes(status)}
                     aria-label={active ? 'Pause tracker' : 'Resume tracker'}
                     onClick={() => onToggle(a.id, active)}
                     className={`p-2.5 rounded-xl transition-colors ${
@@ -262,7 +303,7 @@ function AlertList({ alerts, onToggle }) {
           })}
           {alerts.length === 0 && (
             <tr>
-              <td colSpan={6} className="px-6 py-12 text-center text-white/50">No alerts found</td>
+              <td colSpan={7} className="px-6 py-12 text-center text-white/50">No alerts found</td>
             </tr>
           )}
         </tbody>

@@ -1,57 +1,69 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
+const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: cors });
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+async function telegramProbe(token: string, method: "getMe" | "getWebhookInfo") {
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    return body.ok ? body.result : null;
+  } catch {
+    return null;
   }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return json({ error: "Sign in required" }, 401);
 
-    const authHeader = req.headers.get("Authorization");
-    const token = authHeader?.replace("Bearer ", "");
-    
-    const { data: { user } } = await supabase.auth.getUser(token);
-    if (!user) {
-      return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" }
+    const { data: { user } } = await db.auth.getUser(token);
+    if (!user) return json({ error: "Sign in required" }, 401);
+    const { data: profile, error: roleError } = await db.from("profiles")
+      .select("role").eq("id", user.id).maybeSingle();
+    if (roleError) throw roleError;
+    if (profile?.role !== "superadmin") return json({ error: "Superadmin only" }, 403);
+
+    if (new URL(req.url).searchParams.get("view") === "health") {
+      const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
+      const [scanner, links, bot, webhook] = await Promise.all([
+        db.from("scanner_state").select("last_run_at,last_run_ms,locked_at").eq("id", 1).maybeSingle(),
+        db.from("telegram_links").select("id", { count: "exact", head: true }).not("telegram_chat_id", "is", null),
+        botToken ? telegramProbe(botToken, "getMe") : null,
+        botToken ? telegramProbe(botToken, "getWebhookInfo") : null,
+      ]);
+      if (scanner.error || links.error) throw scanner.error || links.error;
+
+      return json({
+        scanner: scanner.data,
+        telegram: {
+          status: !botToken ? "Not configured" : bot ? "Reachable" : "Unavailable",
+          username: bot?.username ?? null,
+          webhook: webhook ? (webhook.url ? "Configured" : "Missing") : "Unknown",
+          pending_updates: webhook?.pending_update_count ?? null,
+          last_webhook_error_at: webhook?.last_error_date
+            ? new Date(webhook.last_error_date * 1000).toISOString() : null,
+          linked_accounts: links.count,
+        },
       });
     }
 
-    // Check superadmin role
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-    
-    if (profile?.role !== "superadmin") {
-      return new Response(JSON.stringify({ ok: false, error: "Superadmin only" }), {
-        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" }
-      });
-    }
-
-    const { data: alerts } = await supabase
-      .from("alerts")
-      .select("*, profiles(email, name)")
-      .order("created_at", { ascending: false });
-
-    return new Response(
-      JSON.stringify({ ok: true, alerts: alerts || [] }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (err) {
-    return new Response(
-      JSON.stringify({ ok: false, error: err.message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    const { data: alerts, error } = await db.from("alerts")
+      .select("*, profiles(email, name)").order("created_at", { ascending: false });
+    if (error) throw error;
+    return json({ alerts });
+  } catch {
+    return json({ error: "Could not load admin data" }, 500);
   }
 });

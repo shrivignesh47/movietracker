@@ -406,6 +406,7 @@ export const admin = {
   users: () => supabase.from('profiles').select('*').order('created_at', { ascending: false }),
   setRole: (id, role) => supabase.from('profiles').update({ role }).eq('id', id),
   alerts: () => EF.get('/admin-alerts'),
+  health: () => EF.get('/admin-alerts', { params: { view: 'health' } }),
   toggleAlert: (id, isActive) =>
     supabase.from('alerts').update({ is_active: isActive }).eq('id', id),
 };

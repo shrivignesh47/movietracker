@@ -782,6 +782,7 @@ serve(async (req) => {
       if (bookingStatus.open) {
         // One notification per alert (booking-open is a one-shot event).
         if (alert.status !== "triggered") {
+          let delivery = !botToken ? "not_configured" : chatId ? "failed" : "not_linked";
           if (botToken && chatId) {
             const theaterDisplay = bookingStatus.theaterName || alert.theater_name || "All Theaters";
             const alertMsg =
@@ -796,14 +797,18 @@ serve(async (req) => {
               `👉 *Book your seats immediately:*\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
 
             const sent = await sendTelegramAlert(botToken, chatId, alertMsg);
-            if (sent?.ok) notifiedCount++;
+            if (sent?.ok) {
+              delivery = "sent";
+              notifiedCount++;
+            }
           }
 
           await supabaseAdmin
             .from("alerts")
             .update({
               status: "triggered",
-              last_notified_at: nowIso,
+              telegram_delivery: delivery,
+              last_notified_at: delivery === "sent" ? nowIso : null,
               last_checked_at: nowIso,
               last_check_note: null,
             })
@@ -814,7 +819,7 @@ serve(async (req) => {
             movie: alert.movie_title,
             theater: alert.theater_name || null,
             status: "triggered",
-            notified: !!(botToken && chatId),
+            notified: delivery === "sent",
           });
         } else {
           await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso, last_check_note: null }).eq("id", alert.id);

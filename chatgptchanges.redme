@@ -35,3 +35,8 @@ Superadmin follow-up
 - Customer accounts, active tracker filter, paginated plan and payment views.
 - Apply 20261203000200_superadmin_billing.sql after the paid-alert migration.
 - Run the operator role assignment in the Supabase SQL editor after creating the user in Auth. Keep credentials out of this repo.
+
+Superadmin monitoring
+- /webuildin/admin shows a dedicated sign-in page for signed-out users.
+- The dashboard includes Telegram bot and webhook health, linked-account count, scanner heartbeat and a live tracker list with watching, pushed, failed, paused and expired filters.
+- Deploy 20261204000100_telegram_delivery.sql before redeploying admin-alerts and check-alerts. Earlier triggered records appear as unverified because the old scanner timestamp did not prove a successful push.

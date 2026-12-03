@@ -24,3 +24,6 @@ verify_jwt = false
 
 [functions.delete-my-data]
 verify_jwt = false
+
+[functions.admin-alerts]
+verify_jwt = false

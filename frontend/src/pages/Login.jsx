@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { Mail, Lock, ArrowRight, ChevronRight, Ticket } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Mail, Lock, ArrowRight, ChevronRight } from 'lucide-react';
 import { auth, supabase } from '../api';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
 
-export default function Login() {
+export default function Login({ onAdminSignIn } = {}) {
   const [searchParams] = useSearchParams();
   const [mode, setMode] = useState(searchParams.get('mode') === 'signup' ? 'signup' : 'login');
   const [email, setEmail] = useState('');
@@ -17,11 +17,11 @@ export default function Login() {
   const returnTo = /^\/(?![\/\\])/.test(from) && !/[\\\u0000-\u001f]/.test(from) ? from : '/';
 
   useEffect(() => {
-    // Already signed in? Go straight to the tracker
+    if (onAdminSignIn) return;
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) navigate(returnTo, { replace: true });
     });
-  }, [navigate, returnTo]);
+  }, [navigate, returnTo, onAdminSignIn]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -29,17 +29,20 @@ export default function Login() {
       toast.error('Email and password are required');
       return;
     }
-    if (mode === 'signup' && !name) {
+    if (!onAdminSignIn && mode === 'signup' && !name) {
       toast.error('Please enter your name');
       return;
     }
     setLoading(true);
     try {
-      if (mode === 'login') {
+      if (onAdminSignIn || mode === 'login') {
         const { error } = await auth.login(email, password);
         if (error) throw error;
-        toast.success('Welcome back!');
-        navigate(returnTo, { replace: true });
+        if (onAdminSignIn) await onAdminSignIn();
+        else {
+          toast.success('Welcome back!');
+          navigate(returnTo, { replace: true });
+        }
       } else {
         const { error, data } = await auth.signup(email, password, name);
         if (error) throw error;
@@ -76,17 +79,17 @@ export default function Login() {
               <Mail size={34} stroke={2.5} />
             </div>
             <h1 className="text-3xl font-bold tracking-tight font-display mb-2">
-              {mode === 'login' ? 'Welcome back' : 'Create account'}
+              {onAdminSignIn ? 'Superadmin sign in' : mode === 'login' ? 'Welcome back' : 'Create account'}
             </h1>
             <p className="text-white/50 text-sm">
-              {mode === 'login'
+              {onAdminSignIn ? 'Sign in with your authorized MovieTracker account' : mode === 'login'
                 ? 'Sign in to sync your alerts across devices'
                 : 'Optional — the tracker works without an account'}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            {mode === 'signup' && (
+            {!onAdminSignIn && mode === 'signup' && (
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-white/40 uppercase tracking-wider">Full name</label>
                 <input
@@ -99,9 +102,9 @@ export default function Login() {
               </div>
             )}
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-white/40 uppercase tracking-wider">Email address</label>
+              <label htmlFor="login-email" className="text-xs font-semibold text-white/40 uppercase tracking-wider">Email address</label>
               <input
-                type="email"
+                type="email" id="login-email" autoComplete="username" required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
@@ -109,10 +112,10 @@ export default function Login() {
               />
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-white/40 uppercase tracking-wider">Password</label>
+              <label htmlFor="login-password" className="text-xs font-semibold text-white/40 uppercase tracking-wider">Password</label>
               <div className="relative">
                 <input
-                  type="password"
+                  type="password" id="login-password" autoComplete={onAdminSignIn || mode === "login" ? "current-password" : "new-password"} required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -125,7 +128,7 @@ export default function Login() {
             <button type="submit" disabled={loading} className="btn-primary w-full">
               {loading ? (
                 <ArrowRight size={20} className="animate-spin" />
-              ) : mode === 'login' ? (
+              ) : onAdminSignIn || mode === 'login' ? (
                 <><ArrowRight size={20} /> Sign in</>
               ) : (
                 <><ChevronRight size={20} /> Create account</>
@@ -133,7 +136,7 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="text-center text-sm text-white/50 mt-8">
+          {!onAdminSignIn && <p className="text-center text-sm text-white/50 mt-8">
             {mode === 'login'
               ? "Don't have an account? "
               : 'Already have an account? '}
@@ -143,7 +146,7 @@ export default function Login() {
             >
               {mode === 'login' ? 'Sign up' : 'Sign in'}
             </button>
-          </p>
+          </p>}
         </div>
       </motion.div>
     </div>
