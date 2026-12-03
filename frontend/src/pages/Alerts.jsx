@@ -16,10 +16,24 @@ export default function AlertsPage() {
   const [tgStatus, setTgStatus] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
-  const botName = tgStatus?.bot_username || 'Theatre_Movie_tracker_bot';
+  // Friendly name everywhere; the @username only where it opens the bot.
+  const botHandle = tgStatus?.bot_username || 'Theatre_Movie_tracker_bot';
+  const botDisplay = tgStatus?.bot_display_name || 'Movie_tracker';
+  const botLabel = `${botDisplay} (@${botHandle})`;
 
   useEffect(() => {
     loadData();
+  }, []);
+
+  // Keep the connection state honest while this page is open: a /disconnect
+  // sent in Telegram flips the banner here within seconds, no reload needed.
+  useEffect(() => {
+    return telegram.watchStatus((next, event) => {
+      setTgStatus(next);
+      if (event === 'disconnected') {
+        toast('Disconnected in Telegram — this page updated automatically.', { icon: '🔌' });
+      }
+    });
   }, []);
 
   const loadData = async () => {
@@ -113,7 +127,7 @@ export default function AlertsPage() {
             </div>
             <div>
               <p className="text-sm font-bold text-white">
-                Telegram Alerts Active <span className="text-xs text-green-400 font-normal">(@{botName} bot linked)</span>
+                Telegram Alerts Active <span className="text-xs text-green-400 font-normal">— {botLabel} linked</span>
               </p>
               <p className="text-xs text-white/50">
                 Alerts will be delivered instantly to {tgStatus.link?.telegram_username ? `@${tgStatus.link.telegram_username}` : `Chat ID: ${tgStatus.link?.telegram_chat_id}`}
@@ -137,7 +151,7 @@ export default function AlertsPage() {
             <div>
               <p className="text-sm font-bold text-white">Telegram Not Linked</p>
               <p className="text-xs text-white/50">
-                Connect with our @{botName} bot using a 6-digit OTP to receive instant alerts the second bookings open.
+                Connect with {botLabel} using a 6-digit OTP to receive instant alerts the second bookings open.
               </p>
             </div>
           </div>

@@ -137,6 +137,20 @@ export default function Telegram() {
   };
 
   const botName = otpData?.bot_username || status?.bot_username || 'Theatre_Movie_tracker_bot';
+  const botDisplay = otpData?.bot_display_name || status?.bot_display_name || 'Movie_tracker';
+  const botLabel = `${botDisplay} (@${botName})`;
+
+  // A /disconnect sent in Telegram must flip this page too — no reload.
+  useEffect(() => {
+    if (!user) return undefined;
+    return telegram.watchStatus((next, event) => {
+      setStatus(next);
+      if (event === 'disconnected') {
+        setOtpData(null);
+        toast('Disconnected in Telegram — this page updated automatically.', { icon: '🔌' });
+      }
+    });
+  }, [user]);
 
   if (authChecking) {
     return (
@@ -149,19 +163,22 @@ export default function Telegram() {
   return (
     <div className="max-w-3xl mx-auto space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link to={from} className="w-10 h-10 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link to={from} className="w-10 h-10 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors shrink-0">
             <ArrowRight size={18} className="rotate-180" />
           </Link>
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight font-display">Telegram Alerts</h1>
-            <p className="text-white/50 text-sm">Connect with <strong className="text-white">@{botName}</strong> bot to receive instant booking notifications.</p>
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight font-display">Telegram Alerts</h1>
+            <p className="text-white/50 text-sm">
+              Connect with <strong className="text-white">{botDisplay}</strong>{' '}
+              <span className="text-white/40">(@{botName})</span> to receive instant booking notifications.
+            </p>
           </div>
         </div>
         <button
           onClick={checkStatus}
-          className="btn-outline text-xs px-3 py-2 hidden sm:flex items-center gap-1.5"
+          className="btn-outline text-xs px-3 py-2 flex items-center gap-1.5 shrink-0"
           title="Refresh connection status"
         >
           <RefreshCw size={14} /> Refresh
@@ -232,8 +249,16 @@ export default function Telegram() {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="glass-panel p-4 rounded-2xl bg-white/5">
-                  <p className="text-xs text-white/40 uppercase tracking-wider font-semibold mb-1">Bot Name</p>
-                  <p className="font-bold text-white font-mono break-all text-sm sm:text-base">@{botName}</p>
+                  <p className="text-xs text-white/40 uppercase tracking-wider font-semibold mb-1">Bot</p>
+                  <p className="font-bold text-white text-sm sm:text-base break-words">{botDisplay}</p>
+                  <a
+                    href={`https://t.me/${botName}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-accent-400 hover:underline font-mono break-all"
+                  >
+                    @{botName}
+                  </a>
                 </div>
                 <div className="glass-panel p-4 rounded-2xl bg-white/5">
                   <p className="text-xs text-white/40 uppercase tracking-wider font-semibold mb-1">Notification Speed</p>
@@ -349,7 +374,7 @@ export default function Telegram() {
                       </div>
                       <h4 className="font-bold text-sm text-white mb-1">Open Bot</h4>
                       <p className="text-xs text-white/50 leading-relaxed">
-                        Click the button above or search <strong className="text-white">@{botName}</strong> in Telegram.
+                        Click the button above or search <strong className="text-white">{botDisplay}</strong> (<span className="font-mono">@{botName}</span>) in Telegram.
                       </p>
                     </div>
 

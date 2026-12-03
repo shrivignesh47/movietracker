@@ -652,16 +652,27 @@ serve(async (req) => {
     const CONCURRENCY = 6;
     const processAlert = async (alert: any) => {
       checkedCount++;
-      let chatId =
-        alert.telegram_chat_id ||
-        (alert.profile as any)?.telegram_chat_id;
-      if (!chatId && alert.user_id) {
+
+      // Delivery only while the account is STILL linked. telegram_links (or
+      // the profile) is the authority: /disconnect clears the link, the
+      // profile and the alert's own chat id, so a chat id left behind on an
+      // old alert row must never keep sending messages.
+      let chatId: number | string | null = null;
+      if (alert.user_id) {
         const { data: link } = await supabaseAdmin
           .from("telegram_links")
           .select("telegram_chat_id")
           .eq("user_id", alert.user_id)
           .maybeSingle();
         chatId = link?.telegram_chat_id ?? null;
+      }
+      if (!chatId) chatId = (alert.profile as any)?.telegram_chat_id ?? null;
+      if (!chatId && alert.telegram_chat_id) {
+        // No live link anymore — drop the stale id so it can't be reused.
+        await supabaseAdmin
+          .from("alerts")
+          .update({ telegram_chat_id: null })
+          .eq("id", alert.id);
       }
 
       const primaryIsDistrict = alert.source === "district";

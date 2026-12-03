@@ -158,7 +158,10 @@ export default function AlertModal({
   }, []);
 
   const connected = !!tgStatus?.connected;
+  // Friendly name for prose; the @username only on links that open the bot.
   const botName = tgStatus?.bot_username || 'Theatre_Movie_tracker_bot';
+  const botDisplay = tgStatus?.bot_display_name || 'Movie_tracker';
+  const botLabel = `${botDisplay} (@${botName})`;
   const initialSuggestions = Array.isArray(initial.suggestions) ? initial.suggestions : [];
   // Always the union: the movie's own theatres first (most relevant), then
   // every other theatre we know in the city from BOTH platforms — including
@@ -519,12 +522,12 @@ export default function AlertModal({
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md">
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            className="glass-panel p-6 sm:p-8 rounded-4xl max-w-xl w-full max-h-[92vh] overflow-y-auto relative border border-white/15"
+            className="glass-panel p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-8 sm:pb-8 rounded-t-3xl sm:rounded-4xl max-w-xl w-full max-h-[92vh] overflow-y-auto relative border border-white/15"
           >
             <button
               onClick={onClose}
@@ -804,7 +807,7 @@ export default function AlertModal({
                           {tgStatus.link?.telegram_username
                             ? `@${tgStatus.link.telegram_username}`
                             : `chat ${tgStatus.link?.telegram_chat_id}`}
-                          {' '}via @{botName}
+                          {' '}via {botLabel}
                         </p>
                       </div>
                     </div>
@@ -817,7 +820,7 @@ export default function AlertModal({
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-white">Connect Telegram to continue</p>
                           <p className="text-xs text-white/50">
-                            Alerts are delivered on Telegram — link @{botName} once with a 6-digit code.
+                            Alerts are delivered on Telegram — link {botLabel} once with a 6-digit code.
                           </p>
                         </div>
                       </div>

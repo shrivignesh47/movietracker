@@ -38,22 +38,44 @@ export const auth = {
 // ============================================
 // Telegram (OTP + Status + Direct Link)
 // ============================================
+// Bot identity. The friendly Telegram first_name (BotFather `/setname`) is
+// what we show in the UI; the @username is what a user actually taps to open
+// the bot, so it only appears on links/buttons that open Telegram.
+const BOT_DISPLAY_NAME = 'Movie_tracker';
 const DEFAULT_BOT_NAME = 'Theatre_Movie_tracker_bot';
 
 // Bot username read from the edge function (env-driven), cached for 10 min so
-// the 3-second OTP polling loop doesn't hammer the function per page load.
+// the OTP polling loop doesn't hammer the function per page load.
 let botNameCache = { name: null, at: 0 };
 
 export const telegram = {
   // Generate OTP for connecting Telegram bot
   generateOtp: async () => {
-    try {
-      const res = await EF.post('/telegram-otp', { action: 'generate' });
-      if (res.data?.ok) return res.data;
-    } catch (_) {
-      // Fallback: direct Supabase insert if Edge Function is offline
+    // One account ↔ one chat. Refuse here too, so the user reads
+    // "disconnect first" instead of receiving a code they cannot use.
+    const st = await telegram.status();
+    if (st?.data?.connected) {
+      throw new Error(
+        `Already connected to chat ${st.data.link?.telegram_chat_id} — disconnect first to connect a different chat.`
+      );
     }
 
+    let efRefusal = null;
+    try {
+      const res = await EF.post('/telegram-otp', { action: 'generate' });
+      if (res.data?.ok) {
+        return { ...res.data, bot_display_name: res.data.bot_display_name || BOT_DISPLAY_NAME };
+      }
+      efRefusal = res.data?.error || 'Could not generate an OTP';
+    } catch (err) {
+      // A response means the function deliberately refused (409 already
+      // connected, 401 not signed in) — never fall back past a refusal.
+      if (err?.response) efRefusal = err.response.data?.error || 'Could not generate an OTP';
+      // No response at all → function unreachable → use the fallback below.
+    }
+    if (efRefusal) throw new Error(efRefusal);
+
+    // Fallback: direct Supabase insert if Edge Function is offline
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Please sign in to connect Telegram');
 
@@ -80,6 +102,7 @@ export const telegram = {
       otp: otpCode,
       expires_at: expiresAt,
       bot_username: DEFAULT_BOT_NAME,
+      bot_display_name: BOT_DISPLAY_NAME,
       telegram_url: `https://t.me/${DEFAULT_BOT_NAME}?start=${otpCode}`,
     };
   },
@@ -101,10 +124,13 @@ export const telegram = {
         }
       } catch (_) { /* function offline — the constant below is verified correct */ }
     }
+    const botDisplay = BOT_DISPLAY_NAME;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.user) return { data: { connected: false, bot_username: botUsername } };
+      if (!session?.user) {
+        return { data: { connected: false, bot_username: botUsername, bot_display_name: botDisplay } };
+      }
       const user = session.user;
 
       const [{ data: link }, { data: profile }] = await Promise.all([
@@ -112,13 +138,26 @@ export const telegram = {
         supabase.from('profiles').select('telegram_chat_id, telegram_username').eq('id', user.id).maybeSingle(),
       ]);
 
-      const chatId = link?.telegram_chat_id || profile?.telegram_chat_id || null;
-      const tgUsername = link?.telegram_username || profile?.telegram_username || null;
+      // The link row is authoritative. A profile-only chat id counts only
+      // when no OTHER account owns that chat — one chat serves one account,
+      // so a stale row left by an older build must not look connected.
+      let chatId = link?.telegram_chat_id || null;
+      let tgUsername = link?.telegram_username || null;
+      if (!chatId && profile?.telegram_chat_id) {
+        const { data: foreign } = await supabase
+          .from('telegram_links')
+          .select('user_id')
+          .eq('telegram_chat_id', profile.telegram_chat_id)
+          .neq('user_id', user.id)
+          .maybeSingle();
+        if (!foreign) {
+          chatId = profile.telegram_chat_id;
+          tgUsername = profile.telegram_username;
+        }
+      }
 
-      // Self-heal: linking writes BOTH rows. Older builds silently dropped the
-      // link row when a second account claimed the same chat, leaving the
-      // profile as the only record — rebuild whichever row is missing so the
-      // account can never look disconnected while the chat still receives
+      // Self-heal: linking writes BOTH rows — rebuild whichever is missing so
+      // the account can never look disconnected while the chat still receives
       // its alerts.
       if (chatId) {
         if (!link?.telegram_chat_id) {
@@ -141,6 +180,7 @@ export const telegram = {
         data: {
           connected: !!chatId,
           bot_username: botUsername,
+          bot_display_name: botDisplay,
           link: chatId
             ? {
                 telegram_chat_id: chatId,
@@ -151,11 +191,43 @@ export const telegram = {
         },
       };
     } catch (_) {
-      return { data: { connected: false, bot_username: botUsername } };
+      return { data: { connected: false, bot_username: botUsername, bot_display_name: botDisplay } };
     }
   },
 
-  // Disconnect Telegram
+  // Watch connection state while a page is open. A /disconnect sent in
+  // Telegram must flip the website UI on its own — pages poll cheaply (DB
+  // read) every 10s while visible and immediately on tab focus, and get an
+  // explicit `disconnected` event so they can tell the user what happened.
+  watchStatus: (onChange, intervalMs = 10000) => {
+    let prev = null;
+    let alive = true;
+    const tick = async () => {
+      if (!alive || document.hidden) return;
+      try {
+        const res = await telegram.status();
+        if (!alive) return;
+        const next = res?.data || null;
+        const dropped = !!prev?.connected && !next?.connected;
+        prev = next;
+        onChange(next, dropped ? 'disconnected' : null);
+      } catch (_) { /* transient — next tick retries */ }
+    };
+    tick();
+    const timer = setInterval(tick, intervalMs);
+    const onFocus = () => tick();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  },
+
+  // Disconnect Telegram — clears the link, the profile and the chat id on
+  // every alert, so the scanner stops sending immediately.
   disconnect: async () => {
     try {
       const res = await EF.post('/telegram-otp', { action: 'disconnect' });
@@ -169,16 +241,21 @@ export const telegram = {
         telegram_chat_id: null,
         telegram_username: null,
       }).eq('id', user.id);
+      await supabase.from('alerts').update({ telegram_chat_id: null }).eq('user_id', user.id);
     }
     return { data: { ok: true } };
   },
 
-  // Manual chat ID connection
+  // Manual chat ID connection — the backend's 1:1 rules are surfaced as-is.
   connect: async (data) => {
     try {
       const res = await EF.post('/telegram-otp', { action: 'connect_manual', ...data });
       if (res.data) return res;
-    } catch (_) {}
+    } catch (err) {
+      // Deliberate refusal (already connected here / there) — show it.
+      if (err?.response) throw new Error(err.response.data?.error || 'Could not connect Telegram');
+      // Function unreachable → direct fallback below.
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Sign in required');
@@ -186,18 +263,36 @@ export const telegram = {
     const chatId = Number(data.telegram_chat_id);
     const username = data.telegram_username ? String(data.telegram_username).replace('@', '') : null;
 
+    // Same 1:1 rules as the edge function (it may be offline).
+    const { data: ownLink } = await supabase
+      .from('telegram_links').select('telegram_chat_id').eq('user_id', user.id).maybeSingle();
+    if (ownLink?.telegram_chat_id && Number(ownLink.telegram_chat_id) !== chatId) {
+      throw new Error(`Already connected to chat ${ownLink.telegram_chat_id} — disconnect first to connect a different chat.`);
+    }
+    const { data: owner } = await supabase
+      .from('telegram_links').select('user_id').eq('telegram_chat_id', chatId).neq('user_id', user.id).maybeSingle();
+    if (owner) throw new Error('This chat is already connected to another MovieTracker account — ask them to send /disconnect first.');
+
     const { error } = await supabase.from('telegram_links').upsert({
       user_id: user.id,
       telegram_chat_id: chatId,
       telegram_username: username,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id' });
-    if (error) throw new Error(error.message);
+    if (error) {
+      throw new Error(
+        error.code === '23505'
+          ? 'This chat is already connected to another MovieTracker account — ask them to send /disconnect first.'
+          : error.message
+      );
+    }
 
     await supabase.from('profiles').update({
       telegram_chat_id: chatId,
       telegram_username: username,
     }).eq('id', user.id);
+    await supabase.from('alerts').update({ telegram_chat_id: chatId })
+      .eq('user_id', user.id).is('telegram_chat_id', null);
 
     return { data: { ok: true, connected: true } };
   },

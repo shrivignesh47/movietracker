@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="MovieTracker">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <pattern id="stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="4" height="8" fill="#f43f5e"/>
+      <rect x="4" width="4" height="8" fill="#ffffff"/>
+    </pattern>
+    <clipPath id="armClip">
+      <rect x="12" y="14" width="40" height="11" rx="3.5"/>
+    </clipPath>
+  </defs>
+
+  <rect width="64" height="64" rx="14" fill="#0f1015"/>
+  <rect width="64" height="64" rx="14" fill="url(#brand)" opacity="0.08"/>
+
+  <!-- clapper arm -->
+  <g clip-path="url(#armClip)">
+    <rect x="12" y="14" width="40" height="11" fill="#101116"/>
+    <rect x="12" y="14" width="40" height="11" fill="url(#stripes)" opacity="0.92"/>
+  </g>
+
+  <!-- board -->
+  <rect x="12" y="27" width="40" height="23" rx="5" fill="#14151c" stroke="url(#brand)" stroke-width="2"/>
+
+  <!-- play mark -->
+  <path d="M27.5 32.5 L41 38.5 L27.5 44.5 Z" fill="#ffffff"/>
+</svg>

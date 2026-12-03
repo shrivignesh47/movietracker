@@ -33,7 +33,7 @@ export default function Layout() {
   return (
     <div className="min-h-screen bg-dark-980 text-white">
       {/* ============ DESKTOP NAV ============ */}
-      <nav className="fixed top-0 left-0 right-0 z-50 bg-dark-980/85 backdrop-blur-xl border-b border-white/10">
+      <nav className="fixed top-0 left-0 right-0 z-50 bg-dark-980/85 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 cursor-pointer shrink-0" onClick={() => navigate('/')}>
             <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-accent-500 to-cinema-600 flex items-center justify-center font-bold text-lg shadow-neon">
@@ -85,7 +85,7 @@ export default function Layout() {
       </nav>
 
       {/* ============ MOBILE TOP BAR ============ */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-50 bg-dark-980/90 backdrop-blur-xl border-b border-white/10">
+      <header className="md:hidden fixed top-0 left-0 right-0 z-50 bg-dark-980/90 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
         <div className="h-16 flex items-center justify-between px-4">
           <button
             onClick={() => setMobileMenuOpen(true)}
@@ -103,10 +103,10 @@ export default function Layout() {
             </span>
           </div>
           <button
-            onClick={() => navigate('/login')}
+            onClick={() => navigate(user ? '/alerts' : '/login')}
             className="text-xs font-bold bg-gradient-to-r from-accent-500 to-cinema-600 text-white px-4 py-2.5 rounded-xl shadow-neon active:scale-95"
           >
-            {user ? 'Account' : 'Sign in'}
+            {user ? 'Alerts' : 'Sign in'}
           </button>
         </div>
       </header>
@@ -150,7 +150,7 @@ export default function Layout() {
         </motion.div>
       )}
 
-      <main className="pt-16 md:pt-16 px-4 pb-16 max-w-7xl mx-auto w-full">
+      <main className="pt-[calc(4rem_+_env(safe-area-inset-top))] px-4 pb-16 max-w-7xl mx-auto w-full">
         <Outlet />
       </main>
 
@@ -171,16 +171,16 @@ export default function Layout() {
           <div className="text-sm">
             <p className="font-bold text-white mb-3 font-display">Product</p>
             <ul className="space-y-2 text-white/50">
-              <li><a onClick={() => navigate('/')} className="hover:text-accent-400 cursor-pointer transition-colors">Tracker</a></li>
-              <li><a onClick={() => navigate('/alerts')} className="hover:text-accent-400 cursor-pointer transition-colors">My Alerts</a></li>
-              <li><a onClick={() => navigate('/telegram')} className="hover:text-accent-400 cursor-pointer transition-colors">Telegram setup</a></li>
+              <li><FooterLink onClick={() => navigate('/')}>Tracker</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/alerts')}>My Alerts</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/telegram')}>Telegram setup</FooterLink></li>
             </ul>
           </div>
           <div className="text-sm">
             <p className="font-bold text-white mb-3 font-display">Account</p>
             <ul className="space-y-2 text-white/50">
-              <li><a onClick={() => navigate('/login')} className="hover:text-accent-400 cursor-pointer transition-colors">Sign in / Sign up</a></li>
-              <li><a onClick={() => navigate('/admin')} className="hover:text-accent-400 cursor-pointer transition-colors">Superadmin</a></li>
+              <li><FooterLink onClick={() => navigate('/login')}>Sign in / Sign up</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/admin')}>Superadmin</FooterLink></li>
             </ul>
           </div>
         </div>
@@ -205,8 +205,7 @@ function navLink({ to, label, icon, active }) {
   );
 }
 
-function mobileLink({ to, icon, children, onClick }) {
-  const navigate = useNavigate();
+function mobileLink({ to, icon, children, onClick }) {  const navigate = useNavigate();
   return (
     <a
       onClick={(e) => {
@@ -219,5 +218,18 @@ function mobileLink({ to, icon, children, onClick }) {
       {icon}
       <span>{children}</span>
     </a>
+  );
+}
+
+/** Footer navigation — a real <button> so it is keyboard focusable. */
+function FooterLink({ onClick, children }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="text-left hover:text-accent-400 transition-colors focus-visible:outline-none focus-visible:text-accent-400"
+    >
+      {children}
+    </button>
   );
 }

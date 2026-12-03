@@ -14,7 +14,15 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const botUsername = Deno.env.get("TELEGRAM_BOT_USERNAME") || "movietracker_bot";
+    const botUsername = Deno.env.get("TELEGRAM_BOT_USERNAME") || "Theatre_Movie_tracker_bot";
+    // Friendly display name (Telegram first_name, set via BotFather /setname).
+    const botDisplayName = Deno.env.get("TELEGRAM_BOT_DISPLAY_NAME") || "Movie_tracker";
+
+    // Refusal text used by every "already connected" guard below.
+    const alreadyConnected = (chat: number, kind: "self" | "chat", other?: string | null) =>
+      kind === "self"
+        ? `Already connected to chat ${chat}. Disconnect it first, then connect a different chat.`
+        : `This chat is already connected to ${other || "another MovieTracker account"}. Ask them to send /disconnect in the chat, or connect a different chat.`;
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
 
@@ -61,21 +69,42 @@ serve(async (req) => {
         .eq("id", user.id)
         .maybeSingle();
 
-      const chatId = link?.telegram_chat_id || profile?.telegram_chat_id;
-      const tgUsername = link?.telegram_username || profile?.telegram_username;
+      // The link row is authoritative. A profile-only chat id is trusted only
+      // when no OTHER account owns that chat (one chat = one account); a stale
+      // row from an older build is cleared instead of showing a false
+      // "connected".
+      let chatId: number | null = link?.telegram_chat_id ?? null;
+      let tgUsername = link?.telegram_username ?? null;
+      if (!chatId && profile?.telegram_chat_id) {
+        const { data: foreign } = await supabaseAdmin
+          .from("telegram_links")
+          .select("user_id")
+          .eq("telegram_chat_id", profile.telegram_chat_id)
+          .neq("user_id", user.id)
+          .maybeSingle();
+        if (foreign) {
+          await supabaseAdmin
+            .from("profiles")
+            .update({ telegram_chat_id: null, telegram_username: null })
+            .eq("id", user.id);
+        } else {
+          chatId = profile.telegram_chat_id;
+          tgUsername = profile.telegram_username;
+        }
+      }
 
-      // Self-heal: linking writes BOTH rows. If one write was lost (older
-      // builds silently dropped the link row when a second account claimed
-      // the same chat), rebuild it so the account can never look disconnected
-      // while the chat still receives its alerts.
+      // Self-heal: linking writes BOTH rows. If one write was lost, rebuild it
+      // so the account can never look disconnected while the chat still
+      // receives its alerts.
       if (chatId) {
         if (!link?.telegram_chat_id) {
-          await supabaseAdmin.from("telegram_links").upsert({
+          const { error: healError } = await supabaseAdmin.from("telegram_links").upsert({
             user_id: user.id,
             telegram_chat_id: chatId,
             telegram_username: tgUsername,
             updated_at: new Date().toISOString(),
           }, { onConflict: "user_id" });
+          if (healError) console.error("telegram link self-heal failed:", healError.message);
         }
         if (!profile?.telegram_chat_id) {
           await supabaseAdmin.from("profiles").update({
@@ -90,6 +119,7 @@ serve(async (req) => {
           ok: true,
           connected: !!chatId,
           bot_username: botUsername,
+          bot_display_name: botDisplayName,
           link: chatId
             ? {
                 telegram_chat_id: chatId,
@@ -108,6 +138,25 @@ serve(async (req) => {
         return new Response(
           JSON.stringify({ ok: false, error: "Please log in to link your Telegram account" }),
           { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      // Already connected? One account ↔ one chat: refuse instead of quietly
+      // pointing the account at a second chat.
+      const { data: existing } = await supabaseAdmin
+        .from("telegram_links")
+        .select("telegram_chat_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (existing?.telegram_chat_id) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            connected: true,
+            error: alreadyConnected(Number(existing.telegram_chat_id), "self"),
+            link: { telegram_chat_id: Number(existing.telegram_chat_id) },
+          }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
 
@@ -142,6 +191,7 @@ serve(async (req) => {
           otp: otpCode,
           expires_at: expiresAt,
           bot_username: botUsername,
+          bot_display_name: botDisplayName,
           telegram_url: botUrl,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -162,6 +212,12 @@ serve(async (req) => {
         .from("profiles")
         .update({ telegram_chat_id: null, telegram_username: null })
         .eq("id", user.id);
+      // Stop delivery as well — otherwise the scanner would keep using the
+      // chat id stored on each alert after the account was unlinked.
+      await supabaseAdmin
+        .from("alerts")
+        .update({ telegram_chat_id: null })
+        .eq("user_id", user.id);
 
       return new Response(JSON.stringify({ ok: true, message: "Telegram unlinked" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -187,9 +243,42 @@ serve(async (req) => {
 
       const tgUser = body.telegram_username ? String(body.telegram_username).replace("@", "") : null;
 
-      // Upsert telegram_links. A chat may be linked by several accounts —
-      // if the write still fails, say so instead of silently updating only
-      // the profile (that divergence is what made accounts look disconnected).
+      // ---- 1:1 rules: refuse instead of silently re-pointing a link ----
+      const { data: ownLink } = await supabaseAdmin
+        .from("telegram_links")
+        .select("telegram_chat_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (ownLink?.telegram_chat_id && Number(ownLink.telegram_chat_id) !== chatId) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: alreadyConnected(Number(ownLink.telegram_chat_id), "self"),
+            link: { telegram_chat_id: Number(ownLink.telegram_chat_id) },
+          }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { data: chatOwner } = await supabaseAdmin
+        .from("telegram_links")
+        .select("user_id, profiles:user_id(email)")
+        .eq("telegram_chat_id", chatId)
+        .neq("user_id", user.id)
+        .maybeSingle();
+      if (chatOwner) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: alreadyConnected(chatId, "chat", chatOwner.profiles?.email ?? null),
+          }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      // Upsert telegram_links. The unique constraints (user_id AND
+      // telegram_chat_id) are the last line of defence — if a concurrent
+      // request won the race, answer with the same friendly refusal.
       const { error: linkError } = await supabaseAdmin.from("telegram_links").upsert({
         user_id: user.id,
         telegram_chat_id: chatId,
@@ -197,8 +286,14 @@ serve(async (req) => {
         updated_at: new Date().toISOString(),
       }, { onConflict: "user_id" });
       if (linkError) {
+        const taken = linkError.code === "23505";
         return new Response(
-          JSON.stringify({ ok: false, error: `Could not save Telegram link: ${linkError.message}` }),
+          JSON.stringify({
+            ok: false,
+            error: taken
+              ? alreadyConnected(chatId, "chat", null)
+              : `Could not save Telegram link: ${linkError.message}`,
+          }),
           { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }

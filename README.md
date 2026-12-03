@@ -303,25 +303,45 @@ never npm-build inside the container.
 3. User clicks the link (or opens the bot and pastes the OTP).
 4. Telegram hits `telegram-webhook` with `/start 258693` (or a bare
    `258693`); the handler picks a **live** code (unused + unexpired, newest
-   first), claims it with a conditional `UPDATE … WHERE is_used=false` so two
-   messages can never both succeed, then writes:
-   - `telegram_links` (one row per account — **a chat may be linked by many
-     accounts**; only `user_id` is unique)
+   first) and — **before consuming it** — enforces the 1:1 rules:
+   - this chat already belongs to a different account → refused with
+     *"This chat is already connected to `<email>` — send /disconnect first"*;
+   - this account is already linked to another chat → refused with
+     *"Already connected to chat `<id>` — disconnect first"*.
+
+   Because the refusal happens **before** the claim, the same OTP stays valid
+   and can be re-sent right after `/disconnect`. Otherwise the code is claimed
+   with a conditional `UPDATE … WHERE is_used=false` (two messages can never
+   both succeed) and the handler writes:
+   - `telegram_links` — **UNIQUE on both `user_id` and `telegram_chat_id`**
+     (one account ↔ one chat, enforced by the schema as well as the code)
    - `profiles.telegram_chat_id` / `telegram_username`
    - back-fills `alerts.telegram_chat_id` where NULL
-   and replies naming the linked account email, plus *"this chat receives
-   alerts for N MovieTracker accounts"* when the chat is shared.
-5. The website decides connectivity from the **database** (link row, else the
-   profile's chat id) and only asks the edge function for the bot username
-   (cached 10 min). So a function hiccup or an expired token can never flash
-   **Disconnected** for a linked account; if one of the two rows is missing it
-   is rebuilt on read (self-heal).
-6. From then on, `check-alerts` resolves the chat id as:
-   `alert.telegram_chat_id → profiles → telegram_links`.
+   and replies naming the linked account email.
+5. The website decides connectivity from the **database** (the link row wins;
+   a profile-only chat id counts only when no *other* account owns that chat)
+   and only asks the edge function for the bot username (cached 10 min). So a
+   function hiccup or an expired token can never flash **Disconnected** for a
+   linked account; if one of the two rows is missing it is rebuilt on read
+   (self-heal). While `/alerts` or `/telegram` is open, `telegram.watchStatus`
+   re-reads that state every 10 s (and immediately on tab focus) — a
+   `/disconnect` sent in Telegram flips the banner and shows a toast
+   *"Disconnected in Telegram — this page updated automatically."* within
+   seconds, no reload.
+6. From then on, `check-alerts` resolves the chat id from
+   `telegram_links → profiles` only. A chat id still sitting on an old
+   `alerts` row is treated as stale and cleared, so a disconnected chat can
+   never receive another message.
 
-Disconnect is available both on the website (`action:'disconnect'`, this
-account only) and in the bot (`/disconnect`, which unlinks **every** account
-on that chat — that is what stops delivery to the chat).
+Disconnect exists on both sides — the website (`action:'disconnect'`, this
+account only) and the bot (`/disconnect`) — and **both do the same three
+writes**: delete the link, clear the profile, null `alerts.telegram_chat_id`.
+Delivery stops immediately and the website UI follows on its next poll.
+
+**Bot name:** the bot's Telegram first_name is **Movie_tracker**
+(`@Theatre_Movie_tracker_bot`). The UI shows the friendly name in prose and
+the `@username` only on links/buttons that actually open Telegram; the edge
+functions expose `bot_display_name` so the frontend never hardcodes it.
 
 ---
 
@@ -382,8 +402,9 @@ on that chat — that is what stops delivery to the chat).
 | Theater-level | e.g. `Cinepolis` | that specific theater (normalized name match — display names and stored slugs both work) has sessions |
 | Language/date-scoped | either | additionally filtered by `language` and/or `target_date` |
 
-**Chat id resolution order:** `alerts.telegram_chat_id` → `profiles` →
-`telegram_links`. Alerts created before linking are back-filled on connect.
+**Chat id resolution order:** `telegram_links` → `profiles`; a chat id that
+exists only on the alert row (no live link) is treated as stale and cleared.
+Alerts created before linking are back-filled on connect.
 
 ---
 
@@ -399,10 +420,34 @@ on that chat — that is what stops delivery to the chat).
 | `/help` | Command list |
 | `/disconnect` | Unlink this chat |
 
-> **Chat-scoped commands:** several website accounts can share one Telegram
-> chat, so `/status`, `/alerts` and `/cancel` cover *everything routed to this
-> chat* — the OTP-linked user plus any profile/alerts carrying this
-> `telegram_chat_id` — not just the linked account.
+> **Chat-scoped commands:** one chat serves exactly one account, so
+> `/status`, `/alerts` and `/cancel` cover everything routed to *this chat*
+> (the linked account, plus any legacy profile/alerts rows still carrying
+> this `telegram_chat_id`).
+
+---
+
+## PWA
+
+Installable from the browser (Android / iOS / desktop) as a home-screen app:
+
+- `frontend/public/manifest.webmanifest` — `display: standalone`, dark theme,
+  192/512 icons plus a maskable variant, and shortcuts to **My Alerts** and
+  **Telegram setup**.
+- `frontend/public/sw.js` — static-shell service worker: navigations are
+  **network-first** (nginx serves `index.html` with `no-cache`, falling back
+  to the cached shell only when offline), content-hashed `/assets/*` are
+  cache-first, everything else same-origin is stale-while-revalidate. The
+  Supabase API and fonts are cross-origin and **never cached**, so alert data
+  always comes from the network.
+- Registered only in production builds (`import.meta.env.PROD`) so `vite dev`
+  is never haunted by a stale worker.
+- Icons are generated locally by `node frontend/scripts/gen-icons.mjs`
+  (dependency-free SDF renderer, 3× supersampled) — re-run it only if the
+  branding changes.
+- nginx serves `/sw.js` (`no-cache` + `Service-Worker-Allowed: /`) and
+  `/manifest.webmanifest` (`no-cache`) so an update always reaches installed
+  apps.
 
 ---
 
@@ -461,8 +506,8 @@ only one scanner run regardless of how many instances you deploy.
 | Function | Method / auth | Purpose |
 |---|---|---|
 | `check-alerts` | POST · `x-cron-secret` **or** user JWT | Takes the `scanner_state` heartbeat lock (skips when a run is active), then scans all `is_active` alerts in a **pool of 6**; BMS region resolver + buytickets date-chip walk + venue session parsing + theater match + language/date filter; District cinema/session check with Language-bucket filter; second pass on the other platform (stored `alt_source_movie_id` or live resolve from the District city listing) before giving up; sends Telegram on first open. Returns `{ok, checked, notified, tookMs, results:[{id, movie, theater, status: watching\|triggered\|already_triggered, note}]}` |
-| `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP. Commands are **chat-scoped** — union of the linked user, profiles with this `telegram_chat_id`, and alerts addressed to the chat |
-| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual`. `status` answers from the DB (self-healing a missing row) and only enriches `bot_username` |
+| `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP. **1:1 enforced before the OTP is consumed** (`chat_taken` / `account_taken` refusals, same code reusable after `/disconnect`); `/disconnect` clears link + profile + `alerts.telegram_chat_id`. Commands are **chat-scoped** |
+| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual`. `generate` → **409** when already connected; `connect_manual` refuses with `Already connected…` when either side is taken (23505 → same message); `status` answers from the DB (link row authoritative, self-healing) and enriches `bot_username` + `bot_display_name` |
 | `telegram-alerts` | POST | Sends a message (incl. `is_test:true`) to a given `telegram_chat_id` |
 | `scrape-movies` | POST | `{source: 'bookmyshow'\|'district'\|'both', city_code}` → live movie listings (ET ids, posters, language, genre, slug, `release_status`, `release_date`). BookMyShow reads **two lists** — `discover/movies` (→ `now_showing`) and `discover/upcoming-movies-<slug>` (→ `upcoming`, region-slug pattern verified across regions) — with `discover/home` as fallback; District parses grid cards + inline links + JSON-LD and `MovieData` `release_date` epochs (future date → `upcoming`). `both` merges both platforms into one card per movie with `sources[]` + `alt_movie_id`/`alt_slug` (cross-platform id), statuses folded (`upcoming` wins when platforms disagree) and a `counts` breakdown (`now_showing`/`upcoming`/`untagged`). Honest `{blocked, notListed, note}` states · **60 s response cache** (`x-cache: hit`) |
 | `scrape-theaters` | POST | `{source, movie_id, city_code, date?, slug?, language?, alt_id?, alt_slug?}` → show dates (date chips), venue cards with sessions/price tiers, `languages[]`, `suggestions[]` (every known theatre incl. 0-session ones), `source_used`. `language` filters sessions; `alt_id` cross-platform fallback when the requested platform has nothing · **60 s response cache** (`x-cache: hit`) |
@@ -477,7 +522,7 @@ only one scanner run regardless of how many instances you deploy.
 |---|---|
 | `profiles` | 1:1 with `auth.users`; `role` (`user`/`superadmin`), `telegram_chat_id`, `telegram_username`. Auto-created by trigger on signup |
 | `alerts` | The core row: `movie_title`, `source` (`bookmyshow`/`district`), `city_code`, `city_name`, `source_movie_id`, `slug`, `theater_name`, `language`, `target_date`, `alt_source_movie_id`, `alt_slug`, `is_active`, `status` (`pending`/`triggered`/`error`), `last_checked_at`, `last_notified_at`, `last_check_note` |
-| `telegram_links` | `user_id` ↔ `telegram_chat_id`; **`user_id` unique, `telegram_chat_id` not** — one account → one chat, but a shared chat (family/team) may hold many accounts |
+| `telegram_links` | `user_id` ↔ `telegram_chat_id`; **both unique** — one account → one chat *and* one chat → one account (a second connection is refused with "disconnect first") |
 | `telegram_otps` | 6-digit codes, `expires_at` (15 min), `is_used` (claimed atomically) |
 | `scanner_state` | Single-row heartbeat: `locked_at`/`locked_by` (5-min self-expiring scanner lock), `last_run_at`, `last_run_ms` |
 | `cities` / `movies` / `theaters` / `movie_theaters` | Scraping caches |

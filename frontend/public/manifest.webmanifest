@@ -1,0 +1,35 @@
+{
+  "name": "MovieTracker — Book Tickets Before They Sell Out",
+  "short_name": "MovieTracker",
+  "description": "Track movies on BookMyShow & District and get instant Telegram alerts the second bookings open.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0b0e",
+  "theme_color": "#0a0b0e",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["entertainment", "news", "utilities"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Alerts",
+      "short_name": "Alerts",
+      "description": "Watched movies and their booking status",
+      "url": "/alerts",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Telegram setup",
+      "short_name": "Telegram",
+      "description": "Connect the bot that sends your ticket alerts",
+      "url": "/telegram",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

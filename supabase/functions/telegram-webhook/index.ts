@@ -103,6 +103,38 @@ serve(async (req) => {
         return { status: candidates.some((r: any) => r.is_used) ? "already_used" : "expired" };
       }
 
+      // ---- "already connected" rules (checked BEFORE the code is consumed,
+      // so the same code stays valid and can be re-sent right after /disconnect) ----
+      // a) This chat already belongs to a DIFFERENT website account.
+      const { data: chatLink } = await supabaseAdmin
+        .from("telegram_links")
+        .select("user_id, profiles:user_id(email)")
+        .eq("telegram_chat_id", chatId)
+        .maybeSingle();
+      if (chatLink && chatLink.user_id !== live.user_id) {
+        return { status: "chat_taken", accountEmail: chatLink.profiles?.email ?? null };
+      }
+      // Same rule via a profile that still carries the chat (older rows).
+      const { data: chatProfile } = await supabaseAdmin
+        .from("profiles")
+        .select("id, email")
+        .eq("telegram_chat_id", chatId)
+        .neq("id", live.user_id)
+        .maybeSingle();
+      if (chatProfile) {
+        return { status: "chat_taken", accountEmail: chatProfile.email ?? null };
+      }
+
+      // b) This website account is already connected to ANOTHER chat.
+      const { data: ownLink } = await supabaseAdmin
+        .from("telegram_links")
+        .select("telegram_chat_id")
+        .eq("user_id", live.user_id)
+        .maybeSingle();
+      if (ownLink?.telegram_chat_id && Number(ownLink.telegram_chat_id) !== Number(chatId)) {
+        return { status: "account_taken", chatId: Number(ownLink.telegram_chat_id) };
+      }
+
       // Atomic claim: `is_used false → true` must affect exactly one row.
       const { data: claimed } = await supabaseAdmin
         .from("telegram_otps")
@@ -117,15 +149,29 @@ serve(async (req) => {
       const userId = live.user_id;
       const accountEmail: string | null = live.profiles?.email ?? null;
 
-      // Link in telegram_links (one row per account — a chat may now be
-      // shared by several accounts, so this insert can no longer collide).
+      // Link in telegram_links — 1:1 on both sides. A unique violation here
+      // means another account claimed this chat in the same instant: give the
+      // code back (so it can be reused after /disconnect) and report it.
       const { error: linkError } = await supabaseAdmin.from("telegram_links").upsert({
         user_id: userId,
         telegram_chat_id: chatId,
         telegram_username: username || null,
         updated_at: new Date().toISOString(),
       }, { onConflict: "user_id" });
-      if (linkError) console.error("telegram link upsert failed:", linkError.message);
+      if (linkError) {
+        console.error("telegram link upsert failed:", linkError.message);
+        await supabaseAdmin
+          .from("telegram_otps")
+          .update({ is_used: false })
+          .eq("id", live.id)
+          .eq("is_used", true);
+        const { data: holder } = await supabaseAdmin
+          .from("telegram_links")
+          .select("profiles:user_id(email)")
+          .eq("telegram_chat_id", chatId)
+          .maybeSingle();
+        return { status: "chat_taken", accountEmail: holder?.profiles?.email ?? null };
+      }
 
       // Link in profiles
       await supabaseAdmin.from("profiles").update({
@@ -138,27 +184,55 @@ serve(async (req) => {
         telegram_chat_id: chatId,
       }).eq("user_id", userId).is("telegram_chat_id", null);
 
-      // How many website accounts now deliver to THIS chat (families/teams
-      // share one Telegram chat on purpose).
-      const { count: chatAccounts } = await supabaseAdmin
-        .from("telegram_links")
-        .select("id", { count: "exact", head: true })
-        .eq("telegram_chat_id", chatId);
+      return { status: "success", profile: live.profiles, accountEmail };
+    };
 
-      return { status: "success", profile: live.profiles, accountEmail, chatAccounts: chatAccounts ?? 1 };
+    // ---- one message per refusal, each saying exactly how to continue ----
+    const alreadyConnectedMessages = {
+      chat_taken: (res: any) =>
+        `🔒 *Chat already connected*\n\nThis Telegram chat is already connected to ${res?.accountEmail ? `\`${res.accountEmail}\`` : "another MovieTracker account"}.\n\n*To continue:* send \`/disconnect\` here to unlink it, then send your 6-digit code again (it stays valid until it expires).`,
+      account_taken: (res: any) =>
+        `🔒 *Account already connected*\n\nYour MovieTracker account is already connected to chat \`${res?.chatId}\`.\n\n*To continue:* open that chat and send \`/disconnect\` there (or disconnect from the website), then send your 6-digit code again.`,
+    };
+
+    const sendOtpResult = async (res: any, code: string) => {
+      if (res?.status === "success") {
+        await sendTelegram(botToken, chatId, connectedMessage(res));
+        return;
+      }
+      if (res?.status === "chat_taken" || res?.status === "account_taken") {
+        await sendTelegram(botToken, chatId, alreadyConnectedMessages[res.status](res));
+        return;
+      }
+      if (res?.status === "already_used") {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `⚠️ *OTP Already Used*\n\nThis code has already been claimed. Please generate a fresh OTP on the MovieTracker website.`
+        );
+        return;
+      }
+      if (res?.status === "expired") {
+        await sendTelegram(
+          botToken,
+          chatId,
+          `⏱️ *OTP Expired*\n\nThis OTP has expired. Please generate a fresh OTP on the MovieTracker website.`
+        );
+        return;
+      }
+      await sendTelegram(
+        botToken,
+        chatId,
+        `❌ *Invalid OTP*\n\nWe could not find an active connection request for code \`${code}\`.\nPlease copy the 6-digit OTP generated from the website and try again.`
+      );
     };
 
     // One confirmation text for both entry points (/start <code> and a bare
-    // 6-digit code). It names WHICH website account got linked — with several
-    // accounts on one chat that is the only way to tell them apart — and, when
-    // the chat already serves other accounts, says so instead of surprising
-    // the next person.
+    // 6-digit code). It names WHICH website account got linked — a chat serves
+    // exactly one account, so this is what tells them which one it is.
     const connectedMessage = (res: any) =>
       `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!` +
       (res?.accountEmail ? `\n\n🔐 Linked account: \`${res.accountEmail}\`` : "") +
-      ((res?.chatAccounts ?? 1) > 1
-        ? `\n👥 This chat receives alerts for *${res.chatAccounts} MovieTracker accounts* — \`/alerts\` and \`/cancel\` cover every one of them.`
-        : "") +
       `\n\n🍿 *What happens now?*\n• Set alerts for any movie & theater on the website (e.g. *Avengers: Doomsday* at *Cinepolis*).\n• The second bookings open, you will receive an instant alert right here with the direct booking link!\n\n📋 *Helpful commands:*\n/alerts — View your tracked movies\n/cancel — Stop watching an alert\n/status — Check account connection\n/help — Show commands`;
 
     // 1) /start command (may include OTP e.g. /start 123456)
@@ -168,17 +242,8 @@ serve(async (req) => {
 
       if (possibleOtp && possibleOtp.length === 6 && /^\d{6}$/.test(possibleOtp)) {
         const res = await tryVerifyOtp(possibleOtp);
-        if (res?.status === "success") {
-          await sendTelegram(botToken, chatId, connectedMessage(res));
-          return new Response(JSON.stringify({ ok: true }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
-        } else if (res?.status === "expired") {
-          await sendTelegram(
-            botToken,
-            chatId,
-            `⚠️ *OTP Expired*\n\nThis OTP has expired. Please go back to the website and generate a new one.`
-          );
+        if (res) {
+          await sendOtpResult(res, possibleOtp);
           return new Response(JSON.stringify({ ok: true }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
@@ -199,27 +264,7 @@ serve(async (req) => {
     // 2) 6-digit OTP direct message
     if (/^\d{6}$/.test(text)) {
       const res = await tryVerifyOtp(text);
-      if (res?.status === "success") {
-        await sendTelegram(botToken, chatId, connectedMessage(res));
-      } else if (res?.status === "already_used") {
-        await sendTelegram(
-          botToken,
-          chatId,
-          `⚠️ *OTP Already Used*\n\nThis code has already been claimed. Please generate a fresh OTP on the MovieTracker website.`
-        );
-      } else if (res?.status === "expired") {
-        await sendTelegram(
-          botToken,
-          chatId,
-          `⏱️ *OTP Expired*\n\nThis OTP has expired. Please generate a fresh OTP on the MovieTracker website.`
-        );
-      } else {
-        await sendTelegram(
-          botToken,
-          chatId,
-          `❌ *Invalid OTP*\n\nWe could not find an active connection request for code \`${text}\`.\nPlease copy the 6-digit OTP generated from the website and try again.`
-        );
-      }
+      await sendOtpResult(res, text);
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -471,18 +516,25 @@ serve(async (req) => {
       });
     }
 
-    // 7) /disconnect command
+    // 7) /disconnect command — unlinks the chat everywhere so the website
+    // (which re-reads this same data) flips to "Not linked" on its own.
     if (text === "/disconnect") {
       await supabaseAdmin.from("telegram_links").delete().eq("telegram_chat_id", chatId);
       await supabaseAdmin
         .from("profiles")
         .update({ telegram_chat_id: null, telegram_username: null })
         .eq("telegram_chat_id", chatId);
+      // Delivery must stop too: the scanner's per-alert chat id is cleared,
+      // otherwise a disconnected chat would keep receiving alerts.
+      await supabaseAdmin
+        .from("alerts")
+        .update({ telegram_chat_id: null })
+        .eq("telegram_chat_id", chatId);
 
       await sendTelegram(
         botToken,
         chatId,
-        `🔌 *Account Disconnected*\n\nYour Telegram account has been unlinked from MovieTracker. You will not receive further alerts until you connect again.`
+        `🔌 *Account Disconnected*\n\nYour Telegram account has been unlinked from MovieTracker. You will not receive further alerts until you connect again.\n\nThe website now shows *Not linked* as well.`
       );
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
