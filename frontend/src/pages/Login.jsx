@@ -13,13 +13,15 @@ export default function Login() {
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const from = searchParams.get('from') || '/';
+  const returnTo = /^\/(?![\/\\])/.test(from) && !/[\\\u0000-\u001f]/.test(from) ? from : '/';
 
   useEffect(() => {
     // Already signed in? Go straight to the tracker
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) navigate('/', { replace: true });
+      if (session) navigate(returnTo, { replace: true });
     });
-  }, []);
+  }, [navigate, returnTo]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -37,11 +39,15 @@ export default function Login() {
         const { error } = await auth.login(email, password);
         if (error) throw error;
         toast.success('Welcome back!');
-        navigate('/', { replace: true });
+        navigate(returnTo, { replace: true });
       } else {
-        const { error } = await auth.signup(email, password, name);
+        const { error, data } = await auth.signup(email, password, name);
         if (error) throw error;
-        toast.success('Account created! You can sign in now.');
+        if (data?.session) {
+          navigate(returnTo, { replace: true });
+          return;
+        }
+        toast.success('Check your email to confirm your account, then sign in.');
         setMode('login');
       }
     } catch (err) {

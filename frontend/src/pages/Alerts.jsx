@@ -250,7 +250,8 @@ export default function AlertsPage() {
 }
 
 function AlertCard({ alert, onToggle, onDelete }) {
-  const active = alert.is_active === 1 || alert.is_active === true;
+  const expired = !!alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now();
+  const active = !expired && !!alert.is_active;
   const isTriggered = alert.status === 'triggered';
 
   return (
@@ -317,6 +318,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
 
       <div className="flex items-center gap-2 self-end sm:self-center">
         <button
+          disabled={expired}
           onClick={() => onToggle(alert.id, active)}
           className={`p-2.5 rounded-2xl transition-all ${
             active

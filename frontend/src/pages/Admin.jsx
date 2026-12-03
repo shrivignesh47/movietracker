@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { User, Shield, Bell, Users, AlertCircle, ChevronRight } from 'lucide-react';
+import AdminBilling from '../components/AdminBilling';
+import AdminOffers from '../components/AdminOffers';
 import { supabase, admin } from '../api';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
@@ -9,16 +11,22 @@ export default function AdminPage() {
   const [users, setUsers] = useState([]);
   const [allAlerts, setAllAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState('users');
+  const [access, setAccess] = useState(null);
+  const [tab, setTab] = useState('offers');
+  const [activeOnly, setActiveOnly] = useState(false);
 
   useEffect(() => {
     loadData();
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') setAccess('guest');
+    });
+    return () => data.subscription.unsubscribe();
   }, []);
 
   const loadData = async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) { setAccess('guest'); return; }
 
       // Check superadmin
       const { data: profile } = await supabase
@@ -27,7 +35,7 @@ export default function AdminPage() {
         .eq('id', user.id)
         .single();
       if (profile?.role !== 'superadmin') {
-        toast.error('Superadmin access required');
+        setAccess('denied');
         return;
       }
 
@@ -35,8 +43,10 @@ export default function AdminPage() {
         admin.users(),
         admin.alerts(),
       ]);
+      setAccess('granted');
       setUsers(uRes.data || []);
-      setAllAlerts(aRes.data?.alerts || aRes.data || []);
+      setAllAlerts(aRes.data?.alerts || []);
+      if (uRes.error) toast.error('Could not load customer accounts');
     } catch (err) {
       toast.error('Failed to load admin data');
     } finally {
@@ -59,7 +69,7 @@ export default function AdminPage() {
     try {
       const { error } = await admin.toggleAlert(id, !current);
       if (error) throw error;
-      setAllAlerts((list) => list.map((a) => (a.id === id ? { ...a, is_active: !current ? 1 : 0 } : a)));
+      setAllAlerts((list) => list.map((a) => (a.id === id ? { ...a, is_active: !current } : a)));
       toast.success(`Alert ${!current ? 'activated' : 'paused'}`);
     } catch (err) {
       toast.error('Failed to toggle alert');
@@ -77,19 +87,23 @@ export default function AdminPage() {
     );
   }
 
+  if (access === 'guest') return <Navigate to="/login?from=%2Fwebuildin%2Fadmin" replace />;
+  if (access !== 'granted') return <Navigate to="/" replace />;
+
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight font-display mb-1">Superadmin</h1>
-          <p className="text-white/50 text-sm">Manage users and all alerts.</p>
+          <p className="text-white/50 text-sm">Manage movie prices, coupons, customers, plans, payments and trackers.</p>
         </div>
         <Link to="/dashboard" className="btn-outline">
           <ChevronRight size={16} /> Back to dashboard
         </Link>
       </div>
 
-      <div className="flex gap-1 border-b border-white/10 mb-8">
+      <div className="flex flex-wrap gap-1 border-b border-white/10 mb-8">
+        <button className={tab === 'offers' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('offers')}>Prices and coupons</button>
         <button
           onClick={() => setTab('users')}
           className={`px-5 py-3 text-sm font-medium transition-all border-b-2 ${
@@ -98,7 +112,7 @@ export default function AdminPage() {
               : 'text-white/50 border-transparent hover:text-white/70'
           }`}
         >
-          <Users size={18} className="mr-2" /> Users ({users.length})
+          <Users size={18} className="mr-2" /> Customers ({users.length})
         </button>
         <button
           onClick={() => setTab('alerts')}
@@ -108,17 +122,23 @@ export default function AdminPage() {
               : 'text-white/50 border-transparent hover:text-white/70'
           }`}
         >
-          <Bell size={18} className="mr-2" /> All Alerts ({allAlerts.length})
+          <Bell size={18} className="mr-2" /> Trackers ({allAlerts.length})
         </button>
+        <button className={tab === 'plans' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('plans')}>Plans</button>
+        <button className={tab === 'payments' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('payments')}>Payments</button>
       </div>
 
-      {tab === 'users' ? (
+      {(tab === 'plans' || tab === 'payments') ? <AdminBilling key={tab} kind={tab} /> : tab === 'offers' ? <AdminOffers /> : tab === 'users' ? (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <UserList users={users} onSetRole={handleSetRole} />
         </motion.div>
       ) : (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <AlertList alerts={allAlerts} onToggle={handleToggleAdminAlert} />
+          <label className="flex gap-2 items-center mb-4 text-sm">
+            <input type="checkbox" checked={activeOnly} onChange={(event) => setActiveOnly(event.target.checked)} />
+            Active tracking only
+          </label>
+          <AlertList alerts={activeOnly ? allAlerts.filter((alert) => trackerStatus(alert) === 'Active') : allAlerts} onToggle={handleToggleAdminAlert} />
         </motion.div>
       )}
     </div>
@@ -127,7 +147,7 @@ export default function AdminPage() {
 
 function UserList({ users, onSetRole }) {
   return (
-    <div className="glass-panel rounded-3xl overflow-hidden">
+    <div className="glass-panel rounded-3xl overflow-x-auto">
       <table className="w-full text-left">
         <thead>
           <tr className="border-b border-white/10 bg-white/5">
@@ -180,9 +200,15 @@ function UserList({ users, onSetRole }) {
   );
 }
 
+function trackerStatus(alert) {
+  if (alert.status === 'triggered') return 'Triggered';
+  if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return 'Expired';
+  return alert.is_active ? 'Active' : 'Paused';
+}
+
 function AlertList({ alerts, onToggle }) {
   return (
-    <div className="glass-panel rounded-3xl overflow-hidden">
+    <div className="glass-panel rounded-3xl overflow-x-auto">
       <table className="w-full text-left">
         <thead>
           <tr className="border-b border-white/10 bg-white/5">
@@ -196,7 +222,8 @@ function AlertList({ alerts, onToggle }) {
         </thead>
         <tbody className="divide-y divide-white/10">
           {alerts.map((a) => {
-            const active = a.is_active === 1;
+            const status = trackerStatus(a);
+            const active = status === 'Active';
             return (
               <tr key={a.id} className="hover:bg-white/5 transition-colors">
                 <td className="px-6 py-4">
@@ -215,11 +242,13 @@ function AlertList({ alerts, onToggle }) {
                   <span className={`px-3 py-1 rounded-full text-[10px] font-bold border ${
                     active ? 'bg-green-500/20 text-green-400 border-green-500/30' : 'bg-accent-500/20 text-accent-400 border-accent-500/30'
                   }`}>
-                    {active ? 'Active' : 'Paused'}
+                    {status}
                   </span>
                 </td>
                 <td className="px-6 py-4">
                   <button
+                    disabled={status === 'Expired' || status === 'Triggered'}
+                    aria-label={active ? 'Pause tracker' : 'Resume tracker'}
                     onClick={() => onToggle(a.id, active)}
                     className={`p-2.5 rounded-xl transition-colors ${
                       active ? 'bg-accent-500/10 text-accent-400 hover:bg-accent-500/20' : 'bg-green-500/10 text-green-400 hover:bg-green-500/20'

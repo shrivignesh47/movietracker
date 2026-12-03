@@ -2,9 +2,12 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X, Bell, Calendar, Send, CheckCircle, RefreshCw,
-  ExternalLink, Sparkles, Bot, Film
+  ExternalLink, Sparkles, Bot, Film, IndianRupee, ShieldCheck,
 } from 'lucide-react';
-import { alerts, telegram, movies as fetchCityMovies, theaters as fetchTheaters } from '../api';
+import {
+  telegram, movies as fetchCityMovies, theaters as fetchTheaters,
+  checkout, supabase,
+} from '../api';
 import TheaterSelect from './TheaterSelect';
 import CitySearch from './CitySearch';
 import { toast } from 'react-hot-toast';
@@ -126,6 +129,13 @@ export default function AlertModal({
   const [otp, setOtp] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [checkingLink, setCheckingLink] = useState(false);
+  // Payment gate: alerts are created only AFTER sign-in + plan slot or PayU.
+  const [user, setUser] = useState(undefined); // undefined = session check running
+  const [quote, setQuote] = useState(null);    // {mode: plan_slot|pay_per_alert|plan_required, …}
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [phone, setPhone] = useState('');
+  const [quoteError, setQuoteError] = useState('');
 
   // Re-initialise whenever the modal is (re)opened.
   useEffect(() => {
@@ -146,8 +156,43 @@ export default function AlertModal({
     setSaving(false);
     setGenerating(false);
     setCheckingLink(false);
+    setQuote(null);
+    setCouponCode('');
+    setPhone('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Sign-in check: browsing needs no account, CREATING an alert does.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (alive) setUser(session?.user || null);
+    });
+    return () => { alive = false; };
+  }, [open]);
+
+  // Price quote for this movie (debounced): a free plan slot beats everything,
+  // then the superadmin's per-movie price (Doomsday = ₹50), else the plan.
+  useEffect(() => {
+    if (!open || !user || !movieTitle.trim()) {
+      setQuote(null);
+      return undefined;
+    }
+    let alive = true;
+    setQuoteLoading(true);
+    setQuoteError('');
+    const t = setTimeout(async () => {
+      const { data, error } = await checkout.quote(movieTitle.trim(), couponCode.trim());
+      if (alive) {
+        if (data) setQuote(data);
+        setQuoteError(error?.error || '');
+        setQuoteLoading(false);
+      }
+    }, 350);
+    return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user, movieTitle, couponCode]);
 
   useEffect(() => {
     const onDoc = (e) => {
@@ -453,16 +498,9 @@ export default function AlertModal({
     }
   };
 
-  const handleConfirm = async (e) => {
-    e?.preventDefault?.();
-    if (!movieTitle.trim()) {
-      toast.error('Please enter the movie title');
-      return;
-    }
-    if (!connected) {
-      toast.error('Connect Telegram first — that is where the alert is delivered.');
-      return;
-    }
+  // The alert row itself — payload only; the row is created server-side
+  // (plan slot or after PayU confirms), never from the browser.
+  const buildAlertPayload = () => {
     // Resolve the movie's ids: picked from the list → its folded ids (primary
     // platform + the other one); untouched title from the movie page → the
     // ids it came with. Both platforms are watched — primary goes in `source`,
@@ -482,28 +520,84 @@ export default function AlertModal({
       primarySlug = initial.slug || null;
       altId = initial.altSourceMovieId || null;
     }
+    return {
+      movie_title: movieTitle.trim(),
+      source,
+      source_movie_id: primaryId,
+      slug: primarySlug,
+      alt_source_movie_id: altId,
+      city_code: cityCode || initial.cityCode || 'hyderabad',
+      city_name: cityName || initial.cityName || null,
+      theater_name: theater.trim() || null,
+      language: meta?.language || (sameAsInitial ? initial.language : null) || null,
+      target_date: targetDate || null,
+    };
+  };
+
+  // PayU checkout: build a hidden form and hand the browser over. The signed
+  // fields came from `checkout` — the salt never touches this page.
+  const submitToPayu = (action, fields) => {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = action;
+    form.style.display = 'none';
+    Object.entries(fields || {}).forEach(([k, v]) => {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = k;
+      input.value = v;
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    form.submit();
+  };
+
+  const handleConfirm = async (e) => {
+    e?.preventDefault?.();
+    if (!movieTitle.trim()) {
+      toast.error('Please enter the movie title');
+      return;
+    }
+    if (!user) return; // sign-in panel is showing instead
+    if (!connected) {
+      toast.error('Connect Telegram first — that is where the alert is delivered.');
+      return;
+    }
+    if (!quote || quoteLoading || quoteError) {
+      toast.error('Hold on — checking the price for this movie.');
+      return;
+    }
+
+    const payload = buildAlertPayload();
+    const coupon = couponCode.trim() || undefined;
     setSaving(true);
     try {
-      const { error } = await alerts.create({
-        movie_title: movieTitle.trim(),
-        source,
-        source_movie_id: primaryId,
-        slug: primarySlug,
-        alt_source_movie_id: altId,
-        city_code: cityCode || initial.cityCode || 'hyderabad',
-        city_name: cityName || initial.cityName || null,
-        theater_name: theater.trim() || null,
-        language: meta?.language || (sameAsInitial ? initial.language : null) || null,
-        target_date: targetDate || null,
-        is_active: true,
-        status: 'pending',
-      });
-      if (error) throw error;
-      setSaved(true);
-      onSaved?.();
+      // 1) Active plan with a free slot → alert created immediately, no payment.
+      if (quote.mode === 'plan_slot') {
+        const { data, error } = await checkout.useSlot(payload);
+        if (error) throw new Error(error.message || error.error || 'Could not use your plan slot');
+        setSaved(true);
+        onSaved?.();
+        return;
+      }
+
+      // 2) Per-movie price (Doomsday ₹50) or the ₹99 plan → PayU first.
+      //    payu-return/payu-verify create the alert/plan AFTER success.
+      const params = {
+        product_type: quote.mode === 'pay_per_alert' ? 'alert' : 'plan',
+        alert: payload,
+        phone,
+        expected_amount_paise: quote.amount_paise,
+      };
+      if (coupon) params.coupon_code = coupon;
+
+      const { data, error } = await checkout.pay(params);
+      if (error) throw new Error(error.message || error.error || 'Could not start the payment');
+      submitToPayu(data.action, data.fields);
+      // Page navigates to PayU — keep the spinner on the way out.
+      return;
     } catch (err) {
       toast.error(err.message || 'Failed to save alert');
-    } finally {
       setSaving(false);
     }
   };
@@ -595,6 +689,65 @@ export default function AlertModal({
                     Done
                   </button>
                 </div>
+              </div>
+            ) : user === undefined ? (
+              <div className="py-12 flex items-center justify-center">
+                <RefreshCw size={26} className="text-accent-400 animate-spin" />
+              </div>
+            ) : user === null ? (
+              /* ---- Login gate: browsing is free, creating an alert isn't ---- */
+              <div className="text-center py-4">
+                <div className="w-16 h-16 rounded-3xl bg-accent-500/15 text-accent-400 flex items-center justify-center mx-auto mb-5 shadow-neon">
+                  <Bell size={30} />
+                </div>
+                <h3 className="text-2xl font-bold font-display text-white mb-2">
+                  Sign in to set an alert
+                </h3>
+                <p className="text-white/60 text-sm leading-relaxed mb-6 max-w-sm mx-auto">
+                  Searching and browsing are free. Creating an alert needs an account so your
+                  trackers, plan and payments stay with you.
+                </p>
+
+                <div className="text-left bg-white/5 p-4 rounded-2xl border border-white/10 mb-6 space-y-1.5 text-sm">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-white/40">Movie</span>
+                    <span className="text-white font-semibold text-right">
+                      {movieTitle || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-white/40">Theatre</span>
+                    <span className="text-white font-semibold text-right">
+                      {theater || (cityLabel ? `All theatres in ${cityLabel}` : '—')}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/login?from=${encodeURIComponent(
+                          `${window.location.pathname}${window.location.search}`
+                        )}`
+                      )
+                    }
+                    className="btn-primary flex-1 justify-center text-sm py-3.5 shadow-neon"
+                  >
+                    Sign in / Sign up <ExternalLink size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="btn-outline flex-1 justify-center text-sm py-3.5"
+                  >
+                    Keep browsing
+                  </button>
+                </div>
+                <p className="text-[11px] text-white/40 mt-4">
+                  Refund if an alert never fires · one Telegram chat per account
+                </p>
               </div>
             ) : (
               <form onSubmit={handleConfirm} className="space-y-5">
@@ -871,23 +1024,113 @@ export default function AlertModal({
                   )}
                 </div>
 
+                {/* Payment (server-quoted: plan slot → ₹50 per-movie → ₹99 plan) */}
+                <div>
+                  {stepLabel(showCity ? 6 : 5, 'Payment')}
+                  {quoteLoading ? (
+                    <div className="flex items-center gap-2 text-xs text-white/50 py-2">
+                      <RefreshCw size={14} className="animate-spin" /> Checking the price…
+                    </div>
+                  ) : quote?.mode === 'plan_slot' ? (
+                    <div className="bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
+                      <p className="text-sm font-bold text-white flex items-center gap-2">
+                        <CheckCircle size={15} className="text-green-400" />
+                        Covered by your plan — no charge
+                      </p>
+                      <p className="text-xs text-white/50 mt-1">
+                        Tracker {quote.plan?.used + 1} of {quote.plan?.total} · plan valid till{' '}
+                        {new Date(quote.plan?.expires_at).toLocaleDateString('en-IN', {
+                          day: 'numeric', month: 'short', year: 'numeric',
+                        })}
+                      </p>
+                    </div>
+                  ) : quote?.mode === 'pay_per_alert' ? (
+                    <div className="bg-black/30 border border-white/10 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm text-white/60 flex items-center gap-1.5">
+                          <IndianRupee size={15} className="text-accent-400" />
+                          {quote.movie_title} · one-time alert
+                        </span>
+                        <span className="text-2xl font-black font-display text-white">
+                          ₹{(quote.amount_paise / 100).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-white/40">
+                        PayU · UPI, cards or netbanking. Refund if the alert never fires.
+                      </p>
+                    </div>
+                  ) : quote?.mode === 'plan_required' ? (
+                    <div className="bg-black/30 border border-white/10 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm text-white/60">
+                          MovieTracker Plan · {quote.plan_trackers} trackers / {quote.plan_days} days
+                        </span>
+                        <span className="text-2xl font-black font-display text-white">
+                          ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-white/40">
+                        One-time payment, no auto-renew. This movie runs on the plan — the plan
+                        covers {quote.plan_trackers} trackers, and active plan slots make every
+                        alert free.
+                      </p>
+
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-white/40">
+                      The exact price appears here before you pay anything.
+                    </p>
+                  )}
+                </div>
+
+                {quote?.mode !== 'plan_slot' && (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="text-sm text-white/70">
+                      Offer code (optional)
+                      <input value={couponCode} maxLength={32}
+                        onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                        className="glass-input mt-1" autoComplete="off" />
+                    </label>
+                    <label className="text-sm text-white/70">
+                      Mobile number for PayU
+                      <input type="tel" inputMode="numeric" autoComplete="tel-national"
+                        value={phone} onChange={(e) => setPhone(e.target.value)}
+                        pattern="[0-9]{10}" required className="glass-input mt-1" />
+                    </label>
+                    {quote?.discount_paise > 0 && !quoteLoading && !quoteError && (
+                      <p className="text-sm text-green-400">Offer applied ? ?{(quote.discount_paise / 100).toFixed(2)} saved</p>
+                    )}
+                  </div>
+                )}
+                {quoteError && <p role="alert" className="text-sm text-red-400">{quoteError}</p>}
+
                 {/* Confirm */}
                 <div className="pt-1 space-y-3">
                   <button
                     type="submit"
-                    disabled={saving || !connected}
+                    disabled={saving || !connected || quoteLoading || !quote || !!quoteError}
                     className="btn-primary w-full justify-center text-base py-4 shadow-neon"
                   >
                     {saving ? (
                       <RefreshCw size={18} className="animate-spin" />
-                    ) : connected ? (
-                      <><Bell size={18} /> We'll check it for you</>
-                    ) : (
+                    ) : !connected ? (
                       <><Bot size={18} /> Connect Telegram to continue</>
+                    ) : quoteLoading || !quote ? (
+                      <><RefreshCw size={18} className="animate-spin" /> Checking price…</>
+                    ) : quote.mode === 'plan_slot' ? (
+                      <><CheckCircle size={18} /> Use plan slot — free</>
+                    ) : quote.mode === 'pay_per_alert' ? (
+                      <><IndianRupee size={18} /> Pay ₹{(quote.amount_paise / 100).toLocaleString('en-IN')} on PayU</>
+                    ) : (
+                      <><IndianRupee size={18} /> Get plan — ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}</>
                     )}
                   </button>
-                  <p className="text-[11px] text-white/40 text-center">
-                    Scanned every minute · one alert per opening · pause or delete anytime
+                  <p className="text-[11px] text-white/40 text-center flex items-center justify-center gap-1.5">
+                    <ShieldCheck size={13} className="text-green-400 shrink-0" />
+                    {quote?.mode === 'plan_slot'
+                      ? 'Scanned every minute · pause or delete anytime'
+                      : 'Secure PayU checkout · alert created after payment · refund if it never fires'}
                   </p>
                 </div>
               </form>

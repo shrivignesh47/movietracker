@@ -1,0 +1,142 @@
+﻿import { useEffect, useState } from 'react';
+import { toast } from 'react-hot-toast';
+import { supabase } from '../api';
+
+const movieKey = (title) => title.toLowerCase().replace(/[^a-z0-9]/g, '');
+const money = (paise) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
+
+export default function AdminOffers() {
+  const [prices, setPrices] = useState([]);
+  const [coupons, setCoupons] = useState([]);
+  const [code, setCode] = useState('');
+  const [discountType, setDiscountType] = useState('percent');
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    const [movieRows, couponRows] = await Promise.all([
+      supabase.from('movie_pricing').select('*').order('movie_title'),
+      supabase.from('coupons').select('*').order('id', { ascending: false }),
+    ]);
+    if (movieRows.error || couponRows.error) throw movieRows.error || couponRows.error;
+    setPrices(movieRows.data);
+    setCoupons(couponRows.data);
+  }
+
+  useEffect(() => { load().catch((error) => toast.error(error.message)); }, []);
+
+  async function save(operation, success) {
+    setBusy(true);
+    try {
+      const { error } = await operation;
+      if (error) throw error;
+      await load();
+      toast.success(success);
+      return true;
+    } catch (error) {
+      toast.error(error.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePrice(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const title = values.get('title').trim();
+    const key = movieKey(title);
+    if (!key) return toast.error('Enter a movie title with letters or numbers.');
+    if (await save(supabase.from('movie_pricing').upsert({
+      movie_key: key, movie_title: title,
+      price_paise: Math.round(Number(values.get('price')) * 100), is_active: true,
+    }), 'Movie price saved')) form.reset();
+  }
+
+  async function saveCoupon(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const amount = Number(values.get('value'));
+    if (await save(supabase.from('coupons').insert({
+      code, discount_type: discountType,
+      value: discountType === 'percent' ? amount : Math.round(amount * 100),
+      movie_key: values.get('movie') || null,
+      valid_until: values.get('expires')
+        ? new Date(values.get('expires') + 'T23:59:59.999+05:30').toISOString() : null,
+    }), 'Coupon created')) {
+      form.reset();
+      setCode('');
+    }
+  }
+
+  return (
+    <div className="grid lg:grid-cols-2 gap-5">
+      <section className="glass-panel p-6 rounded-3xl space-y-4">
+        <h2 className="font-display font-bold text-xl">Movie prices</h2>
+        <form className="space-y-3" onSubmit={savePrice}>
+          <label className="block text-sm">Movie title
+            <input className="glass-input mt-1" name="title" required maxLength={160} />
+          </label>
+          <label className="block text-sm">Price in rupees
+            <input className="glass-input mt-1" name="price" type="number" min="1" max="100000" step="0.01" required />
+          </label>
+          <button disabled={busy} className="btn-primary">Save movie price</button>
+        </form>
+        <ul className="divide-y divide-white/10">
+          {prices.map((price) => (
+            <li key={price.movie_key} className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span>{price.movie_title} · {money(price.price_paise)}</span>
+              <button disabled={busy} className="btn-outline" onClick={() => save(
+                supabase.from('movie_pricing').update({ is_active: !price.is_active }).eq('movie_key', price.movie_key),
+                price.is_active ? 'Movie price disabled' : 'Movie price enabled',
+              )}>{price.is_active ? 'Disable' : 'Enable'}</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="glass-panel p-6 rounded-3xl space-y-4">
+        <h2 className="font-display font-bold text-xl">Offer coupons</h2>
+        <form className="space-y-3" onSubmit={saveCoupon}>
+          <label className="block text-sm">Coupon code
+            <input className="glass-input mt-1" value={code} onChange={(event) => setCode(event.target.value.toUpperCase())}
+              pattern="[A-Z0-9\-]{3,32}" required maxLength={32} />
+          </label>
+          <button type="button" className="btn-outline" onClick={() =>
+            setCode('MT-' + crypto.randomUUID().slice(0, 8).toUpperCase())}>Generate code</button>
+          <label className="block text-sm">Discount type
+            <select className="glass-input mt-1" value={discountType} onChange={(event) => setDiscountType(event.target.value)}>
+              <option value="percent">Percentage</option>
+              <option value="fixed">Fixed amount in rupees</option>
+            </select>
+          </label>
+          <label className="block text-sm">Discount value
+            <input className="glass-input mt-1" name="value" type="number" min={discountType === 'percent' ? '1' : '0.01'}
+              max={discountType === 'percent' ? '99' : '100000'} step={discountType === 'percent' ? '1' : '0.01'} required />
+          </label>
+          <label className="block text-sm">Eligible purchase
+            <select className="glass-input mt-1" name="movie">
+              <option value="">Any paid alert or plan</option>
+              {prices.map((price) => <option key={price.movie_key} value={price.movie_key}>{price.movie_title}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm">Expires at end of day IST (optional)
+            <input className="glass-input mt-1" name="expires" type="date" />
+          </label>
+          <button disabled={busy} className="btn-primary">Create coupon</button>
+        </form>
+        <ul className="divide-y divide-white/10">
+          {coupons.map((coupon) => (
+            <li key={coupon.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+              <span>{coupon.code} · {coupon.discount_type === 'percent' ? coupon.value + '%' : money(coupon.value)} · {coupon.used_count} used</span>
+              <button disabled={busy} className="btn-outline" onClick={() => save(
+                supabase.from('coupons').update({ is_active: !coupon.is_active }).eq('id', coupon.id),
+                coupon.is_active ? 'Coupon disabled' : 'Coupon enabled',
+              )}>{coupon.is_active ? 'Disable' : 'Enable'}</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

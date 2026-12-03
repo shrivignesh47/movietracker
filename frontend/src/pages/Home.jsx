@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Bell, Zap, MapPin, Languages, Timer, Shield, ArrowRight,
-  Send, Film, Ticket, CheckCircle2, Star, ChevronDown,
+  Send, Film, Ticket, CheckCircle2, Star, ChevronDown, Flame, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import TrackerSection from '../components/TrackerSection';
+import HypeMeter from '../components/HypeMeter';
+import AlertModal from '../components/AlertModal';
+import usePublicPricing from '../usePublicPricing';
+import { telegram } from '../api';
 
 const TICKER_ITEMS = [
+  'Avengers: Doomsday first-day alerts — ₹50 while the hype lasts',
   'Live showtimes fetched straight from official District listings',
   '8 cities live — Hyderabad, Chennai, Bengaluru, Mumbai, Delhi, Pune, Kochi, Ahmedabad',
-  'No login wall — search a movie and set an alert in seconds',
   'Telegram alert the moment bookings open at your theatre',
 ];
 
@@ -22,10 +26,10 @@ const STATS = [
 ];
 
 const STEPS = [
-  { n: '1', title: 'Pick movie & city', desc: 'Choose the platform, your city and the movie you are waiting for. Add a specific theatre if you want.' },
+  { n: '1', title: 'Pick movie & city', desc: 'Choose your city and movie. Add a specific theatre if you want.' },
   { n: '2', title: 'We monitor listings', desc: 'We check public showtime listings every few minutes for new shows at your theatres.' },
   { n: '3', title: 'Instant Telegram alert', desc: 'Theatre, show time, prices and a direct booking link land in your Telegram the second tickets open.' },
-  { n: '4', title: 'You book & pay', desc: 'Tap the link and book yourself on the official platform. We never touch your account or payment.' },
+  { n: '4', title: 'You book & pay', desc: 'Tap the link and book yourself on the official platform. You pay for your tickets on the booking platform.' },
 ];
 
 const FEATURES = [
@@ -34,17 +38,33 @@ const FEATURES = [
   { icon: <Shield size={22} />, title: 'Safe & transparent', desc: 'We never ask for your BookMyShow login or card. You book and pay on the official platform.' },
   { icon: <Ticket size={22} />, title: 'Theatre-level tracking', desc: 'Follow one specific theatre, or any theatre in your city — your choice.' },
   { icon: <Send size={22} />, title: 'Telegram first', desc: 'Alerts delivered to Telegram in seconds, built for first-day-first-show fans.' },
-  { icon: <Star size={22} />, title: 'Free to start', desc: 'Track movies and get alerts for free. No card, no trial countdown.' },
+  { icon: <IndianRupee size={22} />, title: 'Simple pricing', desc: '₹50 for the Doomsday alert, ₹99/month for 3 trackers. Refund if an alert never fires.' },
 ];
 
 export default function Home() {
   const navigate = useNavigate();
   const [tickerIndex, setTickerIndex] = useState(0);
+  const { doomsday, plan } = usePublicPricing();
+  const [params, setParams] = useSearchParams();
+  const promoOpen = params.get('alert') === 'doomsday';
+  const setPromoOpen = (open) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (open) next.set('alert', 'doomsday');
+    else next.delete('alert');
+    return next;
+  }, { replace: true });
+  const [tgStatus, setTgStatus] = useState(null);
 
   useEffect(() => {
     const t = setInterval(() => setTickerIndex((i) => (i + 1) % TICKER_ITEMS.length), 3000);
     return () => clearInterval(t);
   }, []);
+
+  // Telegram state for the promo's alert modal (same as the movie page).
+  useEffect(() => {
+    telegram.status().then((r) => setTgStatus(r?.data || null));
+  }, []);
+  const refreshTg = () => telegram.status().then((r) => setTgStatus(r?.data || null));
 
   const scrollToTracker = () => {
     document.getElementById('tracker')?.scrollIntoView({ behavior: 'smooth' });
@@ -59,6 +79,41 @@ export default function Home() {
         <div className="absolute -top-20 right-0 w-[420px] h-[420px] bg-cinema-600/20 blur-[130px] rounded-full pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 relative">
+          {/* ============ DOOMSDAY PROMO ============ */}
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5 }}
+            className="relative overflow-hidden rounded-3xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-rose-500/10 to-violet-500/10 p-5 md:p-6 mb-8"
+          >
+            <div className="absolute -top-16 -right-10 w-64 h-64 bg-amber-500/20 blur-[90px] rounded-full pointer-events-none" />
+            <div className="relative flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="flex items-center gap-4 flex-1 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 text-black flex items-center justify-center flex-shrink-0 shadow-neon">
+                  <Flame size={24} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-amber-400 mb-0.5">
+                    First-day hype · limited price
+                  </p>
+                  <h2 className="text-lg md:text-2xl font-black font-display tracking-tight truncate">
+                    Avengers: Doomsday
+                  </h2>
+                  <p className="text-xs md:text-sm text-white/50">
+                    Lock your first-day-first-show alert before bookings open —{' '}
+                    <span className="text-white font-bold">₹50 one-time</span>.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setPromoOpen(true)}
+                className="btn-primary shadow-neon flex-shrink-0 justify-center"
+              >
+                Set my alert · ₹50 <ArrowRight size={18} />
+              </button>
+            </div>
+          </motion.div>
+
           {/* live ticker */}
           <motion.div
             initial={{ opacity: 0, y: -10 }}
@@ -108,12 +163,12 @@ export default function Home() {
             className="mt-9 flex flex-wrap items-center gap-4"
           >
             <button onClick={scrollToTracker} className="btn-primary">
-              Start tracking free <ArrowRight size={20} />
+              Start tracking <ArrowRight size={20} />
             </button>
             <button onClick={() => document.getElementById('how')?.scrollIntoView({ behavior: 'smooth' })} className="btn-outline">
               How it works <ChevronDown size={18} />
             </button>
-            <span className="text-sm text-white/40">Free · no card needed</span>
+            <span className="text-sm text-white/40">Browse free · alerts from ₹50</span>
           </motion.div>
 
           {/* stats strip */}
@@ -138,6 +193,9 @@ export default function Home() {
         </div>
       </section>
 
+      {/* ================= LIVE HYPE ================= */}
+      <HypeMeter />
+
       {/* ================= TRACKER ================= */}
       <section className="py-10 md:py-16">
         <div className="max-w-7xl mx-auto px-4">
@@ -154,7 +212,8 @@ export default function Home() {
               Pick a movie. We’ll watch it.
             </h2>
             <p className="text-white/50 mt-2 max-w-xl">
-              BookMyShow and District in one search — upcoming and now-showing, no sign-up wall.
+              BookMyShow and District in one search — upcoming and now-showing. Browsing is free;
+              sign in to set an alert.
             </p>
           </motion.div>
 
@@ -247,19 +306,31 @@ export default function Home() {
               </p>
               <div className="flex flex-wrap justify-center gap-4">
                 <button onClick={scrollToTracker} className="btn-primary">
-                  Get free alerts <Bell size={20} />
+                  Set an alert <Bell size={20} />
                 </button>
                 <button onClick={() => navigate('/telegram')} className="btn-outline">
                   <Send size={18} /> Connect Telegram
                 </button>
               </div>
               <p className="text-xs text-white/40 mt-6 flex items-center justify-center gap-1.5">
-                <CheckCircle2 size={14} className="text-green-400" /> Free forever plan · no card required
+                <CheckCircle2 size={14} className="text-green-400" />{' '}
+                <Link to="/pricing" className="hover:text-white/60 transition-colors">
+                  ₹50 Doomsday alert · ₹99/month for 3 trackers · refund if an alert never fires
+                </Link>
               </p>
             </div>
           </motion.div>
         </div>
       </section>
+
+      {/* Doomsday promo → alert flow (pay ₹50, alert created on success) */}
+      <AlertModal
+        open={promoOpen}
+        onClose={() => setPromoOpen(false)}
+        initial={{ movieTitle: 'Avengers: Doomsday' }}
+        tgStatus={tgStatus}
+        refreshTg={refreshTg}
+      />
     </div>
   );
 }

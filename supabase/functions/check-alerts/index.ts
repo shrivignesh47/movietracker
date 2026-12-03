@@ -636,7 +636,7 @@ serve(async (req) => {
     const { data: activeAlerts, error } = await supabaseAdmin
       .from("alerts")
       .select("*, profile:profiles(telegram_chat_id, telegram_username)")
-      .eq("is_active", true);
+      .eq("is_active", true).or(`tracking_expires_at.is.null,tracking_expires_at.gt.${new Date().toISOString()}`);
 
     if (error) throw error;
 

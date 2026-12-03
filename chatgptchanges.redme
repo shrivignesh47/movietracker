@@ -1,0 +1,37 @@
+MovieTracker launch changes
+===========================
+December 3, 2026
+
+Product
+- The homepage leads with Avengers: Doomsday. The seed price is Rs 50 for one tracker. The Rs 99 plan covers three trackers for 30 days, with a one-time purchase and no automatic renewal. Buying a plan from an alert automatically starts that first tracker.
+- Browsing is public. Creating new alerts requires signing in, linking Telegram and using a plan slot or completing PayU checkout. Existing server-side alerts keep their original behavior.
+- The superadmin console is available at /webuildin/admin. Public navigation contains no admin link and /admin no longer redirects to the console. Superadmins can set or disable a movie price, generate or choose a coupon code, scope it to a movie, set its expiry, and see redemption counts. MovieTracker applies and shows the discount before handing the order to PayU.
+- Home shows real signups, signups since midnight IST and the number of browsers with a recent heartbeat. The example counts are not seeded. The footer uses the supplied Webuild IN logo and includes the BookMyShow disclaimer.
+- The footer links to About us, Contact us, Privacy Policy, Terms & Conditions, Cancellation & Refunds, DMCA, Delete my data, FAQ, How it works, Features and Pricing. Both /refund-policy and /cancellation-refunds open the refund policy. Customers can contact support with the PayU transaction ID, alert ID and screenshot evidence; approved refunds are handled in the PayU merchant dashboard.
+
+Deployment
+1. Existing database: apply supabase/migrations/20261203000100_paid_alerts.sql. Fresh database: apply supabase/schema.sql first. Apply the migration before updating the scanner or frontend.
+2. Assign an existing, verified operator account in the SQL editor:
+   update public.profiles set role = 'superadmin'
+   where id = (select id from auth.users where email = '<operator email>');
+3. Configure PAYU_MODE=test, PAYU_KEY and PAYU_SALT in the staging project's Edge Function secrets. Set SITE_URL to the trusted frontend origin, for example https://staging.example.com. Use a separate staging project. The function defaults to test mode and requires explicit credentials.
+4. Deploy checkout, payu-return, payu-verify, hype-stats, delete-my-data and the updated check-alerts. The checkout and identity functions authenticate the user in code. The public endpoints are payu-return and hype-stats. Deploy the existing admin-alerts function if absent.
+5. In PayU's dashboard, configure payment notifications to the Edge Function URL /functions/v1/payu-return?webhook=1. Test captured, failed and pending transactions, repeated callbacks, an expired coupon, and cancellation. A signed payment callback triggers server-side Verify Payment reconciliation; capture and order amount must match before a tracker is created. The return page can retry reconciliation for its signed-in payer.
+6. Set public.settings contact_email to the monitored support address and set contact_phone and contact_address if available. Confirm the merchant details, refund handling, policy copy and any records the business needs to retain before launch. Account deletion removes MovieTracker's records tied to the account; PayU controls its own records.
+7. Use the staging PayU flow for a successful Doomsday alert and a plan purchase. Verify Telegram delivery. Then set PAYU_MODE=live with the production key and salt on the production project, set its HTTPS SITE_URL, and deploy the rebuilt web app. Keep payment keys and salts out of Vite variables and source control.
+
+References
+- PayU Hosted Checkout: https://docs.payu.in/docs/prebuilt-checkout-page-integration
+- Verify Payment API: https://docs.payu.in/reference/verify_payment_api
+- Copyright Office notice requirements: https://www.copyright.gov/dmca-directory/
+
+Verification
+- Vite production build and git diff --check passed.
+- TypeScript syntax transpilation passed for the changed Edge Function modules.
+- An isolated PostgreSQL 17 instance ran the base schema and migration. Verified profile visibility, blocked self-promotion and unpaid alert inserts, superadmin movie price and coupon writes, order amount matching, idempotent settlement, three-slot enforcement and account deletion.
+- Real PayU sandbox payments, Telegram delivery and deployment depend on configured merchant and Supabase credentials.
+
+Superadmin follow-up
+- Customer accounts, active tracker filter, paginated plan and payment views.
+- Apply 20261203000200_superadmin_billing.sql after the paid-alert migration.
+- Run the operator role assignment in the Supabase SQL editor after creating the user in Auth. Keep credentials out of this repo.

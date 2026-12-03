@@ -180,7 +180,7 @@ Backend secrets never live in `.env` — they are Supabase secrets (step 4).
 
 ### 3. Database schema
 
-Apply `supabase/schema.sql` once. Easiest is the Dashboard → SQL Editor, or
+For a new database, apply `supabase/schema.sql` once. Apply the paid-alert migration afterwards. On an existing database, apply only the migration. See [chatgptchanges.redme](chatgptchanges.redme) for the release steps. Easiest is the Dashboard → SQL Editor, or
 via the Management API with a PAT:
 
 ```powershell
@@ -541,12 +541,10 @@ a `profiles` subquery in a `profiles` policy).
 | `/movies/:source/:movieId` | `MovieDetail` | **Language chooser** for multi-language movies (Ramayana → Telugu/Hindi) with an "All languages" escape, date chips, suggested-theatre combobox (`TheaterSelect`), showtimes, and a "Missing your theatre? … Click here to set an alert" panel when nothing is on sale |
 | `/alerts` | `AlertsPage` | Alert list with language/date/**both-platform** badges, **structured Add Alert modal** (`AlertModal`: movie → city → theatre → date → Telegram — *no platform picker, every alert scans BookMyShow + District*), Check Now, Telegram banner |
 | `/telegram` | `Telegram` | OTP generation, deep link, status polling, test alert, disconnect, manual connect |
-| `/admin` | `AdminPage` | Superadmin: users, alerts, roles |
+| `/webuildin/admin` | `AdminPage` | Superadmin only. Manage movie prices, coupons, users and alerts |
 | `/login` | `Login` | Optional sign in / sign up (`?mode=signup`) |
 
-**No login wall anywhere for browsing.** Signed-out users keep alerts in
-`localStorage` (`mt_alerts`) — those are local-only and never checked by the
-scanner; sign in to get server-side monitoring.
+Browsing is public. Sign in and link Telegram to set a paid alert or use a plan slot. Older server-side alerts still run. Legacy browser-only alerts can be removed from My Alerts.
 
 ---
 

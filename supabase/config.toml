@@ -9,3 +9,18 @@ port = 54322
 
 [studio]
 port = 54323
+
+[functions.checkout]
+verify_jwt = false
+
+[functions.payu-return]
+verify_jwt = false
+
+[functions.payu-verify]
+verify_jwt = false
+
+[functions.hype-stats]
+verify_jwt = false
+
+[functions.delete-my-data]
+verify_jwt = false

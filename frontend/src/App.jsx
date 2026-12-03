@@ -7,14 +7,28 @@ import MoviesPage from './pages/Movies';
 import MovieDetail from './pages/MovieDetail';
 import AlertsPage from './pages/Alerts';
 import AdminPage from './pages/Admin';
+import PaymentResult from './pages/PaymentResult';
+import DeleteMyData from './pages/DeleteMyData';
 
-// No login wall: the tracker is open to everyone.
-// Login remains available at /login for users who want synced alerts & admin.
+// Content pages
+import About from './pages/About';
+import Contact from './pages/Contact';
+import Privacy from './pages/Privacy';
+import Terms from './pages/Terms';
+import Refunds from './pages/Refunds';
+import DMCA from './pages/DMCA';
+import FAQ from './pages/FAQ';
+import HowItWorks from './pages/HowItWorks';
+import Features from './pages/Features';
+import Pricing from './pages/Pricing';
+
+// No login wall: browsing the tracker is open to everyone.
+// Sign-in is required to CREATE an alert (and to manage one).
 export default function App() {
   return (
     <Routes>
-      {/* Open tracker experience */}
       <Route element={<Layout />}>
+        {/* Open tracker experience */}
         <Route path="/" element={<Home />} />
         <Route path="/movies" element={<Home />} />
         <Route path="/movies/:source/:movieId" element={<MovieDetail />} />
@@ -22,8 +36,25 @@ export default function App() {
         <Route path="/telegram" element={<Telegram />} />
         <Route path="/dashboard" element={<Home />} />
 
-        {/* Superadmin */}
-        <Route path="/admin" element={<AdminPage />} />
+        {/* Payments */}
+        <Route path="/payment/result" element={<PaymentResult />} />
+
+        {/* Content */}
+        <Route path="/about" element={<About />} />
+        <Route path="/contact" element={<Contact />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
+        <Route path="/cancellation-refunds" element={<Refunds />} />
+        <Route path="/refund-policy" element={<Refunds />} />
+        <Route path="/dmca" element={<DMCA />} />
+        <Route path="/faq" element={<FAQ />} />
+        <Route path="/how-it-works" element={<HowItWorks />} />
+        <Route path="/features" element={<Features />} />
+        <Route path="/pricing" element={<Pricing />} />
+        <Route path="/delete-my-data" element={<DeleteMyData />} />
+
+        {/* Superadmin — hidden: only reachable by typing /webuildin/admin */}
+        <Route path="/webuildin/admin" element={<AdminPage />} />
       </Route>
 
       {/* Optional auth (never forced) */}

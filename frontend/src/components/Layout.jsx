@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { Menu, X, Bell, Film, Ticket, LogOut, Send, Shield, User } from 'lucide-react';
+import { Menu, X, Bell, Film, Ticket, LogOut, Send, User } from 'lucide-react';
 import { auth, supabase } from '../api';
 import { motion } from 'framer-motion';
 import { toast } from 'react-hot-toast';
@@ -45,9 +45,9 @@ export default function Layout() {
           </div>
 
           <div className="hidden md:flex items-center gap-1.5">
-            <navLink to="/" label="Tracker" icon={<Film size={17} />} active={isHome || location.pathname.startsWith('/movies')} />
-            <navLink to="/alerts" label="My Alerts" icon={<Bell size={17} />} active={location.pathname === '/alerts'} />
-            <navLink to="/telegram" label="Telegram" icon={<Send size={17} />} active={location.pathname === '/telegram'} />
+            <NavLink to="/" label="Tracker" icon={<Film size={17} />} active={isHome || location.pathname.startsWith('/movies')} />
+            <NavLink to="/alerts" label="My Alerts" icon={<Bell size={17} />} active={location.pathname === '/alerts'} />
+            <NavLink to="/telegram" label="Telegram" icon={<Send size={17} />} active={location.pathname === '/telegram'} />
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -125,10 +125,9 @@ export default function Layout() {
             </button>
           </div>
           <nav className="flex-1 px-5 space-y-1.5 pt-4">
-            <mobileLink to="/" icon={<Film size={20} />} onClick={setMobileMenuOpen}>Tracker</mobileLink>
-            <mobileLink to="/alerts" icon={<Bell size={20} />} onClick={setMobileMenuOpen}>My Alerts</mobileLink>
-            <mobileLink to="/telegram" icon={<Send size={20} />} onClick={setMobileMenuOpen}>Telegram</mobileLink>
-            <mobileLink to="/admin" icon={<Shield size={20} />} onClick={setMobileMenuOpen}>Admin</mobileLink>
+            <MobileLink to="/" icon={<Film size={20} />} onClick={setMobileMenuOpen}>Tracker</MobileLink>
+            <MobileLink to="/alerts" icon={<Bell size={20} />} onClick={setMobileMenuOpen}>My Alerts</MobileLink>
+            <MobileLink to="/telegram" icon={<Send size={20} />} onClick={setMobileMenuOpen}>Telegram</MobileLink>
           </nav>
           <div className="p-5 border-t border-white/10 space-y-2">
             {user ? (
@@ -164,6 +163,7 @@ export default function Layout() {
               </div>
               <span className="font-bold text-lg font-display">Movie<span className="text-accent-400">Tracker</span></span>
             </div>
+            <img src="/webuild.logo.jpeg" alt="Webuild IN" className="mb-3 w-28 rounded-md" />
             <p className="text-white/40 text-sm leading-relaxed">
               First-day-first-show booking alerts for every fan. We watch BookMyShow & District so you don’t have to.
             </p>
@@ -174,25 +174,35 @@ export default function Layout() {
               <li><FooterLink onClick={() => navigate('/')}>Tracker</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/alerts')}>My Alerts</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/telegram')}>Telegram setup</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/how-it-works')}>How it works</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/features')}>Features</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/pricing')}>Pricing</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/faq')}>FAQ</FooterLink></li>
             </ul>
           </div>
           <div className="text-sm">
-            <p className="font-bold text-white mb-3 font-display">Account</p>
+            <p className="font-bold text-white mb-3 font-display">Company &amp; Legal</p>
             <ul className="space-y-2 text-white/50">
-              <li><FooterLink onClick={() => navigate('/login')}>Sign in / Sign up</FooterLink></li>
-              <li><FooterLink onClick={() => navigate('/admin')}>Superadmin</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/about')}>About us</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/contact')}>Contact us</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/privacy')}>Privacy Policy</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/terms')}>Terms &amp; Conditions</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/cancellation-refunds')}>Cancellation &amp; Refunds</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/refund-policy')}>Refund &amp; Cancellation Policy</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/dmca')}>DMCA</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/delete-my-data')}>Delete my data</FooterLink></li>
             </ul>
           </div>
         </div>
-        <div className="border-t border-white/5 py-5 text-center text-xs text-white/30 px-4">
-          © {new Date().getFullYear()} MovieTracker · Not affiliated with BookMyShow or District. We don’t sell tickets or hold seats.
+        <div className="border-t border-white/5 py-5 text-center text-xs text-white/30 px-4 leading-relaxed">
+          © {new Date().getFullYear()} MovieTracker · Not affiliated with BookMyShow. We don&apos;t sell tickets or hold seats. All rights reserved. Made with ♥ for movie fans
         </div>
       </footer>
     </div>
   );
 }
 
-function navLink({ to, label, icon, active }) {
+function NavLink({ to, label, icon, active }) {
   const navigate = useNavigate();
   return (
     <a
@@ -205,7 +215,7 @@ function navLink({ to, label, icon, active }) {
   );
 }
 
-function mobileLink({ to, icon, children, onClick }) {  const navigate = useNavigate();
+function MobileLink({ to, icon, children, onClick }) {  const navigate = useNavigate();
   return (
     <a
       onClick={(e) => {

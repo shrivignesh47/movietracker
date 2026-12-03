@@ -361,47 +361,6 @@ export const alerts = {
     return { data: local, error: null };
   },
 
-  create: async (payload) => {
-    const user = await currentUser();
-    if (user) {
-      // Find user's telegram chat id if not provided
-      let chatId = payload.telegram_chat_id;
-      if (!chatId) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('telegram_chat_id')
-          .eq('id', user.id)
-          .maybeSingle();
-        chatId = profile?.telegram_chat_id || null;
-      }
-
-      const { data, error } = await supabase
-        .from('alerts')
-        .insert({
-          ...payload,
-          user_id: user.id,
-          telegram_chat_id: chatId,
-          status: 'pending',
-        })
-        .select()
-        .single();
-      if (!error) return { data, error: null };
-    }
-
-    const list = lsAlerts();
-    const item = {
-      id: `local_${Date.now()}`,
-      ...payload,
-      user_id: null,
-      is_active: true,
-      status: 'pending',
-      created_at: new Date().toISOString(),
-    };
-    list.unshift(item);
-    saveLsAlerts(list);
-    return { data: item, error: null };
-  },
-
   remove: async (id) => {
     if (String(id).startsWith('local_')) {
       saveLsAlerts(lsAlerts().filter((a) => String(a.id) !== String(id)));
@@ -449,6 +408,64 @@ export const admin = {
   alerts: () => EF.get('/admin-alerts'),
   toggleAlert: (id, isActive) =>
     supabase.from('alerts').update({ is_active: isActive }).eq('id', id),
+};
+
+// ============================================
+// Settings — public read, superadmin writes.
+// Contact/legal pages and pricing read from here.
+// ============================================
+export const settings = {
+  get: async () => {
+    const { data, error } = await supabase.from('settings').select('key, value');
+    if (error) return { data: null, error };
+    const map = {};
+    (data || []).forEach((r) => { map[r.key] = r.value; });
+    return { data: map, error: null };
+  },
+  set: (key, value) =>
+    supabase
+      .from('settings')
+      .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' }),
+};
+
+// Uniform edge-function call: never throws, always { data, error }.
+const ef = async (path, payload) => {
+  try {
+    const res = await EF.post(path, payload);
+    return { data: res.data, error: null };
+  } catch (err) {
+    return { data: null, error: err.response?.data || { error: err.message || 'Request failed' } };
+  }
+};
+
+// ============================================
+// LIVE HYPE — homepage fan/visitor counters
+// ============================================
+export const hype = {
+  stats: (sessionId) => ef('/hype-stats', sessionId ? { session_id: sessionId } : {}),
+};
+
+// ============================================
+// Checkout — plan slots and PayU payments.
+// Every alert is created server-side: either against a plan slot or after
+// PayU confirms the payment (pay first, alert created on success).
+// ============================================
+export const checkout = {
+  quote: (movieTitle, couponCode) => ef('/checkout', { action: 'quote', movie_title: movieTitle, coupon_code: couponCode }),
+  // params: { product_type, movie_title?, alert?, coupon_code? }
+  pay: (params) => ef('/checkout', { action: 'pay', ...params }),
+  useSlot: (alert) => ef('/checkout', { action: 'use_slot', alert }),
+};
+
+export const payments = {
+  verify: (txnid) => ef('/payu-verify', { txnid }),
+};
+
+// ============================================
+// Account — "Delete my data"
+// ============================================
+export const account = {
+  deleteMyData: () => ef('/delete-my-data', {}),
 };
 
 export default EF;
