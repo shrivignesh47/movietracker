@@ -90,14 +90,11 @@ const mergeSuggestions = (...lists) => {
   return out;
 };
 
-/** Platforms a merged movie entry is actually listed on. */
-const moviePlatforms = (m) =>
-  Array.isArray(m?.sources) && m.sources.length ? m.sources : [m?.source].filter(Boolean);
-
 /**
  * Structured alert flow: pick theatre → pick date → connect Telegram →
  * "We'll check it for you". Used from the movie page (suggested theatres,
  * real show dates) and from the Alerts page (free-form custom alert).
+ * Every alert watches BOTH platforms — there is no platform picker.
  */
 export default function AlertModal({
   open,
@@ -106,7 +103,6 @@ export default function AlertModal({
   refreshTg,
   initial = {},
   showCity = false,
-  showPlatform = false,
   onSaved,
 }) {
   const navigate = useNavigate();
@@ -170,16 +166,15 @@ export default function AlertModal({
   const suggestions = mergeSuggestions(initialSuggestions, movieSuggestions, citySuggestions);
   const showDates = Array.isArray(initial.showDates) ? initial.showDates : [];
 
-  // Selecting a movie from the list: commit it, and if it's only listed on
-  // one platform, watch it there — an alert against a platform that doesn't
-  // list the movie could never fire.
+  // Selecting a movie from the list: commit it. `source` only records which
+  // platform the merged entry is PRIMARY on (for the alert row) — both
+  // platforms are always watched regardless.
   const pickMovieFromList = (m) => {
     setMovieTitle(m.title);
     setSelectedMovieMeta(m);
     setMovieOpen(false);
     setMovieActive(-1);
-    const srcs = moviePlatforms(m);
-    if (srcs.length === 1 && srcs[0] !== source) setSource(srcs[0]);
+    if (m.source && m.source !== source) setSource(m.source);
   };
 
   // Load city movies + a city-wide theatre list. Neither platform exposes a
@@ -351,43 +346,53 @@ export default function AlertModal({
   }, [open, cityCode]);
 
   // A movie picked from the list gets its own venue list (its theatres can be
-  // a subset of the city's) — merge it IN FRONT of the city-wide union, never
-  // replace the union, so theatres that haven't started listing it stay listed.
+  // a subset of the city's) — from BOTH platforms, merged together. It is
+  // merged IN FRONT of the city-wide union, never replace the union, so
+  // theatres that haven't started listing it stay listed.
   useEffect(() => {
     if (!open || !selectedMovieMeta || !cityCode) return;
     const m = selectedMovieMeta;
     const metaIsBms = m.source === 'bookmyshow';
-    const wantBms = source === 'bookmyshow';
-    let mId;
-    let mSlug;
-    let altId = null;
-    let altSlug = null;
-    if (wantBms === metaIsBms) {
-      mId = m.source_movie_id;
-      mSlug = m.slug || null;
-      altId = m.alt_movie_id || null;
-      altSlug = m.alt_slug || null;
-    } else {
-      // selected platform is the "other" one for this entry → use its folded ids
-      mId = m.alt_movie_id || null;
-      mSlug = m.alt_slug || null;
-      altId = m.source_movie_id || null;
-      altSlug = m.slug || null;
-    }
-    if (!mId) return;
+    // ids to hit one platform with: primary ids when it IS that platform,
+    // the folded alt ids when it's the other one.
+    const idsFor = (platform) => {
+      const wantBms = platform === 'bookmyshow';
+      if (wantBms === metaIsBms) {
+        return {
+          id: m.source_movie_id || null,
+          slug: m.slug || null,
+          altId: m.alt_movie_id || null,
+          altSlug: m.alt_slug || null,
+        };
+      }
+      return {
+        id: m.alt_movie_id || null,
+        slug: m.alt_slug || null,
+        altId: m.source_movie_id || null,
+        altSlug: m.slug || null,
+      };
+    };
+    const fetchOne = async (platform) => {
+      const { id, slug, altId, altSlug } = idsFor(platform);
+      if (!id) return []; // not listed on this platform — nothing to ask
+      try {
+        const res = await fetchTheaters(platform, id, cityCode, { slug, altId, altSlug });
+        return Array.isArray(res.data?.suggestions) ? res.data.suggestions : [];
+      } catch {
+        return [];
+      }
+    };
 
     let cancelled = false;
     setLoadingTheaters(true);
     (async () => {
       try {
-        const res = await fetchTheaters(source, mId, cityCode, {
-          slug: mSlug,
-          altId,
-          altSlug,
-        });
+        const [bms, dist] = await Promise.all([
+          fetchOne('bookmyshow'),
+          fetchOne('district'),
+        ]);
         if (cancelled) return;
-        const sugg = Array.isArray(res.data?.suggestions) ? res.data.suggestions : [];
-        setMovieSuggestions(sugg);
+        setMovieSuggestions(mergeSuggestions(bms, dist));
       } catch {
         if (!cancelled) setMovieSuggestions([]);
       } finally {
@@ -396,7 +401,7 @@ export default function AlertModal({
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedMovieMeta, source, cityCode]);
+  }, [open, selectedMovieMeta, cityCode]);
 
   // While an OTP is on screen, listen for the bot linking the account.
   useEffect(() => {
@@ -455,8 +460,10 @@ export default function AlertModal({
       toast.error('Connect Telegram first — that is where the alert is delivered.');
       return;
     }
-    // Resolve the movie's ids for the selected platform: picked from the list
-    // → its folded ids; untouched title from the movie page → original ids.
+    // Resolve the movie's ids: picked from the list → its folded ids (primary
+    // platform + the other one); untouched title from the movie page → the
+    // ids it came with. Both platforms are watched — primary goes in `source`,
+    // the other platform's id in `alt_source_movie_id`.
     // (Never reuse the movie page's ids after the title was edited away.)
     const sameAsInitial = normTitle(movieTitle) === normTitle(initial.movieTitle || '');
     const meta = selectedMovieMeta;
@@ -464,18 +471,10 @@ export default function AlertModal({
     let primarySlug = null;
     let altId = null;
     if (meta) {
-      const metaIsBms = meta.source === 'bookmyshow';
-      const wantBms = source === 'bookmyshow';
-      if (metaIsBms === wantBms) {
-        primaryId = meta.source_movie_id || null;
-        primarySlug = meta.slug || null;
-        altId = meta.alt_movie_id || null;
-      } else {
-        primaryId = meta.alt_movie_id || null;
-        primarySlug = meta.alt_slug || null;
-        altId = meta.source_movie_id || null;
-      }
-    } else if (sameAsInitial && source === (initial.source || 'bookmyshow')) {
+      primaryId = meta.source_movie_id || null;
+      primarySlug = meta.slug || null;
+      altId = meta.alt_movie_id || null;
+    } else if (sameAsInitial) {
       primaryId = initial.sourceMovieId || null;
       primarySlug = initial.slug || null;
       altId = initial.altSourceMovieId || null;
@@ -575,10 +574,9 @@ export default function AlertModal({
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <span className="text-white/40">Platform</span>
+                    <span className="text-white/40">Platforms</span>
                     <span className="text-white font-semibold">
-                      {source === 'district' ? 'District' : 'BookMyShow'}
-                      {initial.altSourceMovieId ? ' + other' : ''}
+                      BookMyShow + District
                     </span>
                   </div>
                 </div>
@@ -704,40 +702,23 @@ export default function AlertModal({
                   })()}
                 </div>
 
-                {/* City + platform (custom alerts only) */}
-                {(showCity || showPlatform) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {showCity && (
-                      <div>
-                        {stepLabel(2, 'City')}
-                        <CitySearch
-                          source={source}
-                          value={cityCode}
-                          label={cityName}
-                          onChange={(code, name) => { setCityCode(code); setCityName(name); }}
-                          placeholder="Search any Indian city…"
-                        />
-                      </div>
-                    )}
-                    {showPlatform && (
-                      <div>
-                        {stepLabel(showCity ? 3 : 2, 'Platform to watch')}
-                        <select
-                          value={source}
-                          onChange={(e) => setSource(e.target.value)}
-                          className="glass-input text-sm py-3.5"
-                        >
-                          <option value="bookmyshow">BookMyShow</option>
-                          <option value="district">District</option>
-                        </select>
-                      </div>
-                    )}
+                {/* City (custom alerts only) */}
+                {showCity && (
+                  <div>
+                    {stepLabel(2, 'City')}
+                    <CitySearch
+                      source="both"
+                      value={cityCode}
+                      label={cityName}
+                      onChange={(code, name) => { setCityCode(code); setCityName(name); }}
+                      placeholder="Search any Indian city…"
+                    />
                   </div>
                 )}
 
                 {/* Theatre */}
                 <div>
-                  {stepLabel(showCity && showPlatform ? 4 : showCity || showPlatform ? 3 : 2, 'Your theatre')}
+                  {stepLabel(showCity ? 3 : 2, 'Your theatre')}
                   <TheaterSelect
                     options={suggestions}
                     value={theater}
@@ -757,7 +738,7 @@ export default function AlertModal({
 
                 {/* Date */}
                 <div>
-                  {stepLabel(showCity && showPlatform ? 5 : showCity || showPlatform ? 4 : 3, 'Show date')}
+                  {stepLabel(showCity ? 4 : 3, 'Show date')}
                   {showDates.length > 0 ? (
                     <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
                       <button
@@ -810,7 +791,7 @@ export default function AlertModal({
 
                 {/* Telegram gate */}
                 <div>
-                  {stepLabel(showCity && showPlatform ? 6 : showCity || showPlatform ? 5 : 4, 'Telegram notification')}
+                  {stepLabel(showCity ? 5 : 4, 'Telegram notification')}
                   {connected ? (
                     <div className="flex items-center gap-3 bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
                       <div className="w-9 h-9 rounded-xl bg-green-500/20 text-green-400 flex items-center justify-center shrink-0">

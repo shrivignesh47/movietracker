@@ -74,48 +74,58 @@ serve(async (req) => {
       });
     }
 
-    // Helper: attempt OTP verification
+    // Helper: attempt OTP verification.
+    // Multi-user safe: candidates are filtered to UNUSED + UNexpired codes so
+    // an older row with the same digits (another account's code, or one this
+    // user already consumed) can never shadow a live one, and the code is
+    // claimed with a conditional UPDATE so two messages processed at the same
+    // time can never both succeed.
     const tryVerifyOtp = async (code: string) => {
       const cleanCode = code.replace(/[^0-9]/g, "");
       if (cleanCode.length !== 6) return null;
 
-      const { data: otpRecord, error } = await supabaseAdmin
+      const { data: candidates, error } = await supabaseAdmin
         .from("telegram_otps")
         .select("*, profiles:user_id(id, email, name)")
         .eq("otp_code", cleanCode)
         .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .limit(5);
 
-      if (error || !otpRecord) {
+      if (error || !candidates?.length) {
         return { status: "not_found" };
       }
 
-      if (otpRecord.is_used) {
+      const now = Date.now();
+      const live = candidates.find(
+        (r: any) => !r.is_used && new Date(r.expires_at).getTime() > now
+      );
+      if (!live) {
+        return { status: candidates.some((r: any) => r.is_used) ? "already_used" : "expired" };
+      }
+
+      // Atomic claim: `is_used false → true` must affect exactly one row.
+      const { data: claimed } = await supabaseAdmin
+        .from("telegram_otps")
+        .update({ is_used: true })
+        .eq("id", live.id)
+        .eq("is_used", false)
+        .select("id");
+      if (!claimed?.length) {
         return { status: "already_used" };
       }
 
-      const expires = new Date(otpRecord.expires_at).getTime();
-      if (Date.now() > expires) {
-        return { status: "expired" };
-      }
+      const userId = live.user_id;
+      const accountEmail: string | null = live.profiles?.email ?? null;
 
-      // Valid OTP!
-      const userId = otpRecord.user_id;
-
-      // Mark OTP used
-      await supabaseAdmin
-        .from("telegram_otps")
-        .update({ is_used: true })
-        .eq("id", otpRecord.id);
-
-      // Link in telegram_links
-      await supabaseAdmin.from("telegram_links").upsert({
+      // Link in telegram_links (one row per account — a chat may now be
+      // shared by several accounts, so this insert can no longer collide).
+      const { error: linkError } = await supabaseAdmin.from("telegram_links").upsert({
         user_id: userId,
         telegram_chat_id: chatId,
         telegram_username: username || null,
         updated_at: new Date().toISOString(),
       }, { onConflict: "user_id" });
+      if (linkError) console.error("telegram link upsert failed:", linkError.message);
 
       // Link in profiles
       await supabaseAdmin.from("profiles").update({
@@ -128,8 +138,28 @@ serve(async (req) => {
         telegram_chat_id: chatId,
       }).eq("user_id", userId).is("telegram_chat_id", null);
 
-      return { status: "success", profile: otpRecord.profiles };
+      // How many website accounts now deliver to THIS chat (families/teams
+      // share one Telegram chat on purpose).
+      const { count: chatAccounts } = await supabaseAdmin
+        .from("telegram_links")
+        .select("id", { count: "exact", head: true })
+        .eq("telegram_chat_id", chatId);
+
+      return { status: "success", profile: live.profiles, accountEmail, chatAccounts: chatAccounts ?? 1 };
     };
+
+    // One confirmation text for both entry points (/start <code> and a bare
+    // 6-digit code). It names WHICH website account got linked — with several
+    // accounts on one chat that is the only way to tell them apart — and, when
+    // the chat already serves other accounts, says so instead of surprising
+    // the next person.
+    const connectedMessage = (res: any) =>
+      `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!` +
+      (res?.accountEmail ? `\n\n🔐 Linked account: \`${res.accountEmail}\`` : "") +
+      ((res?.chatAccounts ?? 1) > 1
+        ? `\n👥 This chat receives alerts for *${res.chatAccounts} MovieTracker accounts* — \`/alerts\` and \`/cancel\` cover every one of them.`
+        : "") +
+      `\n\n🍿 *What happens now?*\n• Set alerts for any movie & theater on the website (e.g. *Avengers: Doomsday* at *Cinepolis*).\n• The second bookings open, you will receive an instant alert right here with the direct booking link!\n\n📋 *Helpful commands:*\n/alerts — View your tracked movies\n/cancel — Stop watching an alert\n/status — Check account connection\n/help — Show commands`;
 
     // 1) /start command (may include OTP e.g. /start 123456)
     if (text.startsWith("/start")) {
@@ -139,11 +169,7 @@ serve(async (req) => {
       if (possibleOtp && possibleOtp.length === 6 && /^\d{6}$/.test(possibleOtp)) {
         const res = await tryVerifyOtp(possibleOtp);
         if (res?.status === "success") {
-          await sendTelegram(
-            botToken,
-            chatId,
-            `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!\n\n🍿 *What happens now?*\n• Set alerts for any movie & theater on the website (e.g. *Avengers: Doomsday* at *Cinepolis*).\n• The second bookings open, you will receive an instant alert right here with the direct booking link!\n\n📋 *Helpful commands:*\n/alerts — View your tracked movies\n/cancel — Stop watching an alert\n/status — Check account connection\n/help — Show commands`
-          );
+          await sendTelegram(botToken, chatId, connectedMessage(res));
           return new Response(JSON.stringify({ ok: true }), {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
@@ -174,11 +200,7 @@ serve(async (req) => {
     if (/^\d{6}$/.test(text)) {
       const res = await tryVerifyOtp(text);
       if (res?.status === "success") {
-        await sendTelegram(
-          botToken,
-          chatId,
-          `🎉 *Account Connected Successfully!*\n\nHello *${firstName}* (@${username || "user"}), your Telegram is now linked to **MovieTracker**!\n\n🍿 You're ready to receive instant ticket alerts!\n\nTry /alerts to check your tracked movies.`
-        );
+        await sendTelegram(botToken, chatId, connectedMessage(res));
       } else if (res?.status === "already_used") {
         await sendTelegram(
           botToken,

@@ -988,6 +988,34 @@ function jsonResponse(payload: any, status = 200) {
   });
 }
 
+// ---- 60s response cache --------------------------------------------------
+// The city sweep asks ~100 seed questions per alert modal; across users in
+// the same city those seeds repeat (spreadPicks is deterministic), so one
+// upstream scrape serves them all inside the TTL. Real data, slightly young.
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX = 400;
+const responseCache = new Map<string, { at: number; body: string }>();
+
+function cacheGet(key: string): string | null {
+  const hit = responseCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    responseCache.delete(key);
+    return null;
+  }
+  responseCache.delete(key); // LRU: re-insert keeps the hottest entry last
+  responseCache.set(key, hit);
+  return hit.body;
+}
+
+function cacheSet(key: string, body: string) {
+  if (responseCache.size >= CACHE_MAX) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest !== undefined) responseCache.delete(oldest);
+  }
+  responseCache.set(key, { at: Date.now(), body });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -1008,6 +1036,15 @@ serve(async (req) => {
     const isBms = source === "bookmyshow";
     const primaryParams: TheatersParams = { movie_id, city_code, date, slug, language };
 
+    // Shared 60s cache across users (same movie + city + date).
+    const cacheKey = `theaters:${source}:${movie_id}:${city_code}:${date ?? ""}:${slug ?? ""}:${language ?? ""}:${alt_id ?? ""}:${alt_slug ?? ""}`;
+    const cachedTheaters = cacheGet(cacheKey);
+    if (cachedTheaters) {
+      return new Response(cachedTheaters, {
+        headers: { ...corsHeaders, "Content-Type": "application/json", "x-cache": "hit" },
+      });
+    }
+
     let payload = isBms ? await bmsPayload(primaryParams) : await districtPayload(primaryParams);
 
     // Cross-platform fallback: the requested platform has nothing for this
@@ -1026,7 +1063,10 @@ serve(async (req) => {
     }
 
     const status = Number(payload?.status);
-    return jsonResponse(payload, status >= 400 ? status : 200);
+    const finalStatus = status >= 400 ? status : 200;
+    // Only successful listings are cached — errors and blocks must retry fresh.
+    if (payload?.ok && finalStatus === 200) cacheSet(cacheKey, JSON.stringify(payload));
+    return jsonResponse(payload, finalStatus);
   } catch (err: any) {
     return jsonResponse(
       {

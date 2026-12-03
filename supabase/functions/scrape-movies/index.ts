@@ -423,6 +423,34 @@ async function scrapeBookMyShow(cityCode: string) {
   return { movies: out, blocked: false, region: { slug: region.slug, code: region.code } };
 }
 
+// ---- 60s response cache --------------------------------------------------
+// Many users in the same city open the same modal and ask for the same list;
+// one upstream scrape serves them all inside the TTL. Entries are real data,
+// just slightly young — the frontend layers its own session cache on top.
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX = 250;
+const responseCache = new Map<string, { at: number; body: string }>();
+
+function cacheGet(key: string): string | null {
+  const hit = responseCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    responseCache.delete(key);
+    return null;
+  }
+  responseCache.delete(key); // LRU: re-insert keeps the hottest entry last
+  responseCache.set(key, hit);
+  return hit.body;
+}
+
+function cacheSet(key: string, body: string) {
+  if (responseCache.size >= CACHE_MAX) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest !== undefined) responseCache.delete(oldest);
+  }
+  responseCache.set(key, { at: Date.now(), body });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -430,6 +458,22 @@ serve(async (req) => {
 
   try {
     const { source = "district", city_code = "hyderabad" } = await req.json().catch(() => ({}));
+
+    // One scrape per city per minute, shared by every user who asks.
+    const cacheKey = `movies:${source}:${city_code}`;
+    const cached = cacheGet(cacheKey);
+    if (cached) {
+      return new Response(cached, {
+        headers: { ...corsHeaders, "Content-Type": "application/json", "x-cache": "hit" },
+      });
+    }
+    const respond = (payload: any) => {
+      const text = JSON.stringify(payload);
+      if (payload?.ok) cacheSet(cacheKey, text);
+      return new Response(text, {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    };
 
     // Merged search: both platforms at once, one card per movie with a
     // platform tag and a release-status tag — no manual BookMyShow/District
@@ -450,52 +494,43 @@ serve(async (req) => {
       const blocked = !!bms.blocked && !!dist.blocked;
       const notes = [bms.note, dist.note].filter(Boolean).join(" · ");
 
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          movies,
-          blocked,
-          notListed: movies.length === 0,
-          note: notes || null,
-          counts: {
-            bookmyshow: bms.movies?.length ?? 0,
-            district: dist.movies?.length ?? 0,
-            merged: folded,
-            now_showing: movies.filter((m) => m.release_status === "now_showing").length,
-            upcoming: movies.filter((m) => m.release_status === "upcoming").length,
-            untagged: movies.filter((m) => !m.release_status).length,
-          },
-        }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return respond({
+        ok: true,
+        movies,
+        blocked,
+        notListed: movies.length === 0,
+        note: notes || null,
+        counts: {
+          bookmyshow: bms.movies?.length ?? 0,
+          district: dist.movies?.length ?? 0,
+          merged: folded,
+          now_showing: movies.filter((m) => m.release_status === "now_showing").length,
+          upcoming: movies.filter((m) => m.release_status === "upcoming").length,
+          untagged: movies.filter((m) => !m.release_status).length,
+        },
+      });
     }
 
     if (source === "bookmyshow") {
       const { movies, blocked, note, notListed } = await scrapeBookMyShow(city_code);
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          movies,
-          blocked: blocked ?? false,
-          notListed: notListed ?? false,
-          note: note ?? null,
-        }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return respond({
+        ok: true,
+        movies,
+        blocked: blocked ?? false,
+        notListed: notListed ?? false,
+        note: note ?? null,
+      });
     }
 
     // District: fetch the city movies page and layer grid/prose/JSON-LD/MovieData
     const { movies, blocked, note } = await scrapeDistrict(city_code);
 
-    return new Response(
-      JSON.stringify({
-        ok: true,
-        movies,
-        blocked: blocked ?? false,
-        note: note ?? null,
-      }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return respond({
+      ok: true,
+      movies,
+      blocked: blocked ?? false,
+      note: note ?? null,
+    });
   } catch (err) {
     return new Response(
       JSON.stringify({ ok: false, error: err?.message ?? "unknown error", movies: [] }),

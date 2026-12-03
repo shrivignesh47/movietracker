@@ -48,6 +48,7 @@ Telegram within ~60 seconds.
 - [How the Telegram OTP link works](#how-the-telegram-otp-link-works)
 - [How alerts work (Cinepolis example)]#how-alerts-work-cinepolis-example)
 - [Bot commands](#bot-commands)
+- [Scaling & load balancing](#scaling--load-balancing)
 - [Edge Functions reference](#edge-functions-reference)
 - [Database schema](#database-schema)
 - [Frontend routes](#frontend-routes)
@@ -93,6 +94,10 @@ Key properties:
   public. Login is only needed to persist alerts and link Telegram.
 - **No demo/mock data.** Empty states are honest and surface the real backend
   reason (rate-limit, not-listed, not-on-sale).
+- **Many users, one scan.** `check-alerts` runs its alerts in a small worker
+  pool (6 at a time) behind a DB heartbeat lock, and the three scrape
+  functions share a 60-second response cache — see
+  [Scaling & load balancing](#scaling--load-balancing).
 
 ## Stack
 
@@ -115,8 +120,9 @@ movietracker/
 ├── docker-compose.yml       # single service: movietracker (port 80)
 ├── README.md
 ├── frontend/
-│   ├── dist/                # prebuilt output (committed; Docker copies it)
-│   ├── nginx.conf           # SPA routing + /api proxy → Supabase
+│   ├── dist/                # prebuilt output (git-ignored; `npm run build` first)
+│   ├── nginx.conf           # server: SPA routing + /api proxy → Supabase
+│   ├── nginx.main.conf      # main: workers, gzip, server_tokens off
 │   ├── package.json
 │   └── src/
 │       ├── api.js           # supabase client + all API wrappers
@@ -225,6 +231,12 @@ npx supabase functions deploy \
 > `--no-verify-jwt` is required for `check-alerts` (called by cron with only
 > the cron secret) and `telegram-webhook` (called by Telegram). Both functions
 > do their **own** auth: cron secret / webhook secret / real user JWT.
+> `telegram-otp` is deployed **with** JWT verification (it only ever serves a
+> signed-in user), so deploy it in a second call without the flag:
+>
+> ```bash
+> npx supabase functions deploy telegram-otp --yes
+> ```
 
 ### 6. Schedule the every-minute scanner
 
@@ -289,18 +301,27 @@ never npm-build inside the container.
    (15 min expiry) and a deep link:
    `https://t.me/Theatre_Movie_tracker_bot?start=258693`
 3. User clicks the link (or opens the bot and pastes the OTP).
-4. Telegram hits `telegram-webhook` with `/start 258693`; the handler validates
-   the OTP, marks it used, and writes:
-   - `telegram_links` (user ↔ chat id, unique on both sides)
+4. Telegram hits `telegram-webhook` with `/start 258693` (or a bare
+   `258693`); the handler picks a **live** code (unused + unexpired, newest
+   first), claims it with a conditional `UPDATE … WHERE is_used=false` so two
+   messages can never both succeed, then writes:
+   - `telegram_links` (one row per account — **a chat may be linked by many
+     accounts**; only `user_id` is unique)
    - `profiles.telegram_chat_id` / `telegram_username`
    - back-fills `alerts.telegram_chat_id` where NULL
-5. Website polls `telegram-otp {action:'status'}` every 3 s → shows
-   **Connected**, the chat id, and a **Send Test Alert** button.
+   and replies naming the linked account email, plus *"this chat receives
+   alerts for N MovieTracker accounts"* when the chat is shared.
+5. The website decides connectivity from the **database** (link row, else the
+   profile's chat id) and only asks the edge function for the bot username
+   (cached 10 min). So a function hiccup or an expired token can never flash
+   **Disconnected** for a linked account; if one of the two rows is missing it
+   is rebuilt on read (self-heal).
 6. From then on, `check-alerts` resolves the chat id as:
    `alert.telegram_chat_id → profiles → telegram_links`.
 
-Disconnect is available both on the website (`action:'disconnect'`) and in the
-bot (`/disconnect`).
+Disconnect is available both on the website (`action:'disconnect'`, this
+account only) and in the bot (`/disconnect`, which unlinks **every** account
+on that chat — that is what stops delivery to the chat).
 
 ---
 
@@ -313,11 +334,14 @@ bot (`/disconnect`).
    **“Missing your theatre? … Click here to set an alert”** panel when the
    movie has no live shows in that city yet.
 2. The structured modal walks you through it: **movie (autocomplete over the
-   city's real listings — picking one pins its `ET…`/`MV…` ids and auto-selects
-   the platform that lists it) → theatre (suggested dropdown: every theatre we
-   know for that city, narrowed to the chosen movie) → show date (chips
-   or free date) → Telegram OTP gate → “We'll check it for you”**.
-   Multi-language movies also pin a `language` (Telugu vs Hindi).
+   merged BookMyShow + District listing — picking one pins its `ET…`/`MV…`
+   ids and the *other* platform's id from the fold) → city (free text, any
+   Indian city) → theatre (suggested dropdown: every theatre we know for that
+   city from *both* platforms, narrowed to the chosen movie) → show date
+   (chips or free date) → Telegram OTP gate → “We'll check it for you”**.
+   There is **no platform picker**: every alert scans BookMyShow *and*
+   District, so an opening that happens only on the other platform still
+   fires. Multi-language movies also pin a `language` (Telugu vs Hindi).
 3. The `alerts` row lands with `status='pending'`, `is_active=true`,
    `theater_name='Cinepolis'`, plus `language` / `target_date` /
    `alt_source_movie_id` when chosen.
@@ -333,18 +357,22 @@ bot (`/disconnect`).
      directions — so a stored slug like `karpagam-grandplex-sundarapuram`
      matches the display name `Karpagam Grandplex, Sundarapuram`; a resolved
      `ET…`/slug is written back to the row so later runs skip the listing walk),
-   - **checks the alt platform too** (`alt_source_movie_id`) before giving up —
-     bookings often open on District before BMS, or vice versa.
+   - **checks the other platform too** — District first via the alert's
+     `alt_source_movie_id`, else resolved live from the city's District
+     listing (exact title match, 10-min cache) and persisted as
+     `alt_source_movie_id`/`alt_slug` — so a booking that opens only on the
+     other platform still fires.
 5. The moment a matching venue has sessions:
    - sends `🚨 TICKETS OPEN NOW!` to the linked chat (incl. language + show date),
    - sets `status='triggered'`, `last_notified_at=now()`,
    - **one notification per alert** — reruns return `already_triggered`
      (no spam).
 6. If not open yet → `status='watching'`, `last_checked_at` updates and the
-   scanner's reason lands in `last_check_note` (e.g. `target theater not on
-   sale yet`, `movie not found in BMS listing`) — the Alerts page translates it
-   to a plain-English line under each alert, next to a relative
-   *"Checked 2 min ago"* timestamp, so a waiting alert always explains itself.
+   scanner's reason lands in `last_check_note` as one line per platform, e.g.
+   `BookMyShow: target theater not on sale yet · District: nothing on District
+   for this city` — the Alerts page translates it to a plain-English line under
+   each alert, next to a relative *"Checked 2 min ago"* timestamp, so a waiting
+   alert always explains itself.
 
 **Three alert flavors:**
 
@@ -378,17 +406,67 @@ bot (`/disconnect`).
 
 ---
 
+## Scaling & load balancing
+
+Everything below is already in place and is what makes one container + edge
+functions survive many concurrent users.
+
+**1. Scanner: one run at a time, then parallel inside the run**
+
+- pg_cron fires `check-alerts` every minute; a slow run overlapping the next
+  one could send the same notification twice. The function takes a heartbeat
+  lock (`scanner_try_lock`) in `scanner_state` and returns
+  `{ok:true, skipped:"previous check-alerts run still active"}` when another
+  run holds it. The lock **self-expires after 5 minutes**, so a crashed run can
+  never wedge the scheduler; `finally` releases it and records
+  `last_run_at` / `last_run_ms`.
+- Each alert is an independent HTTP walk of both platforms, so alerts are
+  processed by a **worker pool of 6** with a per-alert `.catch` — one bad alert
+  can neither abort nor slow the whole run.
+
+**2. Edge response caches (60 s, per instance)**
+
+| Function | Cached key |
+|---|---|
+| `scrape-movies` | `movies:<source>:<city>` |
+| `scrape-theaters` | `theaters:<source>:<movie>:<city>:<date>:<slug>:<lang>:<alt…>` |
+| `scrape-cities` | `cities:<query>` (live lookups only) |
+
+Only `ok:true` / successful listings are stored (LRU-capped, errors always
+retry fresh), and hits return `x-cache: hit`. Many users in the same city
+therefore share one upstream scrape — the alert modal's ~100 seed questions
+and the movie grid stop being per-user cost.
+
+**3. nginx (single container, tuned main config)**
+
+- `worker_processes auto` + `worker_connections 4096`, `multi_accept on`
+- `gzip` on for JS/CSS/JSON/SVG (~70 % fewer bytes per page load)
+- `/assets/*` → `Cache-Control: public, immutable` + 1 year (Vite content
+  hashes), `index.html` → `no-cache, no-store, must-revalidate`
+- `server_tokens off`, keepalive to Supabase on `/api`
+
+**4. Webhook headroom:** Telegram allows 40 concurrent connections to our
+webhook (`max_connections: 40`), and OTP verification is a single conditional
+update, so a burst of links cannot double-claim a code.
+
+**What to change when traffic grows:** bump `CONCURRENCY` in
+`check-alerts` (or split the alert table across two functions), and add a CDN
+in front of the container for the static shell. The DB lock already guarantees
+only one scanner run regardless of how many instances you deploy.
+
+---
+
 ## Edge Functions reference
 
 | Function | Method / auth | Purpose |
 |---|---|---|
-| `check-alerts` | POST · `x-cron-secret` **or** user JWT | Scans all `is_active` alerts; BMS region resolver + buytickets date-chip walk + venue session parsing + theater match + language/date filter; District cinema/session check with Language-bucket filter; second pass on the alt platform (`alt_source_movie_id`) before giving up; sends Telegram on first open. Returns `{ok, checked, notified, results:[{id, movie, theater, status: watching\|triggered\|already_triggered, note}]}` |
+| `check-alerts` | POST · `x-cron-secret` **or** user JWT | Takes the `scanner_state` heartbeat lock (skips when a run is active), then scans all `is_active` alerts in a **pool of 6**; BMS region resolver + buytickets date-chip walk + venue session parsing + theater match + language/date filter; District cinema/session check with Language-bucket filter; second pass on the other platform (stored `alt_source_movie_id` or live resolve from the District city listing) before giving up; sends Telegram on first open. Returns `{ok, checked, notified, tookMs, results:[{id, movie, theater, status: watching\|triggered\|already_triggered, note}]}` |
 | `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP. Commands are **chat-scoped** — union of the linked user, profiles with this `telegram_chat_id`, and alerts addressed to the chat |
-| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual` |
+| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual`. `status` answers from the DB (self-healing a missing row) and only enriches `bot_username` |
 | `telegram-alerts` | POST | Sends a message (incl. `is_test:true`) to a given `telegram_chat_id` |
-| `scrape-movies` | POST | `{source: 'bookmyshow'\|'district'\|'both', city_code}` → live movie listings (ET ids, posters, language, genre, slug, `release_status`, `release_date`). BookMyShow reads **two lists** — `discover/movies` (→ `now_showing`) and `discover/upcoming-movies-<slug>` (→ `upcoming`, region-slug pattern verified across regions) — with `discover/home` as fallback; District parses grid cards + inline links + JSON-LD and `MovieData` `release_date` epochs (future date → `upcoming`). `both` merges both platforms into one card per movie with `sources[]` + `alt_movie_id`/`alt_slug` (cross-platform id), statuses folded (`upcoming` wins when platforms disagree) and a `counts` breakdown (`now_showing`/`upcoming`/`untagged`). Honest `{blocked, notListed, note}` states |
-| `scrape-theaters` | POST | `{source, movie_id, city_code, date?, slug?, language?, alt_id?, alt_slug?}` → show dates (date chips), venue cards with sessions/price tiers, `languages[]`, `suggestions[]` (every known theatre incl. 0-session ones), `source_used`. `language` filters sessions; `alt_id` cross-platform fallback when the requested platform has nothing |
-| `scrape-cities` | POST | `{q}` → city suggestions (free text, any Indian city) |
+| `scrape-movies` | POST | `{source: 'bookmyshow'\|'district'\|'both', city_code}` → live movie listings (ET ids, posters, language, genre, slug, `release_status`, `release_date`). BookMyShow reads **two lists** — `discover/movies` (→ `now_showing`) and `discover/upcoming-movies-<slug>` (→ `upcoming`, region-slug pattern verified across regions) — with `discover/home` as fallback; District parses grid cards + inline links + JSON-LD and `MovieData` `release_date` epochs (future date → `upcoming`). `both` merges both platforms into one card per movie with `sources[]` + `alt_movie_id`/`alt_slug` (cross-platform id), statuses folded (`upcoming` wins when platforms disagree) and a `counts` breakdown (`now_showing`/`upcoming`/`untagged`). Honest `{blocked, notListed, note}` states · **60 s response cache** (`x-cache: hit`) |
+| `scrape-theaters` | POST | `{source, movie_id, city_code, date?, slug?, language?, alt_id?, alt_slug?}` → show dates (date chips), venue cards with sessions/price tiers, `languages[]`, `suggestions[]` (every known theatre incl. 0-session ones), `source_used`. `language` filters sessions; `alt_id` cross-platform fallback when the requested platform has nothing · **60 s response cache** (`x-cache: hit`) |
+| `scrape-cities` | POST | `{q}` → city suggestions (free text, any Indian city) · **60 s cache** on live lookups (`x-cache: hit`) |
 | `admin-alerts` | GET · superadmin JWT | All alerts with profile info for the admin panel |
 
 ---
@@ -398,9 +476,10 @@ bot (`/disconnect`).
 | Table | Purpose |
 |---|---|
 | `profiles` | 1:1 with `auth.users`; `role` (`user`/`superadmin`), `telegram_chat_id`, `telegram_username`. Auto-created by trigger on signup |
-| `alerts` | The core row: `movie_title`, `source` (`bookmyshow`/`district`), `city_code`, `city_name`, `source_movie_id`, `slug`, `theater_name`, `language`, `target_date`, `alt_source_movie_id`, `is_active`, `status` (`pending`/`triggered`/`error`), `last_checked_at`, `last_notified_at` |
-| `telegram_links` | `user_id` ↔ `telegram_chat_id` (both unique) + username |
-| `telegram_otps` | 6-digit codes, `expires_at` (15 min), `is_used` |
+| `alerts` | The core row: `movie_title`, `source` (`bookmyshow`/`district`), `city_code`, `city_name`, `source_movie_id`, `slug`, `theater_name`, `language`, `target_date`, `alt_source_movie_id`, `alt_slug`, `is_active`, `status` (`pending`/`triggered`/`error`), `last_checked_at`, `last_notified_at`, `last_check_note` |
+| `telegram_links` | `user_id` ↔ `telegram_chat_id`; **`user_id` unique, `telegram_chat_id` not** — one account → one chat, but a shared chat (family/team) may hold many accounts |
+| `telegram_otps` | 6-digit codes, `expires_at` (15 min), `is_used` (claimed atomically) |
+| `scanner_state` | Single-row heartbeat: `locked_at`/`locked_by` (5-min self-expiring scanner lock), `last_run_at`, `last_run_ms` |
 | `cities` / `movies` / `theaters` / `movie_theaters` | Scraping caches |
 
 **RLS:** owner-only CRUD on `alerts` / `telegram_links` / `telegram_otps`;
@@ -415,7 +494,7 @@ a `profiles` subquery in a `profiles` policy).
 |---|---|---|
 | `/`, `/movies`, `/dashboard` | `Home` | Tracker: free-text city search → **merged BookMyShow + District** movie grid — upcoming and now-showing listed together, each card tagged with its platform(s) and an **UPCOMING / NOW SHOWING** badge, plus All / Now showing / Upcoming filter pills |
 | `/movies/:source/:movieId` | `MovieDetail` | **Language chooser** for multi-language movies (Ramayana → Telugu/Hindi) with an "All languages" escape, date chips, suggested-theatre combobox (`TheaterSelect`), showtimes, and a "Missing your theatre? … Click here to set an alert" panel when nothing is on sale |
-| `/alerts` | `AlertsPage` | Alert list with language/date/both-platform badges, **structured Add Alert modal** (`AlertModal`: movie → city → platform → theatre → date → Telegram OTP gate → "We'll check it for you"), Check Now, Telegram banner |
+| `/alerts` | `AlertsPage` | Alert list with language/date/**both-platform** badges, **structured Add Alert modal** (`AlertModal`: movie → city → theatre → date → Telegram — *no platform picker, every alert scans BookMyShow + District*), Check Now, Telegram banner |
 | `/telegram` | `Telegram` | OTP generation, deep link, status polling, test alert, disconnect, manual connect |
 | `/admin` | `AdminPage` | Superadmin: users, alerts, roles |
 | `/login` | `Login` | Optional sign in / sign up (`?mode=signup`) |
@@ -438,6 +517,9 @@ from cron.job_run_details where jobid = 1 order by runid desc limit 5;
 -- actual function responses (200 + JSON)
 select id, status_code, created, left(content::text, 400)
 from net._http_response order by id desc limit 5;
+
+-- scanner heartbeat: lock held? how long did the last run take?
+select locked_at, locked_by, last_run_at, last_run_ms from public.scanner_state;
 ```
 
 **Is the webhook healthy?**
@@ -453,6 +535,8 @@ Check `url`, `pending_update_count`, `last_error_message`.
 | Symptom | Fix |
 |---|---|
 | `check-alerts` returns 401 | `x-cron-secret` ≠ `CRON_SECRET` secret, or caller sent no JWT |
+| `check-alerts` returns `{"skipped":…}` | Another run holds the `scanner_state` lock — expected when calls overlap; the lock frees itself in ≤ 5 min |
+| Account shows *Disconnected* but the chat still gets alerts | Fixed by the DB-first status + row self-heal; if it ever recurs, compare `telegram_links` and `profiles.telegram_chat_id` for that user |
 | Webhook returns 403 | `secret_token` set at `setWebhook` ≠ `CRON_SECRET` |
 | Alerts stay `watching` with `bms regions unavailable` | BMS `/discover/regions` unreachable — transient, retries next minute |
 | `bms does not cover <city>` | City not in BMS's region list (District-only city) |

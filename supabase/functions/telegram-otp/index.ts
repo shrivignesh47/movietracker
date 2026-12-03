@@ -64,6 +64,27 @@ serve(async (req) => {
       const chatId = link?.telegram_chat_id || profile?.telegram_chat_id;
       const tgUsername = link?.telegram_username || profile?.telegram_username;
 
+      // Self-heal: linking writes BOTH rows. If one write was lost (older
+      // builds silently dropped the link row when a second account claimed
+      // the same chat), rebuild it so the account can never look disconnected
+      // while the chat still receives its alerts.
+      if (chatId) {
+        if (!link?.telegram_chat_id) {
+          await supabaseAdmin.from("telegram_links").upsert({
+            user_id: user.id,
+            telegram_chat_id: chatId,
+            telegram_username: tgUsername,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: "user_id" });
+        }
+        if (!profile?.telegram_chat_id) {
+          await supabaseAdmin.from("profiles").update({
+            telegram_chat_id: chatId,
+            telegram_username: tgUsername,
+          }).eq("id", user.id);
+        }
+      }
+
       return new Response(
         JSON.stringify({
           ok: true,
@@ -166,13 +187,21 @@ serve(async (req) => {
 
       const tgUser = body.telegram_username ? String(body.telegram_username).replace("@", "") : null;
 
-      // Upsert telegram_links
-      await supabaseAdmin.from("telegram_links").upsert({
+      // Upsert telegram_links. A chat may be linked by several accounts —
+      // if the write still fails, say so instead of silently updating only
+      // the profile (that divergence is what made accounts look disconnected).
+      const { error: linkError } = await supabaseAdmin.from("telegram_links").upsert({
         user_id: user.id,
         telegram_chat_id: chatId,
         telegram_username: tgUser,
         updated_at: new Date().toISOString(),
       }, { onConflict: "user_id" });
+      if (linkError) {
+        return new Response(
+          JSON.stringify({ ok: false, error: `Could not save Telegram link: ${linkError.message}` }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
 
       // Update profile
       await supabaseAdmin.from("profiles").update({

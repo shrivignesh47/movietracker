@@ -190,6 +190,14 @@ async function searchDistrictCities(query: string) {
   return out;
 }
 
+// ---- 60s response cache --------------------------------------------------
+// The city box debounces per user, but many users type the same prefixes
+// ("che", "ben", "hyd") — one District lookup serves them all in the TTL.
+// Only non-empty live searches are cached; the static list is free.
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX = 200;
+const responseCache = new Map<string, { at: number; body: string }>();
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -200,6 +208,14 @@ serve(async (req) => {
     const query = String(q ?? "").trim();
 
     if (query) {
+      const cacheKey = `cities:${query.toLowerCase()}`;
+      const hit = responseCache.get(cacheKey);
+      if (hit && Date.now() - hit.at <= CACHE_TTL_MS) {
+        return new Response(hit.body, {
+          headers: { ...corsHeaders, "Content-Type": "application/json", "x-cache": "hit" },
+        });
+      }
+
       // Live search: District's full city database + local matches as fallback
       const live = await searchDistrictCities(query).catch(() => []);
       const ql = query.toLowerCase();
@@ -207,10 +223,15 @@ serve(async (req) => {
         (c) => c.name.toLowerCase().includes(ql) && !live.some((l) => l.code === c.code)
       ).slice(0, 6);
       const cities = [...live, ...local].slice(0, 12);
-      return new Response(
-        JSON.stringify({ ok: true, cities, live: live.length > 0 }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      const body = JSON.stringify({ ok: true, cities, live: live.length > 0 });
+      if (responseCache.size >= CACHE_MAX) {
+        const oldest = responseCache.keys().next().value;
+        if (oldest !== undefined) responseCache.delete(oldest);
+      }
+      responseCache.set(cacheKey, { at: Date.now(), body });
+      return new Response(body, {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     // No query: instant full list (no network hop needed to render the dropdown)

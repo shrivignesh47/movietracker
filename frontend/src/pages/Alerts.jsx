@@ -210,14 +210,13 @@ export default function AlertsPage() {
         </motion.div>
       )}
 
-      {/* Structured add-alert flow: city → platform → theatre → date → Telegram */}
+      {/* Structured add-alert flow: city → theatre → date → Telegram */}
       <AlertModal
         open={showAddModal}
         onClose={() => setShowAddModal(false)}
         tgStatus={tgStatus}
         refreshTg={() => telegram.status().then((r) => setTgStatus(r?.data || null)).catch(() => {})}
         showCity
-        showPlatform
         initial={{
           movieTitle: '',
           cityCode: 'hyderabad',
@@ -260,7 +259,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
             {isTriggered ? '🚨 Tickets Open!' : active ? '🟢 Watching' : '⏸️ Paused'}
           </span>
           <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-white/5 text-white/50 border border-white/10">
-            {alert.source === 'district' ? 'District' : 'BookMyShow'}
+            BookMyShow + District
           </span>
         </div>
 
@@ -283,11 +282,6 @@ function AlertCard({ alert, onToggle, onDelete }) {
                 <Calendar size={11} /> {alert.target_date}
               </span>
             </>
-          )}
-          {alert.alt_source_movie_id && (
-            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-purple-500/10 text-purple-300 border border-purple-400/25">
-              Both platforms
-            </span>
           )}
           {alert.last_checked_at && (
             <>

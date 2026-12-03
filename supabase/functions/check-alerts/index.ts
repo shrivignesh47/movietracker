@@ -302,6 +302,98 @@ async function bmsResolveMovie(region: BmsRegion, et: string | null, title: stri
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// District title → MV id. Every alert watches BOTH platforms, but only the
+// primary platform's id is guaranteed to be stored — the other side is
+// resolved from the city listing (same grid/prose/JSON-LD walk as
+// scrape-movies) and persisted so later runs skip the fetch.
+// ---------------------------------------------------------------------------
+const districtResolveCache = new Map<string, { id: string | null; at: number }>();
+const DISTRICT_RESOLVE_TTL = 10 * 60 * 1000; // listings rotate — don't cache forever
+
+const decodeEntities = (s: string) =>
+  s
+    .replace(/&amp;/g, "&")
+    .replace(/&apos;|&#39;|&#x27;/gi, "'")
+    .replace(/&quot;|&#34;/gi, '"')
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)));
+
+async function districtResolveMovie(cityCode: string, title: string): Promise<string | null> {
+  const norm = (s: string) => String(s).toLowerCase().replace(/&[a-z]+;/gi, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  const want = norm(title);
+  if (!want || !cityCode) return null;
+  const key = `${cityCode}::${want}`;
+  const hit = districtResolveCache.get(key);
+  if (hit && Date.now() - hit.at < DISTRICT_RESOLVE_TTL) return hit.id;
+
+  let id: string | null = null;
+  try {
+    const res = await fetch(`https://www.district.in/movies?city=${encodeURIComponent(cityCode)}`, {
+      headers: {
+        accept: "text/html,application/xhtml+xml",
+        "accept-language": "en-IN,en;q=0.9",
+        "user-agent": UA,
+        "x-app-type": "ed_mweb",
+        "x-guest-token": guestToken(),
+        "x-request-id": crypto.randomUUID(),
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const cand = new Map<string, string>(); // MV id → normalized title
+      let m: RegExpExecArray | null;
+
+      // layers 1+2: rendered grid cards (h5 title) + inline prose links
+      const anchorRe =
+        /<a href="https:\/\/www\.district\.in\/movies\/([a-z0-9-]+)-movie-tickets-(MV\d+)"[^>]*>([\s\S]{0,3000}?)(?=<a href="https:\/\/www\.district\.in\/movies\/|<\/div>\s*<\/div>\s*<\/div>\s*<section|$)/g;
+      while ((m = anchorRe.exec(html))) {
+        const [, , mv, inner] = m;
+        if (cand.has(mv)) continue;
+        const h5 = inner.match(/<h5[^>]*>([^<]{2,90})<\/h5>/);
+        const txt =
+          h5?.[1] ??
+          inner.match(/^([^<]{2,90})<\/a>/)?.[1] ??
+          inner.replace(/<[^>]+>/g, "").split(",")[0].trim();
+        if (txt.length >= 2 && txt.length <= 90) cand.set(mv, norm(decodeEntities(txt)));
+      }
+
+      // layer 3: JSON-LD ItemList (name/URL)
+      const scriptRe = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi;
+      while ((m = scriptRe.exec(html))) {
+        let data: any;
+        try {
+          data = JSON.parse(m[1]);
+        } catch {
+          continue;
+        }
+        for (const item of Array.isArray(data?.itemListElement) ? data.itemListElement : []) {
+          const mt = String(item?.url ?? "").match(/\/movies\/([a-z0-9-]+)-movie-tickets-(MV\d+)/i);
+          if (mt && item?.name && !cand.has(mt[2])) cand.set(mt[2], norm(String(item.name)));
+        }
+      }
+
+      // Exact normalized match wins ("Train" → "Train"). Otherwise fall back
+      // to containment for titles typed with extra words ("Train movie") —
+      // but only when exactly ONE listing matches, so ambiguity never guesses
+      // a wrong movie id.
+      const exact = [...cand.entries()].find(([, t]) => t === want);
+      if (exact) {
+        id = exact[0];
+      } else if (want.length >= 4) {
+        const partial = [...cand.entries()].filter(
+          ([, t]) => t.length >= 4 && (t.includes(want) || want.includes(t))
+        );
+        if (partial.length === 1) id = partial[0][0];
+      }
+    }
+  } catch {
+    /* network/parse failure → no id, retried after the TTL */
+  }
+  districtResolveCache.set(key, { id, at: Date.now() });
+  return id;
+}
+
 /**
  * BookMyShow booking-open check.
  * Walks every date chip BMS offers (today + next days) because advance
@@ -416,11 +508,14 @@ async function checkDistrict(alert: any) {
     }
 
     const data = await res.json().catch(() => null);
+    // Reached only on a 200 — District answers 204/400 for a bad content_id,
+    // so `idOk` tells the caller the MV id was accepted and may be persisted.
+    const idOk = true;
     const cinemas = [
       ...(Array.isArray(data?.pageData?.nearbyCinemas) ? data.pageData.nearbyCinemas : []),
       ...(Array.isArray(data?.pageData?.farCinemas) ? data.pageData.farCinemas : []),
     ];
-    if (!cinemas.length) return { open: false, note: "no cinemas listed" };
+    if (!cinemas.length) return { open: false, note: "no cinemas listed", idOk };
 
     const target = theaterNorm(String(alert.theater_name ?? ""));
     const language = String(alert.language ?? "").trim().toLowerCase();
@@ -455,11 +550,12 @@ async function checkDistrict(alert: any) {
         return {
           open: true,
           theaterName: name,
+          idOk,
           bookableUrl: `https://www.district.in/movies/${data?.meta?.movie?.slug || "movie"}-tickets-MV${contentId}`,
         };
       }
     }
-    return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet" };
+    return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet", idOk };
   } catch {
     return { open: false, note: "district check failed" };
   }
@@ -489,6 +585,11 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  // Declared outside try so `finally` can always release the lock.
+  let lockOwner: string | null = null;
+  let startedAt = 0;
+  let admin: any = null;
+
   try {
     // Access: cron scheduler (x-cron-secret) or a signed-in user JWT.
     const cronSecret = Deno.env.get("CRON_SECRET");
@@ -514,6 +615,21 @@ serve(async (req) => {
     const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+    admin = supabaseAdmin;
+
+    // One run at a time: pg_cron fires every minute, and a slow run (lots of
+    // alerts) overlapping the next one could double-send a notification.
+    // The heartbeat lives in scanner_state and self-expires after 5 minutes,
+    // so a crashed run can never wedge the scheduler.
+    lockOwner = crypto.randomUUID();
+    startedAt = Date.now();
+    const { data: gotLock } = await supabaseAdmin.rpc("scanner_try_lock", { p_owner: lockOwner });
+    if (!gotLock) {
+      return new Response(
+        JSON.stringify({ ok: true, skipped: "previous check-alerts run still active" }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     // All active alerts + profile chat id (telegram_links has no direct FK
     // from alerts, so it is looked up per user below).
@@ -527,8 +643,14 @@ serve(async (req) => {
     let checkedCount = 0;
     let notifiedCount = 0;
     const results: any[] = [];
+    const alertsList = activeAlerts || [];
 
-    for (const alert of activeAlerts || []) {
+    // Each alert is an independent HTTP walk of both platforms, so they run
+    // in a small worker pool instead of strictly one after another — with a
+    // growing user base a serial loop no longer fit inside the 1-minute cron
+    // window (and could not be sped up by adding more app servers either).
+    const CONCURRENCY = 6;
+    const processAlert = async (alert: any) => {
       checkedCount++;
       let chatId =
         alert.telegram_chat_id ||
@@ -548,6 +670,7 @@ serve(async (req) => {
         : await checkBookMyShow(alert);
       let bookingStatus = primaryStatus;
       let platform = primaryIsDistrict ? "District" : "BookMyShow";
+      let altStatus: any = null;
 
       // A fresh title→ET resolve succeeded (and the page loaded with it) —
       // remember the ids so later runs skip the listing walk entirely.
@@ -563,22 +686,85 @@ serve(async (req) => {
           .eq("id", alert.id);
       }
 
-      // The alert can carry the same movie's id on the other platform —
-      // bookings sometimes open there first, so check it too before giving up.
-      if (!bookingStatus.open && alert.alt_source_movie_id) {
-        const altAlert = {
-          ...alert,
-          source: primaryIsDistrict ? "bookmyshow" : "district",
-          source_movie_id: alert.alt_source_movie_id,
-        };
-        const alt = altAlert.source === "district"
-          ? await checkDistrict(altAlert)
-          : await checkBookMyShow(altAlert);
-        if (alt.open) {
-          bookingStatus = alt;
-          platform = altAlert.source === "district" ? "District" : "BookMyShow";
+      // EVERY alert watches both platforms — bookings sometimes open on the
+      // other one first, so the other side is always checked before giving up.
+      // Only the primary platform's id is guaranteed to be stored; the other
+      // side resolves its own id from the city listing and persists it.
+      if (!bookingStatus.open) {
+        const altSource = primaryIsDistrict ? "bookmyshow" : "district";
+        const altAlert: any = { ...alert, source: altSource, source_movie_id: null, slug: null };
+        let altId = String(alert.alt_source_movie_id ?? "").trim();
+
+        if (altSource === "district") {
+          // stored alt id must be a District MV id — anything else (missing,
+          // or an ET from an older save) gets resolved from the listing.
+          if (!/^MV\d+$/i.test(altId) && !/^\d+$/.test(altId)) {
+            altId = (await districtResolveMovie(String(alert.city_code ?? ""), alert.movie_title)) ?? "";
+          }
+          if (altId) {
+            altAlert.source_movie_id = /^MV/i.test(altId) ? altId : `MV${altId}`;
+            altStatus = await checkDistrict(altAlert);
+            // Persist only when District actually accepted the id (a 200),
+            // mirroring the BMS write-back — a rejected id never sticks.
+            if (
+              altStatus.idOk &&
+              String(alert.alt_source_movie_id ?? "") !== altAlert.source_movie_id
+            ) {
+              await supabaseAdmin
+                .from("alerts")
+                .update({ alt_source_movie_id: altAlert.source_movie_id })
+                .eq("id", alert.id);
+            }
+            // District answers 400 when it has nothing for this movie+city
+            // (movie not released there, or District not covering the city) —
+            // say that in plain words instead of leaking the http status.
+            if (!altStatus.idOk && String(altStatus.note ?? "").startsWith("district http")) {
+              altStatus = { open: false, note: "nothing on District for this city" };
+            }
+          } else {
+            altStatus = { open: false, note: "not listed on District" };
+          }
+        } else {
+          // BMS side: keep any stored ET, force a listing resolve for whatever
+          // is missing (slug has its own column), persist both once the movie
+          // page loads with them.
+          altAlert.source_movie_id = /^ET\d+$/i.test(altId) ? altId.toUpperCase() : null;
+          altAlert.slug = String(alert.alt_slug ?? "").trim() || null;
+          altStatus = await checkBookMyShow(altAlert);
+          if (altStatus.resolvedEt && altStatus.resolvedSlug) {
+            const patch: Record<string, string> = {};
+            if (String(alert.alt_source_movie_id ?? "") !== altStatus.resolvedEt) {
+              patch.alt_source_movie_id = altStatus.resolvedEt;
+            }
+            if (String(alert.alt_slug ?? "") !== altStatus.resolvedSlug) {
+              patch.alt_slug = altStatus.resolvedSlug;
+            }
+            if (Object.keys(patch).length) {
+              await supabaseAdmin.from("alerts").update(patch).eq("id", alert.id);
+            }
+          }
+        }
+
+        if (altStatus?.open) {
+          bookingStatus = altStatus;
+          platform = altSource === "district" ? "District" : "BookMyShow";
         }
       }
+
+      // Self-explaining waiting note: both sides were checked, so report what
+      // each one said instead of a bare "booking not open yet".
+      const primaryLabel = primaryIsDistrict ? "District" : "BookMyShow";
+      const altLabel = primaryIsDistrict ? "BookMyShow" : "District";
+      const plainNote = (s: any, fallback: string) => {
+        const n = String(s?.note ?? "").trim();
+        if (!n) return fallback;
+        // District's raw "district http 400" means nothing for this city
+        return n.startsWith("district http") ? "nothing on District for this city" : n;
+      };
+      const waitingNote =
+        !bookingStatus.open && altStatus
+          ? `${primaryLabel}: ${plainNote(primaryStatus, "checking")} · ${altLabel}: ${plainNote(altStatus, "checking")}`
+          : (bookingStatus.note ? plainNote(bookingStatus, "checking") : null);
 
       const nowIso = new Date().toISOString();
 
@@ -623,7 +809,7 @@ serve(async (req) => {
           await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso, last_check_note: null }).eq("id", alert.id);
           results.push({ id: alert.id, movie: alert.movie_title, status: "already_triggered" });
         }
-        continue;
+        return;
       }
 
       // Not open yet: keep watching, remember when we last checked and why
@@ -633,7 +819,7 @@ serve(async (req) => {
         .from("alerts")
         .update({
           last_checked_at: nowIso,
-          last_check_note: alert.status === "triggered" ? null : (bookingStatus.note ?? null),
+          last_check_note: alert.status === "triggered" ? null : waitingNote,
         })
         .eq("id", alert.id);
 
@@ -642,15 +828,29 @@ serve(async (req) => {
         movie: alert.movie_title,
         theater: alert.theater_name || null,
         status: "watching",
-        note: bookingStatus.note ?? null,
+        note: waitingNote,
       });
-    }
+    };
+
+    let cursor = 0;
+    const workers = Array.from(
+      { length: Math.max(1, Math.min(CONCURRENCY, alertsList.length)) },
+      async () => {
+        while (cursor < alertsList.length) {
+          const alert = alertsList[cursor++];
+          // One bad alert must never abort the whole run.
+          await processAlert(alert).catch((e) => console.error("alert check failed", alert?.id, e));
+        }
+      }
+    );
+    await Promise.all(workers);
 
     return new Response(
       JSON.stringify({
         ok: true,
         checked: checkedCount,
         notified: notifiedCount,
+        tookMs: Date.now() - startedAt,
         results,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -660,5 +860,13 @@ serve(async (req) => {
       JSON.stringify({ ok: false, error: err?.message || "Check alerts error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
+  } finally {
+    if (lockOwner && admin) {
+      try {
+        await admin.rpc("scanner_unlock", { p_owner: lockOwner, p_ms: Date.now() - startedAt });
+      } catch (_) {
+        /* the heartbeat self-expires anyway */
+      }
+    }
   }
 });

@@ -40,6 +40,10 @@ export const auth = {
 // ============================================
 const DEFAULT_BOT_NAME = 'Theatre_Movie_tracker_bot';
 
+// Bot username read from the edge function (env-driven), cached for 10 min so
+// the 3-second OTP polling loop doesn't hammer the function per page load.
+let botNameCache = { name: null, at: 0 };
+
 export const telegram = {
   // Generate OTP for connecting Telegram bot
   generateOtp: async () => {
@@ -80,38 +84,63 @@ export const telegram = {
     };
   },
 
-  // Check connection status
+  // Check connection status.
+  // The DATABASE decides connectivity (telegram_links row, else the profile's
+  // chat id) — the edge function is only asked for the bot username. Asking
+  // it first meant any auth/refresh hiccup answered `connected:false` and a
+  // linked account flashed "disconnected" until the next reload.
   status: async () => {
-    try {
-      const res = await EF.post('/telegram-otp', { action: 'status' });
-      if (res.data) return res;
-    } catch (_) {
-      // Fallback: direct Supabase check
+    // Best-effort bot username, cached — never decides connectivity.
+    let botUsername = botNameCache.name || DEFAULT_BOT_NAME;
+    if (!botNameCache.name || Date.now() - botNameCache.at > 10 * 60 * 1000) {
+      try {
+        const res = await EF.post('/telegram-otp', { action: 'status' });
+        if (res.data?.bot_username) {
+          botUsername = res.data.bot_username;
+          botNameCache = { name: res.data.bot_username, at: Date.now() };
+        }
+      } catch (_) { /* function offline — the constant below is verified correct */ }
     }
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return { data: { connected: false } };
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user) return { data: { connected: false, bot_username: botUsername } };
+      const user = session.user;
 
-      const { data: link } = await supabase
-        .from('telegram_links')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      const [{ data: link }, { data: profile }] = await Promise.all([
+        supabase.from('telegram_links').select('*').eq('user_id', user.id).maybeSingle(),
+        supabase.from('profiles').select('telegram_chat_id, telegram_username').eq('id', user.id).maybeSingle(),
+      ]);
 
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('telegram_chat_id, telegram_username')
-        .eq('id', user.id)
-        .maybeSingle();
+      const chatId = link?.telegram_chat_id || profile?.telegram_chat_id || null;
+      const tgUsername = link?.telegram_username || profile?.telegram_username || null;
 
-      const chatId = link?.telegram_chat_id || profile?.telegram_chat_id;
-      const tgUsername = link?.telegram_username || profile?.telegram_username;
+      // Self-heal: linking writes BOTH rows. Older builds silently dropped the
+      // link row when a second account claimed the same chat, leaving the
+      // profile as the only record — rebuild whichever row is missing so the
+      // account can never look disconnected while the chat still receives
+      // its alerts.
+      if (chatId) {
+        if (!link?.telegram_chat_id) {
+          await supabase.from('telegram_links').upsert({
+            user_id: user.id,
+            telegram_chat_id: chatId,
+            telegram_username: tgUsername,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'user_id' });
+        }
+        if (!profile?.telegram_chat_id) {
+          await supabase.from('profiles').update({
+            telegram_chat_id: chatId,
+            telegram_username: tgUsername,
+          }).eq('id', user.id);
+        }
+      }
 
       return {
         data: {
           connected: !!chatId,
-          bot_username: DEFAULT_BOT_NAME,
+          bot_username: botUsername,
           link: chatId
             ? {
                 telegram_chat_id: chatId,
@@ -122,7 +151,7 @@ export const telegram = {
         },
       };
     } catch (_) {
-      return { data: { connected: false } };
+      return { data: { connected: false, bot_username: botUsername } };
     }
   },
 
@@ -157,12 +186,13 @@ export const telegram = {
     const chatId = Number(data.telegram_chat_id);
     const username = data.telegram_username ? String(data.telegram_username).replace('@', '') : null;
 
-    await supabase.from('telegram_links').upsert({
+    const { error } = await supabase.from('telegram_links').upsert({
       user_id: user.id,
       telegram_chat_id: chatId,
       telegram_username: username,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id' });
+    if (error) throw new Error(error.message);
 
     await supabase.from('profiles').update({
       telegram_chat_id: chatId,
