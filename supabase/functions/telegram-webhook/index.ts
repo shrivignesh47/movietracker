@@ -25,6 +25,16 @@ async function sendTelegram(botToken: string, chatId: number | string, text: str
   }
 }
 
+function trackerState(alert: { status?: string; is_active?: boolean; tracking_expires_at?: string }) {
+  if (alert.status === "triggered") return "triggered";
+  if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return "expired";
+  return alert.is_active ? "watching" : "paused";
+}
+
+const notificationTime = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "medium",
+});
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -42,7 +52,7 @@ serve(async (req) => {
     // Only accept updates signed with our webhook secret (set via setWebhook).
     const expectedSecret = Deno.env.get("CRON_SECRET");
     const providedSecret = req.headers.get("x-telegram-bot-api-secret-token");
-    if (expectedSecret && providedSecret !== expectedSecret) {
+    if (!expectedSecret || providedSecret !== expectedSecret) {
       return new Response(JSON.stringify({ ok: false, error: "invalid webhook secret" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -54,6 +64,32 @@ serve(async (req) => {
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
 
     const body = await req.json().catch(() => null);
+    const callback = body?.callback_query;
+    if (callback) {
+      const receiptId = typeof callback.data === "string"
+        ? callback.data.match(/^receipt:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i)?.[1]
+        : null;
+      const chat = callback.message?.chat;
+      const messageId = callback.message?.message_id;
+      let recorded = false;
+      if (receiptId && chat?.type === "private" && chat.id === callback.from?.id &&
+          Number.isSafeInteger(chat.id) && Number.isSafeInteger(messageId) && messageId > 0) {
+        const { data, error } = await supabaseAdmin.rpc("acknowledge_alert_delivery", {
+          p_id: receiptId, p_chat_id: chat.id, p_message_id: messageId,
+        });
+        if (error) return new Response("Could not record acknowledgement", { status: 503 });
+        recorded = data === true;
+      }
+      if (typeof callback.id === "string") {
+        // Telegram accepts Bot API method calls in the webhook response.
+        return Response.json({
+          method: "answerCallbackQuery",
+          callback_query_id: callback.id,
+          text: recorded ? "Receipt confirmed. Thank you!" : "This alert receipt could not be confirmed.",
+        }, { headers: corsHeaders });
+      }
+      return Response.json({ ok: true }, { headers: corsHeaders });
+    }
     if (!body || !body.message) {
       return new Response(JSON.stringify({ ok: true, note: "No message in update" }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -306,11 +342,10 @@ serve(async (req) => {
         .maybeSingle();
 
       const { filter, userIds } = await chatScopeFilter();
-      const { count } = await supabaseAdmin
+      const { data: tracked, error: statusError } = await supabaseAdmin
         .from("alerts")
-        .select("id", { count: "exact", head: true })
-        .or(filter)
-        .eq("is_active", true);
+        .select("status,is_active,tracking_expires_at")
+        .or(filter);
 
       if (!link && userIds.length === 0) {
         await sendTelegram(
@@ -320,11 +355,16 @@ serve(async (req) => {
         );
       } else {
         const email = (link?.profiles as any)?.email || "Linked user";
-        const active = count ?? 0;
+        const counts = { watching: 0, triggered: 0, paused: 0, expired: 0 };
+        for (const alert of tracked ?? []) counts[trackerState(alert)]++;
         await sendTelegram(
           botToken,
           chatId,
-          `✅ *Account Connected*\n\n👤 *User:* ${email}\n💬 *Chat ID:* \`${chatId}\`\n🔔 *Active Alerts:* ${active}\n\nWe're actively watching ticket openings for you!`
+          `✅ Account connected\n\nUser: ${email}\n` +
+          (statusError ? "Tracker status is temporarily unavailable." :
+            `Watching: ${counts.watching}\nTriggered: ${counts.triggered}\nPaused: ${counts.paused}\nExpired: ${counts.expired}`) +
+          "\n\nSend /alerts for individual tracker details.",
+          { parse_mode: undefined },
         );
       }
       return new Response(JSON.stringify({ ok: true }), {
@@ -351,23 +391,25 @@ serve(async (req) => {
             : `🔔 *No Active Alerts*\n\nYou haven't set any movie alerts yet. Visit the website to track your first movie!`
         );
       } else {
-        let msgText = `🔔 *Your Tracked Movie Alerts (${userAlerts.length}):*\n\n`;
+        let msgText = `🔔 Your Tracked Movie Alerts (${userAlerts.length})\n\n`;
         userAlerts.forEach((a) => {
-          const status = !a.is_active
-            ? "⏸️ Paused"
-            : a.status === "triggered"
-            ? "🚨 Already opened"
-            : "🟢 Watching";
-          msgText += `\`#${a.id}\` *${a.movie_title}*\n`;
+          const state = trackerState(a);
+          const status = { triggered: "🚨 Triggered", expired: "Expired", paused: "⏸️ Paused", watching: "🟢 Watching" }[state];
+          msgText += `#${a.id} ${a.movie_title}\n`;
           msgText += `   📍 City: ${a.city_name || a.city_code} | Platform: ${a.source}\n`;
           if (a.theater_name) msgText += `   🎭 Theater: ${a.theater_name}\n`;
-          msgText += `   ⚡ Status: ${status}\n\n`;
+          msgText += `   ⚡ Status: ${status}\n`;
+          if (state === "triggered" && a.last_notified_at) {
+            const label = a.telegram_delivery === "sent" ? "Telegram sent" : "Scanner recorded notification";
+            msgText += `   ${label}: ${notificationTime.format(new Date(a.last_notified_at))} IST\n`;
+          }
+          msgText += "\n";
         });
-        const firstActive = userAlerts.find((a) => a.is_active);
+        const firstActive = userAlerts.find((a) => trackerState(a) === "watching");
         if (firstActive) {
-          msgText += `🛑 To stop watching one: \`/cancel #${firstActive.id}\` (or \`/cancel\` to see the list)`;
+          msgText += `🛑 To stop watching one: /cancel #${firstActive.id} (or /cancel to see the list)`;
         }
-        await sendTelegram(botToken, chatId, msgText);
+        await sendTelegram(botToken, chatId, msgText, { parse_mode: undefined });
       }
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },

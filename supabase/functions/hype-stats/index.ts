@@ -23,17 +23,32 @@ serve(async (req) => {
     const sessionId = String(body.session_id || "").slice(0, 64);
 
     // Heartbeat: remember this browser, drop abandoned sessions.
-    if (sessionId) {
+    if (!/^[a-zA-Z0-9-]{10,64}$/.test(sessionId) && body.heartbeat_only) {
+      return new Response(null, { status: 400, headers: corsHeaders });
+    }
+    if (/^[a-zA-Z0-9-]{10,64}$/.test(sessionId)) {
       const { error } = await admin.from("site_visitors").upsert(
         { session_id: sessionId, last_seen: new Date().toISOString() },
         { onConflict: "session_id" }
       );
       if (error) throw error;
+      const token = req.headers.get("Authorization")?.match(/^Bearer ([^ ]+\.[^ ]+\.[^ ]+)$/i)?.[1];
+      if (token) {
+        const { data: { user } } = await admin.auth.getUser(token);
+        if (user) {
+          const { error } = await admin.from("active_accounts").upsert({
+            user_id: user.id, last_seen: new Date().toISOString(),
+          });
+          if (error) console.error("Could not record active account", error.code);
+        }
+      }
     }
-    await admin
-      .from("site_visitors")
-      .delete()
-      .lt("last_seen", new Date(Date.now() - 60 * 60_000).toISOString());
+    const deleteBefore = new Date(Date.now() - 60 * 60_000).toISOString();
+    await Promise.all([
+      admin.from("site_visitors").delete().lt("last_seen", deleteBefore),
+      admin.from("active_accounts").delete().lt("last_seen", deleteBefore),
+    ]);
+    if (body.heartbeat_only) return new Response(null, { status: 204, headers: corsHeaders });
 
     const stale = new Date(Date.now() - 70_000).toISOString();
     const indiaOffsetMs = 330 * 60_000;

@@ -23,6 +23,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
 
+  const startedAt = performance.now();
   try {
     const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
@@ -33,9 +34,19 @@ Deno.serve(async (req) => {
     const { data: profile, error: roleError } = await db.from("profiles")
       .select("role").eq("id", user.id).maybeSingle();
     if (roleError) throw roleError;
-    if (profile?.role !== "superadmin") return json({ error: "Superadmin only" }, 403);
+    const superadmin = profile?.role === "superadmin";
+    const view = new URL(req.url).searchParams.get("view");
+    if (!superadmin && !(profile?.role === "subadmin" && ["health", "operations"].includes(view || ""))) {
+      return json({ error: "Admin access required" }, 403);
+    }
 
-    if (new URL(req.url).searchParams.get("view") === "health") {
+    if (view === "operations") {
+      const { data, error } = await db.rpc("admin_operations", { p_include_billing: superadmin });
+      if (error) throw error;
+      return json({ operations: data, server_ms: Math.round(performance.now() - startedAt) });
+    }
+
+    if (view === "health") {
       const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
       const [scanner, links, bot, webhook] = await Promise.all([
         db.from("scanner_state").select("last_run_at,last_run_ms,locked_at").eq("id", 1).maybeSingle(),
@@ -47,6 +58,7 @@ Deno.serve(async (req) => {
 
       return json({
         scanner: scanner.data,
+        server_ms: Math.round(performance.now() - startedAt),
         telegram: {
           status: !botToken ? "Not configured" : bot ? "Reachable" : "Unavailable",
           username: bot?.username ?? null,

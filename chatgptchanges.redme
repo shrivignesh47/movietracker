@@ -40,3 +40,49 @@ Superadmin monitoring
 - /webuildin/admin shows a dedicated sign-in page for signed-out users.
 - The dashboard includes Telegram bot and webhook health, linked-account count, scanner heartbeat and a live tracker list with watching, pushed, failed, paused and expired filters.
 - Deploy 20261204000100_telegram_delivery.sql before redeploying admin-alerts and check-alerts. Earlier triggered records appear as unverified because the old scanner timestamp did not prove a successful push.
+
+Superadmin blank-screen fix
+- Handle the older admin-alerts response while the health endpoint is pending deployment. Verified that the local signed-in dashboard renders its tracker list and shows a health-unavailable notice.
+
+Superadmin tracker actions
+- Added labeled Pause, Resume and Remove controls. Removal requires confirmation. Actions use the existing Superadmin alert policy and confirm the affected row before showing success.
+
+Visual fixes
+- Keep tracker status pills on one line and reserve red for push failures.
+- Use a transparent Webuild IN PNG with light lettering in the dark footer.
+
+Operations dashboard
+- Reworked /webuildin/admin with Overview, Trackers, Accounts, Paid customers, Plans, Transactions, and Prices and coupons.
+- Overview shows a 75-second presence window, seven-day IST signup trend, tracker outcomes, Telegram health, scanner timing, API round-trip latency, and server processing time. Operators can set a 15-, 30-, or 60-second refresh interval or refresh manually.
+- Superadmins can set an account to Subadmin (analytics) under Accounts. Subadmins can see aggregated operational metrics and health. Customer records, billing, exports, tracker controls, pricing and role changes remain superadmin-only.
+- Paid customers and the two-sheet Excel export include successful live PayU orders only. Amounts are gross, before refunds. Test orders remain visible in the Transactions tab.
+- Deployment order: apply the Superadmin billing and Telegram delivery migrations, then 20261204000200_admin_operations.sql. Redeploy admin-alerts, hype-stats and check-alerts, then publish the frontend build. Using a new migration does not assign the Subadmin role to any existing account.
+- Verified the production frontend build, a two-sheet XLSX with numeric INR amounts, Subadmin billing isolation, live-only payment totals, and distinct activity counts against a disposable PostgreSQL database.
+
+Single-page Superadmin dashboard
+- Overview and all management sections now share one page with shortcut links. Trackers refresh in place, and plans and transactions keep independent pagination. Subadmins see the overview only.
+
+Professional admin layout
+- Dedicated MovieTracker header, icon navigation, compact action buttons and dense tables in the existing dark and pink theme.
+- The overview puts key metrics above an activity chart and service health cards. Until the operations endpoint is deployed, the chart shows the loaded tracker data instead of placeholder analytics.
+
+Account-linked subscriptions
+- Superadmin can set subscription price, tracker allowance and length in the Subscriptions section. Existing plans retain the terms purchased.
+- Pricing links to My Plan at /subscription. Customers can buy or renew directly through PayU, apply an eligible app coupon and see their own active or expired plans, slot usage and expiry in IST.
+- A verified standalone payment starts a plan with all slots available. Purchases from the alert flow still use the first slot automatically. Subscriptions renew manually.
+- Apply 20261204000300_subscription_checkout.sql after the earlier admin migrations, then deploy checkout and payu-verify and publish the frontend.
+
+Promotions and plan cancellation
+- Superadmins can publish a scrolling header announcement and multiple homepage promotional cards, reorder cards, and show or hide each item. Hidden drafts are private to Superadmins. Links accept internal paths or HTTPS.
+- The subscription offer can be published or hidden. Hiding it closes new plan checkout and keeps purchased slots available.
+- Plan owners and Superadmins can cancel a prepaid subscription with confirmation. Cancellation ends its access and stops that plan's linked trackers. It does not initiate a refund.
+- Apply 20261204000400_promotions_and_plan_cancellation.sql, redeploy checkout, and publish the frontend. PayU automatic renewal still requires a recurring-enabled merchant account, verified consent, recurring charge reconciliation and gateway cancellation. See https://docs.payu.in/docs/using-zion-subscription-automation-platform.
+
+Individual delivery evidence
+- Superadmin can download an Excel report for a single tracker or one selected account. The report includes only the chosen scope and relevant order references. It omits raw Telegram chat IDs.
+- The scanner reserves one delivery record before sending, captures Telegram's message ID and message timestamp, and records rejected or uncertain outcomes accurately. A failed or unknown result is not marked as sent; ambiguous reservations are not retried automatically.
+- The optional Confirm received button records a separate timestamp after validating the Telegram webhook secret and matching private chat/message. Earlier alerts remain unverified. Evidence remains available after tracker removal and follows account deletion.
+- Apply 20261204000500_alert_delivery_evidence.sql after the earlier migrations, redeploy check-alerts and telegram-webhook, and update the Telegram webhook allowed_updates to include callback_query alongside message. Publish the frontend.
+- Delivery reports fall back to a scoped Superadmin tracker-history export when the evidence RPC is missing. This export explicitly labels all tracker rows as unverified.
+- Preserved legacy scanner notification timestamps in individual reports and tracker lists under a separate label. Verified the report against the live tracker record.
+- Telegram status distinguishes watching, triggered, paused, and expired alerts. Browser alert lists refresh while visible.

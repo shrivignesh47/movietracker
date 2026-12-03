@@ -1,3 +1,5 @@
+import SitePresence from './SitePresence';
+import { AnnouncementBar } from './SitePromotions';
 import { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Menu, X, Bell, Film, Ticket, LogOut, Send, User } from 'lucide-react';
@@ -32,6 +34,7 @@ export default function Layout() {
 
   return (
     <div className="min-h-screen bg-dark-980 text-white">
+      <SitePresence accountId={user?.id} />
       {/* ============ DESKTOP NAV ============ */}
       <nav className="fixed top-0 left-0 right-0 z-50 bg-dark-980/85 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
@@ -47,6 +50,7 @@ export default function Layout() {
           <div className="hidden md:flex items-center gap-1.5">
             <NavLink to="/" label="Tracker" icon={<Film size={17} />} active={isHome || location.pathname.startsWith('/movies')} />
             <NavLink to="/alerts" label="My Alerts" icon={<Bell size={17} />} active={location.pathname === '/alerts'} />
+            {user && <NavLink to="/subscription" label="My Plan" icon={<Ticket size={17} />} active={location.pathname === '/subscription'} />}
             <NavLink to="/telegram" label="Telegram" icon={<Send size={17} />} active={location.pathname === '/telegram'} />
           </div>
 
@@ -127,6 +131,7 @@ export default function Layout() {
           <nav className="flex-1 px-5 space-y-1.5 pt-4">
             <MobileLink to="/" icon={<Film size={20} />} onClick={setMobileMenuOpen}>Tracker</MobileLink>
             <MobileLink to="/alerts" icon={<Bell size={20} />} onClick={setMobileMenuOpen}>My Alerts</MobileLink>
+            <MobileLink to="/subscription" icon={<Ticket size={20} />} onClick={setMobileMenuOpen}>My Plan</MobileLink>
             <MobileLink to="/telegram" icon={<Send size={20} />} onClick={setMobileMenuOpen}>Telegram</MobileLink>
           </nav>
           <div className="p-5 border-t border-white/10 space-y-2">
@@ -149,9 +154,12 @@ export default function Layout() {
         </motion.div>
       )}
 
-      <main className="pt-[calc(4rem_+_env(safe-area-inset-top))] px-4 pb-16 max-w-7xl mx-auto w-full">
-        <Outlet />
-      </main>
+      <div className="pt-[calc(4rem_+_env(safe-area-inset-top))]">
+        <AnnouncementBar />
+        <main className="px-4 pb-16 max-w-7xl mx-auto w-full">
+          <Outlet />
+        </main>
+      </div>
 
       {/* ============ FOOTER ============ */}
       <footer className="border-t border-white/10 mt-8">
@@ -163,7 +171,8 @@ export default function Layout() {
               </div>
               <span className="font-bold text-lg font-display">Movie<span className="text-accent-400">Tracker</span></span>
             </div>
-            <img src="/webuild.logo.jpeg" alt="Webuild IN" className="mb-3 w-28 rounded-md" />
+            <img src="/webuild.logo.png" alt="Webuild IN" width="640" height="213"
+              className="mb-3 h-auto w-44" loading="lazy" decoding="async" />
             <p className="text-white/40 text-sm leading-relaxed">
               First-day-first-show booking alerts for every fan. We watch BookMyShow & District so you don’t have to.
             </p>
@@ -173,6 +182,7 @@ export default function Layout() {
             <ul className="space-y-2 text-white/50">
               <li><FooterLink onClick={() => navigate('/')}>Tracker</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/alerts')}>My Alerts</FooterLink></li>
+              <li><FooterLink onClick={() => navigate('/subscription')}>My Plan</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/telegram')}>Telegram setup</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/how-it-works')}>How it works</FooterLink></li>
               <li><FooterLink onClick={() => navigate('/features')}>Features</FooterLink></li>

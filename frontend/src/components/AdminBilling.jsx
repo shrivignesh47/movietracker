@@ -1,14 +1,15 @@
 ﻿import { useEffect, useState } from 'react';
-import { supabase } from '../api';
+import { toast } from 'react-hot-toast';
+import { plans, supabase } from '../api';
 
 const views = {
   plans: {
-    fields: 'id,user_id,payment_id,trackers_total,trackers_used,expires_at,profiles(email)',
+    fields: 'id,user_id,payment_id,trackers_total,trackers_used,expires_at,cancelled_at,profiles(email)',
     sort: 'expires_at',
     headings: ['Customer', 'Trackers used', 'Expiry', 'Status'],
     cells: (row) => [
       row.profiles?.email, row.trackers_used + ' / ' + row.trackers_total,
-      formatDate(row.expires_at), Date.parse(row.expires_at) > Date.now() ? 'Active' : 'Expired',
+      formatDate(row.expires_at), row.cancelled_at ? 'Cancelled' : Date.parse(row.expires_at) > Date.now() ? 'Active' : 'Expired',
     ],
   },
   payments: {
@@ -16,7 +17,7 @@ const views = {
     sort: 'updated_at',
     headings: ['Customer', 'Transaction', 'Purchase', 'Amount', 'Status', 'Updated'],
     cells: (row) => [
-      row.profiles?.email, row.txnid, row.product_type === 'plan' ? '30-day plan' : 'Movie alert',
+      row.profiles?.email, row.txnid, row.product_type === 'plan' ? 'Subscription' : 'Movie alert',
       (row.amount_paise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' }),
       row.status + (row.payu_mode === 'test' ? ' (test)' : ''), formatDate(row.updated_at),
     ],
@@ -29,6 +30,8 @@ export default function AdminBilling({ kind }) {
   const view = views[kind];
   const [page, setPage] = useState(0);
   const [result, setResult] = useState(null);
+  const [cancelling, setCancelling] = useState(null);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -38,7 +41,22 @@ export default function AdminBilling({ kind }) {
       .range(page * pageSize, (page + 1) * pageSize - 1)
       .then((response) => { if (current) setResult(response); });
     return () => { current = false; };
-  }, [kind, view, page]);
+  }, [kind, view, page, revision]);
+
+  async function cancelPlan(row) {
+    if (!window.confirm(`End the plan for ${row.profiles?.email || 'this customer'} now? Its trackers will stop. This does not issue a refund.`)) return;
+    setCancelling(row.id);
+    try {
+      const { data, error } = await plans.cancel(row.id);
+      if (error || !data) throw error || new Error('Plan already ended');
+      toast.success('Subscription cancelled');
+      setRevision((previous) => previous + 1);
+    } catch {
+      toast.error('Could not cancel this subscription.');
+    } finally {
+      setCancelling(null);
+    }
+  }
 
   if (!result) return <p role="status">Loading {kind}…</p>;
   if (result.error) return <p role="alert">Could not load {kind}. Check the database migration and your admin access.</p>;
@@ -50,11 +68,17 @@ export default function AdminBilling({ kind }) {
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-white/5"><tr>{view.headings.map((heading) =>
             <th key={heading} scope="col" className="p-4">{heading}</th>
-          )}</tr></thead>
+          )}{kind === 'plans' && <th scope="col" className="p-4">Actions</th>}</tr></thead>
           <tbody className="divide-y divide-white/10">{result.data.map((row) => (
             <tr key={row.id}>{view.cells(row).map((cell, index) =>
               <td key={index} className="p-4 text-white/70">{cell ?? '-'}</td>
-            )}</tr>
+            )}{kind === 'plans' && <td className="p-4">
+              {!row.cancelled_at && Date.parse(row.expires_at) > Date.now() && (
+                <button type="button" className="btn-outline text-red-300" disabled={cancelling !== null} onClick={() => cancelPlan(row)}>
+                  {cancelling === row.id ? 'Cancelling...' : 'Cancel plan'}
+                </button>
+              )}
+            </td>}</tr>
           ))}</tbody>
         </table>
       </div>

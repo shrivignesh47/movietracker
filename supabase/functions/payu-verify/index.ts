@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
       status, activated,
       payment: {
         product_type: settled.product_type, amount_paise: settled.amount_paise,
-        alert_payload: { movie_title: settled.alert_payload.movie_title },
+        alert_payload: { movie_title: settled.alert_payload?.movie_title },
       },
     });
   } catch (error) {

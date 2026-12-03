@@ -7,6 +7,7 @@ import {
 import { motion } from 'framer-motion';
 import TrackerSection from '../components/TrackerSection';
 import HypeMeter from '../components/HypeMeter';
+import { PromotionCards } from '../components/SitePromotions';
 import AlertModal from '../components/AlertModal';
 import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
@@ -38,13 +39,13 @@ const FEATURES = [
   { icon: <Shield size={22} />, title: 'Safe & transparent', desc: 'We never ask for your BookMyShow login or card. You book and pay on the official platform.' },
   { icon: <Ticket size={22} />, title: 'Theatre-level tracking', desc: 'Follow one specific theatre, or any theatre in your city — your choice.' },
   { icon: <Send size={22} />, title: 'Telegram first', desc: 'Alerts delivered to Telegram in seconds, built for first-day-first-show fans.' },
-  { icon: <IndianRupee size={22} />, title: 'Simple pricing', desc: '₹50 for the Doomsday alert, ₹99/month for 3 trackers. Refund if an alert never fires.' },
+  { icon: <IndianRupee size={22} />, title: 'Simple pricing', desc: 'See the current price before you pay for a tracker or subscription.' },
 ];
 
 export default function Home() {
   const navigate = useNavigate();
   const [tickerIndex, setTickerIndex] = useState(0);
-  const { doomsday, plan } = usePublicPricing();
+  const { doomsday, plan, planTrackers, planDays, planVisible } = usePublicPricing();
   const [params, setParams] = useSearchParams();
   const promoOpen = params.get('alert') === 'doomsday';
   const setPromoOpen = (open) => setParams((prev) => {
@@ -195,6 +196,7 @@ export default function Home() {
 
       {/* ================= LIVE HYPE ================= */}
       <HypeMeter />
+      <PromotionCards />
 
       {/* ================= TRACKER ================= */}
       <section className="py-10 md:py-16">
@@ -315,7 +317,9 @@ export default function Home() {
               <p className="text-xs text-white/40 mt-6 flex items-center justify-center gap-1.5">
                 <CheckCircle2 size={14} className="text-green-400" />{' '}
                 <Link to="/pricing" className="hover:text-white/60 transition-colors">
-                  ₹50 Doomsday alert · ₹99/month for 3 trackers · refund if an alert never fires
+                  {doomsday && `${doomsday} Doomsday alert · `}
+                  {planVisible && `${plan} for ${planTrackers} trackers over ${planDays} days · `}
+                  Missed-alert refunds available
                 </Link>
               </p>
             </div>

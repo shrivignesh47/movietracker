@@ -3,20 +3,6 @@ import { Flame, Users, Eye, TrendingUp } from 'lucide-react';
 import { hype } from '../api';
 import { motion } from 'framer-motion';
 
-// Random per-browser id for the concurrent-visitor heartbeat.
-const sessionId = () => {
-  try {
-    let id = localStorage.getItem('mt_vid');
-    if (!id) {
-      id = (crypto.randomUUID && crypto.randomUUID()) || `v${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
-      localStorage.setItem('mt_vid', id);
-    }
-    return id;
-  } catch (_) {
-    return `v${Date.now()}`;
-  }
-};
-
 // Ease a number up when it changes so the counter feels alive.
 function useCountUp(target, duration = 900) {
   const [value, setValue] = useState(target ?? 0);
@@ -43,12 +29,11 @@ function useCountUp(target, duration = 900) {
 
 export default function HypeMeter() {
   const [stats, setStats] = useState(null);
-  const sid = useRef(sessionId());
 
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const { data } = await hype.stats(sid.current);
+      const { data } = await hype.stats();
       if (alive) setStats(data?.ok ? data : null);
     };
     load();

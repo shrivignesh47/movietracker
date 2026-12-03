@@ -13,16 +13,14 @@ const DOOMSDAY_POINTS = [
 ];
 
 const PLAN_POINTS = [
-  '3 movie trackers for 30 days',
   'All features: dual-platform scans, minute-by-minute checks, Telegram alerts',
-  'One-time ₹99 payment — no auto-renew',
+  'Manual renewal',
   'Coupon codes accepted at checkout',
-  'Cancel anytime (it simply expires)',
   'Refund if an alert never fires',
 ];
 
 export default function Pricing() {
-  const { doomsday, plan } = usePublicPricing();
+  const { doomsday, plan, planTrackers, planDays, planVisible } = usePublicPricing();
   return (
     <div className="min-h-screen">
       <div className="max-w-4xl mx-auto py-10 md:py-16">
@@ -58,7 +56,9 @@ export default function Pricing() {
             </h2>
             <p className="text-sm text-white/50 mb-4">Promotional price during the first-day hype</p>
             <p className="text-4xl font-black font-display text-white mb-1">
-              ₹50 <span className="text-sm font-bold text-white/50">one-time</span>
+              {doomsday
+                ? <>{doomsday} <span className="text-sm font-bold text-white/50">one-time</span></>
+                : <span className="text-base">See price at checkout</span>}
             </p>
             <p className="text-xs text-white/40 mb-5">Pay once. Your tracker runs until it fires.</p>
             <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-6">
@@ -69,8 +69,7 @@ export default function Pricing() {
             <Link to="/?alert=doomsday" className="btn-primary w-full">Set my Doomsday alert</Link>
           </motion.div>
 
-          {/* Card B */}
-          <motion.div
+          {planVisible && <motion.div
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
@@ -85,16 +84,16 @@ export default function Pricing() {
             <h2 className="text-lg font-bold font-display text-white mb-1">MovieTracker Plan</h2>
             <p className="text-sm text-white/50 mb-4">For fans tracking more than one release</p>
             <p className="text-4xl font-black font-display text-white mb-1">
-              ₹99 <span className="text-sm font-bold text-white/50">/ month</span>
+              {plan} <span className="text-sm font-bold text-white/50">for {planDays} days</span>
             </p>
-            <p className="text-xs text-white/40 mb-5">One-time payment for 30 days — no auto-renew.</p>
+            <p className="text-xs text-white/50 mb-5">{planTrackers} movie trackers included.</p>
             <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-6">
               {PLAN_POINTS.map((p, i) => (
                 <li key={i}>{p}</li>
               ))}
             </ul>
-            <Link to="/" className="btn-primary w-full">Get the plan</Link>
-          </motion.div>
+            <Link to="/subscription" className="btn-primary w-full">Get the plan</Link>
+          </motion.div>}
         </div>
 
         {/* notes */}

@@ -117,6 +117,11 @@ export default function Privacy() {
             time from the Telegram page or by sending <strong className="text-white">/disconnect</strong>{' '}
             inside the bot — after that we stop messaging you and stop storing the link.
           </p>
+          <p className="mt-3 text-sm md:text-base text-white/60 leading-relaxed">
+            We keep alert delivery records for troubleshooting and refund review. These include the
+            Telegram destination, delivery result, message ID and time, and the time you tap
+            Confirm received in Telegram. Account deletion removes these records.
+          </p>
         </motion.section>
 
         {/* Cookies & local storage */}
@@ -143,7 +148,7 @@ export default function Privacy() {
         >
           <h2 className="text-lg font-bold font-display text-white mb-3">Visitors counter</h2>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
-            A random browser ID in local storage lets us count recently active browsers. We update its last-seen time and remove stale entries during subsequent stats requests. We do not associate the ID with your account.
+            A random browser ID in local storage lets us count recently active browsers. We update its last-seen time and remove stale entries during subsequent stats requests. We track recent account activity separately when you sign in. Admins see aggregate activity counts.
           </p>
         </motion.section>
 

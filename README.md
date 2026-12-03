@@ -265,7 +265,7 @@ curl -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   -d '{
     "url": "https://<project-ref>.supabase.co/functions/v1/telegram-webhook",
     "secret_token": "<same as CRON_SECRET>",
-    "allowed_updates": ["message"]
+    "allowed_updates": ["message", "callback_query"]
   }'
 ```
 

@@ -148,11 +148,12 @@ export default function PaymentResult() {
 
             {isPlan ? (
               <div className="bg-accent-500/10 border border-accent-500/25 rounded-2xl p-5 mb-6 text-left">
-                <p className="font-bold text-white mb-1">MovieTracker Plan is active</p>
+                <p className="font-bold text-white mb-1">MovieTracker subscription confirmed</p>
                 <p className="text-sm text-white/60">
-                  Your first alert is active. The plan includes {activated?.trackers_total ?? 3} trackers and runs until {activated?.expires_at
-                    ? new Date(activated.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-                    : '30 days'} — no auto-renew.
+                  {movieTitle && 'Your first tracker has been set up. '}
+                  {activated?.expires_at
+                    ? `Your plan includes ${activated.trackers_total} tracker slots and expires ${new Date(activated.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}.`
+                    : 'Visit My Plan for your subscription details.'}
                 </p>
               </div>
             ) : (
@@ -168,8 +169,8 @@ export default function PaymentResult() {
             )}
 
             <div className="flex flex-col sm:flex-row gap-3">
-              <Link to='/alerts' className="btn-primary flex-1 justify-center">
-                View my alerts <ArrowRight size={18} />
+              <Link to={isPlan ? '/subscription' : '/alerts'} className="btn-primary flex-1 justify-center">
+                {isPlan ? 'View my plan' : 'View my alerts'} <ArrowRight size={18} />
               </Link>
               <Link to="/" className="btn-outline flex-1 justify-center">Back to tracker</Link>
             </div>

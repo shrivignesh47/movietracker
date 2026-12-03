@@ -23,6 +23,15 @@ export default function AlertsPage() {
 
   useEffect(() => {
     loadData();
+    const refreshVisibleAlerts = () => {
+      if (document.visibilityState === 'visible') refreshList();
+    };
+    const timer = setInterval(refreshVisibleAlerts, 30_000);
+    window.addEventListener('focus', refreshVisibleAlerts);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshVisibleAlerts);
+    };
   }, []);
 
   // Keep the connection state honest while this page is open: a /disconnect
@@ -312,6 +321,12 @@ function AlertCard({ alert, onToggle, onDelete }) {
           <p className="mt-1.5 text-[11px] text-amber-300/85 flex items-start gap-1.5" title="The scanner ran and reported this">
             <Search size={12} className="mt-0.5 shrink-0" />
             <span>{friendlyNote(alert.last_check_note)}</span>
+          </p>
+        )}
+        {isTriggered && alert.last_notified_at && (
+          <p className="mt-1.5 text-xs text-white/60">
+            {alert.telegram_delivery === 'sent' ? 'Telegram sent' : 'Scanner recorded notification'}{' '}
+            {new Date(alert.last_notified_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
           </p>
         )}
       </div>

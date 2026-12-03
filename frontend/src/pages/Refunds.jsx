@@ -33,7 +33,7 @@ export default function Refunds() {
             <li>
               The <strong className="text-white">MovieTracker Plan (₹99 / 30 days)</strong> is a
               one-time payment with <strong className="text-white">no auto-renewal</strong>. When the
-              30 days end, it simply stops — cancel by not renewing. There is nothing to cancel in
+              paid access period ends, it simply stops — cancel by not renewing. There is nothing to cancel in
               advance and no recurring charge to worry about.
             </li>
             <li>Unlinking Telegram (send /disconnect in the bot) stops alerts without deleting your trackers.</li>

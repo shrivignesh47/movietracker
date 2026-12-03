@@ -402,13 +402,60 @@ export const alerts = {
 // ============================================
 // Admin (via Edge Function)
 // ============================================
+async function deliveryReport(userId, alertId) {
+  const report = await supabase.rpc('admin_alert_delivery_report', {
+    p_user_id: userId, p_alert_id: alertId,
+  });
+  if (!['PGRST202', '42883'].includes(report.error?.code)) return report;
+
+  // Older environments can still export tracker history. The role check and
+  // existing row policies apply, and the queries only read the chosen account.
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: { message: 'Sign in with a Superadmin account and try again.' } };
+  const operator = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+  if (operator.data?.role !== 'superadmin') {
+    return { error: { message: 'Superadmin access is required for this report.' } };
+  }
+  const profile = await supabase.from('profiles').select('email').eq('id', userId).maybeSingle();
+  if (profile.error) return { error: profile.error };
+  if (!profile.data) return { data: null, error: null };
+
+  const alerts = [];
+  let before = null;
+  while (true) {
+    let query = supabase.from('alerts')
+      .select('id,movie_title,city_name,city_code,theater_name,language,target_date,created_at,status,source,last_notified_at')
+      .eq('user_id', userId).order('id', { ascending: false }).limit(250);
+    if (alertId != null) query = query.eq('id', alertId);
+    if (before != null) query = query.lt('id', before);
+    const { data, error } = await query;
+    if (error) return { error };
+    for (const row of data) {
+      alerts.push({
+        alert_id: row.id, movie: row.movie_title, city: row.city_name || row.city_code,
+        theatre: row.theater_name, language: row.language, show_date: row.target_date,
+        created_at: row.created_at, tracker_status: row.status,
+        tracking_source: row.source, scanner_notified_at: row.last_notified_at,
+        outcome: 'unverified',
+      });
+    }
+    if (data.length < 250) return { data: { email: profile.data.email, alerts, legacy: true }, error: null };
+    before = data.at(-1).id;
+  }
+}
+
 export const admin = {
   users: () => supabase.from('profiles').select('*').order('created_at', { ascending: false }),
-  setRole: (id, role) => supabase.from('profiles').update({ role }).eq('id', id),
+  setRole: (id, role) => supabase.from('profiles').update({ role }).eq('id', id).select('role').single(),
   alerts: () => EF.get('/admin-alerts'),
-  health: () => EF.get('/admin-alerts', { params: { view: 'health' } }),
+  health: () => EF.get('/admin-alerts', { params: { view: 'health' }, timeout: 10000 }),
+  operations: () => EF.get('/admin-alerts', { params: { view: 'operations' }, timeout: 10000 }),
+  paidCustomers: (after, limit) => supabase.rpc('admin_paid_customers', { p_after: after, p_limit: limit }),
+  deliveryReport,
   toggleAlert: (id, isActive) =>
-    supabase.from('alerts').update({ is_active: isActive }).eq('id', id),
+    supabase.from('alerts').update({ is_active: isActive }).eq('id', id).select('id, is_active').single(),
+  removeAlert: (id) =>
+    supabase.from('alerts').delete().eq('id', id).select('id').single(),
 };
 
 // ============================================
@@ -443,7 +490,8 @@ const ef = async (path, payload) => {
 // LIVE HYPE — homepage fan/visitor counters
 // ============================================
 export const hype = {
-  stats: (sessionId) => ef('/hype-stats', sessionId ? { session_id: sessionId } : {}),
+  stats: () => ef('/hype-stats', {}),
+  heartbeat: (sessionId) => EF.post('/hype-stats', { session_id: sessionId, heartbeat_only: true }, { timeout: 8000 }),
 };
 
 // ============================================
@@ -453,6 +501,7 @@ export const hype = {
 // ============================================
 export const checkout = {
   quote: (movieTitle, couponCode) => ef('/checkout', { action: 'quote', movie_title: movieTitle, coupon_code: couponCode }),
+  quotePlan: (couponCode) => ef('/checkout', { action: 'quote', subscription: true, coupon_code: couponCode }),
   // params: { product_type, movie_title?, alert?, coupon_code? }
   pay: (params) => ef('/checkout', { action: 'pay', ...params }),
   useSlot: (alert) => ef('/checkout', { action: 'use_slot', alert }),
@@ -460,6 +509,10 @@ export const checkout = {
 
 export const payments = {
   verify: (txnid) => ef('/payu-verify', { txnid }),
+};
+
+export const plans = {
+  cancel: (id) => supabase.rpc('cancel_tracker_plan', { p_id: id }),
 };
 
 // ============================================

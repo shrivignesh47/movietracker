@@ -1,30 +1,47 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bell, Users, AlertCircle, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Activity, ArrowUpRight, Bell, CreditCard, Gauge, LayoutDashboard, LogOut, Megaphone,
+  Pause, Play, RefreshCw, Tags, Ticket, Trash2, Users, Wallet,
+} from 'lucide-react';
 import AdminBilling from '../components/AdminBilling';
 import Login from './Login';
-import AdminHealth, { adminDate } from '../components/AdminHealth';
+import { adminDate } from '../components/AdminHealth';
+import AdminOverview from '../components/AdminOverview';
+import AdminPaidCustomers from '../components/AdminPaidCustomers';
 import AdminOffers from '../components/AdminOffers';
+import AdminSubscription from '../components/AdminSubscription';
+import AdminPromotions from '../components/AdminPromotions';
+import DeliveryReportButton from '../components/DeliveryReportButton';
+import SitePresence from '../components/SitePresence';
 import { supabase, admin } from '../api';
 import { toast } from 'react-hot-toast';
-import { motion } from 'framer-motion';
+import './admin-dashboard.css';
 
 export default function AdminPage() {
+  const { hash } = useLocation();
+  const navigate = useNavigate();
   const [users, setUsers] = useState([]);
   const [allAlerts, setAllAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [access, setAccess] = useState(null);
-  const [tab, setTab] = useState('alerts');
+  const [operator, setOperator] = useState(null);
   const [trackerFilter, setTrackerFilter] = useState('All');
+  const [trackersLoaded, setTrackersLoaded] = useState(false);
   const [alertError, setAlertError] = useState(false);
+  const [updatingTracker, setUpdatingTracker] = useState(null);
+  const latestTrackerRequest = useRef(0);
 
   const refreshAlerts = async () => {
+    const request = ++latestTrackerRequest.current;
     try {
       const { data } = await admin.alerts();
+      if (request !== latestTrackerRequest.current) return;
       setAllAlerts(data.alerts);
+      setTrackersLoaded(true);
       setAlertError(false);
     } catch {
-      setAlertError(true);
+      if (request === latestTrackerRequest.current) setAlertError(true);
     }
   };
 
@@ -37,10 +54,11 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (access !== 'granted' || tab !== 'alerts') return;
+    if (access !== 'granted' || operator?.role !== 'superadmin') return;
+    refreshAlerts();
     const timer = setInterval(refreshAlerts, 30_000);
     return () => clearInterval(timer);
-  }, [access, tab]);
+  }, [access, operator]);
 
   const loadData = async () => {
     setLoading(true);
@@ -54,13 +72,15 @@ export default function AdminPage() {
         .select('role')
         .eq('id', user.id)
         .single();
-      if (profile?.role !== 'superadmin') {
+      if (!['superadmin', 'subadmin'].includes(profile?.role)) {
         setAccess('denied');
         return;
       }
 
-      const [uRes] = await Promise.all([admin.users(), refreshAlerts()]);
+      setOperator({ id: user.id, role: profile.role, email: user.email });
       setAccess('granted');
+      if (profile.role === 'subadmin') return;
+      const uRes = await admin.users();
       setUsers(uRes.data || []);
       if (uRes.error) toast.error('Could not load customer accounts');
     } catch (err) {
@@ -71,6 +91,7 @@ export default function AdminPage() {
   };
 
   const handleSetRole = async (id, role) => {
+    if (!window.confirm(`Change this account's role to ${role}?`)) return;
     try {
       const { error } = await admin.setRole(id, role);
       if (error) throw error;
@@ -82,13 +103,33 @@ export default function AdminPage() {
   };
 
   const handleToggleAdminAlert = async (id, current) => {
+    setUpdatingTracker(id);
     try {
-      const { error } = await admin.toggleAlert(id, !current);
+      const { data, error } = await admin.toggleAlert(id, !current);
       if (error) throw error;
-      setAllAlerts((list) => list.map((a) => (a.id === id ? { ...a, is_active: !current } : a)));
-      toast.success(`Alert ${!current ? 'activated' : 'paused'}`);
+      latestTrackerRequest.current += 1;
+      setAllAlerts((list) => list.map((a) => a.id === id ? { ...a, is_active: data.is_active } : a));
+      toast.success(data.is_active ? 'Tracker resumed' : 'Tracker paused');
     } catch (err) {
-      toast.error('Failed to toggle alert');
+      toast.error('Could not update this tracker.');
+    } finally {
+      setUpdatingTracker(null);
+    }
+  };
+
+  const handleRemoveAdminAlert = async (alert) => {
+    if (!window.confirm(`Remove the tracker for "${alert.movie_title}"? This permanently deletes the alert.`)) return;
+    setUpdatingTracker(alert.id);
+    try {
+      const { error } = await admin.removeAlert(alert.id);
+      if (error) throw error;
+      latestTrackerRequest.current += 1;
+      setAllAlerts((list) => list.filter((item) => item.id !== alert.id));
+      toast.success('Tracker removed');
+    } catch {
+      toast.error('Could not remove this tracker.');
+    } finally {
+      setUpdatingTracker(null);
     }
   };
 
@@ -115,71 +156,127 @@ export default function AdminPage() {
     </section>
   );
 
+  const superadmin = operator?.role === 'superadmin';
+  const sections = [
+    ['overview', 'Overview', LayoutDashboard],
+    ...(superadmin ? [
+      ['alerts', 'Trackers', Bell], ['users', 'Accounts', Users], ['paid', 'Paid customers', Wallet],
+      ['plans', 'Subscriptions', Activity], ['payments', 'Transactions', CreditCard], ['offers', 'Prices and coupons', Tags],
+      ['promotions', 'Announcements', Megaphone],
+    ] : []),
+  ];
+  const currentSection = hash || '#admin-overview';
+  const trackerSummary = superadmin && trackersLoaded && !alertError ? allAlerts.reduce((summary, tracker) => {
+    const status = trackerStatus(tracker);
+    if (tracker.status === 'triggered') summary.triggered += 1;
+    else if (status === 'Watching') summary.watching += 1;
+    else if (status === 'Paused') summary.paused += 1;
+    else if (status === 'Expired') summary.expired += 1;
+    return summary;
+  }, { total: allAlerts.length, watching: 0, paused: 0, triggered: 0, expired: 0 }) : null;
+
+  async function signOut() {
+    const { error } = await supabase.auth.signOut();
+    if (error) toast.error(error.message);
+    else navigate('/webuildin/admin', { replace: true });
+  }
+
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight font-display mb-1">Superadmin</h1>
-          <p className="text-white/50 text-sm">Manage movie prices, coupons, customers, plans, payments and trackers.</p>
+    <div className="admin-workspace">
+      <SitePresence accountId={operator.id} />
+      <header className="admin-topbar">
+        <a href="#admin-overview" className="admin-brand">
+          <span><Ticket size={17} aria-hidden="true" /></span> MovieTracker
+        </a>
+        <div className="admin-top-actions">
+          <Link to="/dashboard" className="btn-outline">
+            <ArrowUpRight size={15} aria-hidden="true" /> <span>Open tracker</span>
+          </Link>
+          <span className="admin-identity" title={operator.email}>
+            <span className="admin-avatar" aria-hidden="true">{operator.email?.charAt(0).toUpperCase() || 'A'}</span>
+            <span>{superadmin ? 'Superadmin' : 'Subadmin'}</span>
+          </span>
+          <button type="button" className="btn-outline" onClick={signOut} aria-label="Sign out" title="Sign out">
+            <LogOut size={15} aria-hidden="true" />
+          </button>
         </div>
-        <Link to="/dashboard" className="btn-outline">
-          <ChevronRight size={16} /> Back to dashboard
-        </Link>
-      </div>
+      </header>
 
-      <AdminHealth />
+      <div className="admin-layout">
+        <nav aria-label="Administration" className="admin-sidebar">
+          {sections.map(([key, label, Icon]) => (
+            <a key={key} href={`#admin-${key}`} aria-current={currentSection === `#admin-${key}` ? 'location' : undefined}>
+              <Icon size={17} aria-hidden="true" />
+              {label}
+            </a>
+          ))}
+        </nav>
 
-      <div className="flex flex-wrap gap-1 border-b border-white/10 mb-8">
-        <button className={tab === 'offers' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('offers')}>Prices and coupons</button>
-        <button
-          onClick={() => setTab('users')}
-          className={`px-5 py-3 text-sm font-medium transition-all border-b-2 ${
-            tab === 'users'
-              ? 'border-accent-500 text-accent-400'
-              : 'text-white/50 border-transparent hover:text-white/70'
-          }`}
-        >
-          <Users size={18} className="mr-2" /> Customers ({users.length})
-        </button>
-        <button
-          onClick={() => setTab('alerts')}
-          className={`px-5 py-3 text-sm font-medium transition-all border-b-2 ${
-            tab === 'alerts'
-              ? 'border-accent-500 text-accent-400'
-              : 'text-white/50 border-transparent hover:text-white/70'
-          }`}
-        >
-          <Bell size={18} className="mr-2" /> Trackers ({allAlerts.length})
-        </button>
-        <button className={tab === 'plans' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('plans')}>Plans</button>
-        <button className={tab === 'payments' ? 'btn-primary' : 'btn-outline'} onClick={() => setTab('payments')}>Payments</button>
-      </div>
-
-      {(tab === 'plans' || tab === 'payments') ? <AdminBilling key={tab} kind={tab} /> : tab === 'offers' ? <AdminOffers /> : tab === 'users' ? (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <UserList users={users} onSetRole={handleSetRole} />
-        </motion.div>
-      ) : (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-          <div className="flex gap-3 items-end mb-4">
-            <label className="text-sm">Tracking status
-              <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
-                {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered (unverified)', 'Paused', 'Expired'].map((value) =>
-                  <option key={value}>{value}</option>
-                )}
-              </select>
-            </label>
-            <button className="btn-outline" onClick={refreshAlerts}>Refresh</button>
+        <main className="admin-content">
+          <div id="admin-overview" className="admin-anchor">
+            <div className="admin-title">
+              <span className="admin-title-icon"><Gauge size={24} aria-hidden="true" /></span>
+              <h1>{superadmin ? 'Operations dashboard' : 'Subadmin analytics'}</h1>
+            </div>
+            <AdminOverview trackerSummary={trackerSummary} />
           </div>
-          {alertError ? <p role="alert">Trackers could not be loaded. Use Refresh to try again.</p> :
-            <AlertList alerts={allAlerts.filter((alert) => trackerFilter === 'All' || trackerStatus(alert) === trackerFilter)} onToggle={handleToggleAdminAlert} />}
-        </motion.div>
-      )}
+          {superadmin && <>
+            <DashboardSection id="alerts" title="Trackers">
+              <div className="flex flex-wrap gap-3 items-end">
+                <label className="text-sm">Tracking status
+                  <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
+                    {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered (unverified)', 'Paused', 'Expired'].map((value) =>
+                      <option key={value}>{value}</option>
+                    )}
+                  </select>
+                </label>
+                <button type="button" className="btn-outline" onClick={refreshAlerts}><RefreshCw size={14} aria-hidden="true" /> Refresh trackers</button>
+              </div>
+              {alertError ? <p role="alert">Trackers could not be loaded. Use Refresh trackers to try again.</p> :
+                <AlertList
+                  alerts={allAlerts.filter((alert) => trackerFilter === 'All' || trackerStatus(alert) === trackerFilter)}
+                  busy={updatingTracker !== null}
+                  onToggle={handleToggleAdminAlert}
+                  onRemove={handleRemoveAdminAlert}
+                />}
+            </DashboardSection>
+            <DashboardSection id="users" title="Accounts">
+              <UserList users={users} operatorId={operator.id} onSetRole={handleSetRole} />
+            </DashboardSection>
+            <div id="admin-paid" className="admin-section admin-anchor">
+              <AdminPaidCustomers />
+            </div>
+            <DashboardSection id="plans" title="Subscriptions">
+              <AdminSubscription />
+              <AdminBilling kind="plans" />
+            </DashboardSection>
+            <DashboardSection id="payments" title="Transactions">
+              <AdminBilling kind="payments" />
+            </DashboardSection>
+            <DashboardSection id="offers" title="Prices and coupons">
+              <AdminOffers />
+            </DashboardSection>
+            <DashboardSection id="promotions" title="Announcements and promotions">
+              <AdminPromotions />
+            </DashboardSection>
+          </>}
+        </main>
+      </div>
     </div>
   );
 }
 
-function UserList({ users, onSetRole }) {
+function DashboardSection({ id, title, children }) {
+  const heading = `admin-${id}-heading`;
+  return (
+    <section id={`admin-${id}`} aria-labelledby={heading} className="admin-section admin-anchor space-y-4">
+      <h2 id={heading} className="text-xl font-bold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function UserList({ users, operatorId, onSetRole }) {
   return (
     <div className="glass-panel rounded-3xl overflow-x-auto">
       <table className="w-full text-left">
@@ -202,10 +299,13 @@ function UserList({ users, onSetRole }) {
               <td className="px-6 py-4">
                 <select
                   value={u.role || 'user'}
+                  disabled={u.id === operatorId}
+                  aria-label={`Role for ${u.email}`}
                   onChange={(e) => onSetRole(u.id, e.target.value)}
                   className="bg-transparent border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
                 >
                   <option value="user">User</option>
+                  <option value="subadmin">Subadmin (analytics)</option>
                   <option value="superadmin">Superadmin</option>
                 </select>
               </td>
@@ -213,13 +313,7 @@ function UserList({ users, onSetRole }) {
                 {u.telegram_chat_id ? `✅ ${u.telegram_chat_id}` : '—'}
               </td>
               <td className="px-6 py-4">
-                <span className={`px-3 py-1 rounded-full text-[10px] font-bold border ${
-                  u.role === 'superadmin'
-                    ? 'bg-accent-500/20 text-accent-400 border-accent-500/30'
-                    : 'bg-white/10 text-white/40 border-white/10'
-                }`}>
-                  {u.role || 'user'}
-                </span>
+                <DeliveryReportButton userId={u.id} />
               </td>
             </tr>
           ))}
@@ -243,7 +337,7 @@ function trackerStatus(alert) {
   return alert.is_active ? 'Watching' : 'Paused';
 }
 
-function AlertList({ alerts, onToggle }) {
+function AlertList({ alerts, busy, onToggle, onRemove }) {
   return (
     <div className="glass-panel rounded-3xl overflow-x-auto">
       <table className="w-full text-left">
@@ -277,26 +371,37 @@ function AlertList({ alerts, onToggle }) {
                   {a.theater_name || 'All theaters'}
                 </td>
                 <td className="px-6 py-4">
-                  <span className={`px-3 py-1 rounded-full text-[10px] font-bold border ${
-                    (active || status === 'Pushed') ? 'bg-green-500/20 text-green-400 border-green-500/30' : 'bg-accent-500/20 text-accent-400 border-accent-500/30'
+                  <span className={`inline-flex whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${
+                    active || status === 'Pushed'
+                      ? 'bg-green-500/15 text-green-400 border-green-500/30'
+                      : status === 'Push failed'
+                        ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                        : 'bg-white/5 text-white/70 border-white/15'
                   }`}>
                     {status}
                   </span>
                   {status === 'Pushed' && <p className="mt-1 text-xs text-white/50">{adminDate(a.last_notified_at)} IST</p>}
+                  {status === 'Triggered (unverified)' && a.last_notified_at && (
+                    <p className="mt-1 text-xs text-white/55">Scanner recorded {adminDate(a.last_notified_at)} IST</p>
+                  )}
                   {active && a.last_check_note && <p className="mt-1 text-xs text-white/50">{a.last_check_note}</p>}
                 </td>
                 <td className="px-6 py-4 text-xs text-white/70">{adminDate(a.last_checked_at)}</td>
                 <td className="px-6 py-4">
-                  <button
-                    disabled={!['Watching', 'Paused'].includes(status)}
-                    aria-label={active ? 'Pause tracker' : 'Resume tracker'}
-                    onClick={() => onToggle(a.id, active)}
-                    className={`p-2.5 rounded-xl transition-colors ${
-                      active ? 'bg-accent-500/10 text-accent-400 hover:bg-accent-500/20' : 'bg-green-500/10 text-green-400 hover:bg-green-500/20'
-                    }`}
-                  >
-                    {active ? <AlertCircle size={16} /> : <Bell size={16} />}
-                  </button>
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    {(status === 'Watching' || status === 'Paused') && (
+                      <button type="button" disabled={busy} className="btn-outline"
+                        onClick={() => onToggle(a.id, active)}>
+                        {active ? <Pause size={14} /> : <Play size={14} />}
+                        {active ? 'Pause' : 'Resume'}
+                      </button>
+                    )}
+                    <button type="button" disabled={busy} className="btn-outline text-red-400"
+                      onClick={() => onRemove(a)}>
+                      <Trash2 size={14} /> Remove
+                    </button>
+                    <DeliveryReportButton userId={a.user_id} alertId={a.id} />
+                  </div>
                 </td>
               </tr>
             );

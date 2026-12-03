@@ -561,7 +561,7 @@ async function checkDistrict(alert: any) {
   }
 }
 
-async function sendTelegramAlert(botToken: string, chatId: number | string, text: string) {
+async function sendTelegramAlert(botToken: string, chatId: number | string, text: string, evidenceId: string) {
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: "POST",
@@ -569,13 +569,13 @@ async function sendTelegramAlert(botToken: string, chatId: number | string, text
       body: JSON.stringify({
         chat_id: chatId,
         text,
-        parse_mode: "Markdown",
         disable_web_page_preview: false,
+        reply_markup: { inline_keyboard: [[{ text: "Confirm received", callback_data: `receipt:${evidenceId}` }]] },
       }),
+      signal: AbortSignal.timeout(8000),
     });
     return await res.json();
-  } catch (e) {
-    console.error("sendTelegramAlert error:", e);
+  } catch {
     return null;
   }
 }
@@ -782,37 +782,51 @@ serve(async (req) => {
       if (bookingStatus.open) {
         // One notification per alert (booking-open is a one-shot event).
         if (alert.status !== "triggered") {
-          let delivery = !botToken ? "not_configured" : chatId ? "failed" : "not_linked";
+          const { data: evidenceId, error: reservationError } = await supabaseAdmin.rpc("reserve_alert_delivery", {
+            p_alert_id: alert.id, p_chat_id: chatId || null, p_platform: platform,
+          });
+          if (reservationError) throw reservationError;
+          if (!evidenceId) {
+            results.push({ id: alert.id, movie: alert.movie_title, status: "delivery_already_reserved_or_inactive" });
+            return;
+          }
+
+          let delivery = !botToken ? "not_configured" : chatId ? "uncertain" : "not_linked";
+          let messageId: number | null = null;
+          let sentAt: string | null = null;
+          let telegramErrorCode: number | null = null;
           if (botToken && chatId) {
             const theaterDisplay = bookingStatus.theaterName || alert.theater_name || "All Theaters";
             const alertMsg =
-              `🚨 *TICKETS OPEN NOW!* 🚨\n\n` +
-              `🎬 *${alert.movie_title}*\n` +
-              `🎭 Theater: *${theaterDisplay}*\n` +
-              `📍 City: *${alert.city_name || alert.city_code}*\n` +
-              (alert.language ? `🗣️ Language: *${alert.language}*\n` : "") +
-              (alert.target_date ? `📅 Show date: *${alert.target_date}*\n` : "") +
-              `🎟️ Platform: *${platform}*\n` +
-              `⚡ Status: *Bookings are officially open!*\n\n` +
-              `👉 *Book your seats immediately:*\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
+              `🚨 TICKETS OPEN NOW! 🚨\n\n` +
+              `🎬 ${alert.movie_title}\n` +
+              `🎭 Theater: ${theaterDisplay}\n` +
+              `📍 City: ${alert.city_name || alert.city_code}\n` +
+              (alert.language ? `🗣️ Language: ${alert.language}\n` : "") +
+              (alert.target_date ? `📅 Show date: ${alert.target_date}\n` : "") +
+              `🎟️ Platform: ${platform}\n\n` +
+              `👉 Book your seats:\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
 
-            const sent = await sendTelegramAlert(botToken, chatId, alertMsg);
-            if (sent?.ok) {
+            const sent = await sendTelegramAlert(botToken, chatId, alertMsg, evidenceId);
+            const message = sent?.result;
+            if (sent?.ok === true && Number(message?.chat?.id) === Number(chatId) &&
+                Number.isSafeInteger(message?.message_id) && message.message_id > 0 &&
+                Number.isSafeInteger(message?.date) && message.date > 0) {
               delivery = "sent";
-              notifiedCount++;
+              messageId = message.message_id;
+              sentAt = new Date(message.date * 1000).toISOString();
+            } else if (sent?.ok === false && Number.isInteger(sent.error_code)) {
+              delivery = "failed";
+              telegramErrorCode = sent.error_code;
             }
           }
 
-          await supabaseAdmin
-            .from("alerts")
-            .update({
-              status: "triggered",
-              telegram_delivery: delivery,
-              last_notified_at: delivery === "sent" ? nowIso : null,
-              last_checked_at: nowIso,
-              last_check_note: null,
-            })
-            .eq("id", alert.id);
+          const { error: receiptError } = await supabaseAdmin.rpc("finish_alert_delivery", {
+            p_id: evidenceId, p_outcome: delivery, p_message_id: messageId,
+            p_sent_at: sentAt, p_error_code: telegramErrorCode,
+          });
+          if (receiptError) throw receiptError;
+          if (delivery === "sent") notifiedCount++;
 
           results.push({
             id: alert.id,

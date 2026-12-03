@@ -1,3 +1,4 @@
+import submitToPayu from '../submitToPayu';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -534,24 +535,6 @@ export default function AlertModal({
     };
   };
 
-  // PayU checkout: build a hidden form and hand the browser over. The signed
-  // fields came from `checkout` — the salt never touches this page.
-  const submitToPayu = (action, fields) => {
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = action;
-    form.style.display = 'none';
-    Object.entries(fields || {}).forEach(([k, v]) => {
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = k;
-      input.value = v;
-      form.appendChild(input);
-    });
-    document.body.appendChild(form);
-    form.submit();
-  };
-
   const handleConfirm = async (e) => {
     e?.preventDefault?.();
     if (!movieTitle.trim()) {
@@ -588,6 +571,8 @@ export default function AlertModal({
         alert: payload,
         phone,
         expected_amount_paise: quote.amount_paise,
+        expected_plan_trackers: quote.plan_trackers,
+        expected_plan_days: quote.plan_days,
       };
       if (coupon) params.coupon_code = coupon;
 

@@ -37,11 +37,14 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null);
     const action = body?.action;
     if (!["quote", "pay", "use_slot"].includes(action)) return json({ error: "Invalid action" }, 400);
-    const alert = readAlert(body.alert);
-    const title = action === "quote" ? String(body.movie_title || "").trim() : alert?.movie_title;
-    if (!title || title.length > 256) return json({ error: "Valid movie and alert details required" }, 400);
+    const subscription = body.subscription === true && action !== "use_slot";
+    const alert = subscription ? null : readAlert(body.alert);
+    const title = subscription ? "" : action === "quote" ? String(body.movie_title || "").trim() : alert?.movie_title;
+    if (!subscription && (!title || title.length > 256)) {
+      return json({ error: "Valid movie and alert details required" }, 400);
+    }
 
-    if (action !== "quote") {
+    if (action !== "quote" && !subscription) {
       const { data, error } = await admin.from("telegram_links").select("telegram_chat_id")
         .eq("user_id", user.id).maybeSingle();
       if (error) throw error;
@@ -55,18 +58,18 @@ Deno.serve(async (req) => {
       return json({ ok: true, alert_id: data });
     }
 
-    const key = movieKey(title);
+    const key = title ? movieKey(title) : null;
     const [plans, price, settings] = await Promise.all([
       admin.from("plans").select("trackers_used, trackers_total, expires_at")
         .eq("user_id", user.id).gt("expires_at", new Date().toISOString()).order("expires_at"),
-      admin.from("movie_pricing").select("movie_title, price_paise")
-        .eq("movie_key", key).eq("is_active", true).maybeSingle(),
-      admin.from("settings").select("key, value").in("key", ["plan_price_paise", "plan_trackers", "plan_days"]),
+      key ? admin.from("movie_pricing").select("movie_title, price_paise")
+        .eq("movie_key", key).eq("is_active", true).maybeSingle() : { data: null, error: null },
+      admin.from("settings").select("key, value").in("key", ["plan_price_paise", "plan_trackers", "plan_days", "plan_visible"]),
     ]);
     if (plans.error || price.error || settings.error) throw plans.error || price.error || settings.error;
     const plan = plans.data.find((p) => p.trackers_used < p.trackers_total);
     if (plan) {
-      if (action === "pay") return json({ error: "You have an available plan slot. Reopen this alert to use it." }, 409);
+      if (action === "pay") return json({ error: "Your current plan has tracker slots available. Use them before buying another plan." }, 409);
       return json({ mode: "plan_slot", plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
     }
 
@@ -80,6 +83,9 @@ Deno.serve(async (req) => {
     }
 
     const product = price.data ? "alert" : "plan";
+    if (product === "plan" && settings.data.some(({ key, value }) => key === "plan_visible" && value === false)) {
+      return json({ error: "New subscription purchases are currently unavailable." }, 409);
+    }
     const amount = price.data?.price_paise ?? planPrice;
     const code = String(body.coupon_code || "").trim().toUpperCase();
     let discount = 0;
@@ -109,8 +115,11 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (body.product_type !== product || body.expected_amount_paise !== finalAmount) {
-      return json({ error: "The checkout total changed. Review the updated price before paying." }, 409);
+    const hasPlanTerms = subscription || body.expected_plan_trackers != null || body.expected_plan_days != null;
+    const changedPlan = product === "plan" && hasPlanTerms &&
+      (body.expected_plan_trackers !== trackers || body.expected_plan_days !== days);
+    if (body.product_type !== product || body.expected_amount_paise !== finalAmount || changedPlan) {
+      return json({ error: "The checkout price or plan changed. Review the updated offer before paying." }, 409);
     }
     const phone = String(body.phone || "").trim();
     if (!/^\d{10}$/.test(phone)) return json({ error: "Enter a 10-digit mobile number for PayU." }, 400);
@@ -119,7 +128,7 @@ Deno.serve(async (req) => {
     const txnid = "MT" + crypto.randomUUID().replaceAll("-", "").slice(0, 22).toUpperCase();
     const { data: payment, error } = await admin.from("payments").insert({
       user_id: user.id, txnid, amount_paise: finalAmount, discount_paise: discount,
-      product_type: product, movie_key: key, coupon_id: couponId, alert_payload: alert,
+      product_type: product, movie_key: key, coupon_id: couponId, alert_payload: alert ?? {},
       plan_trackers: product === "plan" ? trackers : null, plan_days: product === "plan" ? days : null,
       payu_mode: payuMode,
     }).select("id").single();

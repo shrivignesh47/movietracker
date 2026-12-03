@@ -21,6 +21,7 @@ import FAQ from './pages/FAQ';
 import HowItWorks from './pages/HowItWorks';
 import Features from './pages/Features';
 import Pricing from './pages/Pricing';
+import Subscription from './pages/Subscription';
 
 // No login wall: browsing the tracker is open to everyone.
 // Sign-in is required to CREATE an alert (and to manage one).
@@ -51,12 +52,12 @@ export default function App() {
         <Route path="/how-it-works" element={<HowItWorks />} />
         <Route path="/features" element={<Features />} />
         <Route path="/pricing" element={<Pricing />} />
+        <Route path="/subscription" element={<Subscription />} />
         <Route path="/delete-my-data" element={<DeleteMyData />} />
 
-        {/* Superadmin — hidden: only reachable by typing /webuildin/admin */}
-        <Route path="/webuildin/admin" element={<AdminPage />} />
       </Route>
 
+      <Route path="/webuildin/admin" element={<AdminPage />} />
       {/* Optional auth (never forced) */}
       <Route path="/login" element={<Login />} />
 
