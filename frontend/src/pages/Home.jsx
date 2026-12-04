@@ -13,7 +13,7 @@ import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
 
 const TICKER_ITEMS = [
-  'Avengers: Doomsday first-day alerts — ₹50 while the hype lasts',
+  'Avengers: Doomsday first-day booking alerts',
   'Live showtimes fetched straight from official District listings',
   '8 cities live — Hyderabad, Chennai, Bengaluru, Mumbai, Delhi, Pune, Kochi, Ahmedabad',
   'Telegram alert the moment bookings open at your theatre',
@@ -45,7 +45,7 @@ const FEATURES = [
 export default function Home() {
   const navigate = useNavigate();
   const [tickerIndex, setTickerIndex] = useState(0);
-  const { doomsday, plan, planTrackers, planDays, planVisible } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible } = usePublicPricing();
   const [params, setParams] = useSearchParams();
   const promoOpen = params.get('alert') === 'doomsday';
   const setPromoOpen = (open) => setParams((prev) => {
@@ -95,23 +95,26 @@ export default function Home() {
                 </div>
                 <div className="min-w-0">
                   <p className="text-[10px] font-black uppercase tracking-widest text-amber-400 mb-0.5">
-                    First-day hype · limited price
+                    {doomsdayOriginal ? 'First-day alert offer' : 'First-day booking alert'}
                   </p>
                   <h2 className="text-lg md:text-2xl font-black font-display tracking-tight truncate">
                     Avengers: Doomsday
                   </h2>
                   <p className="text-xs md:text-sm text-white/50">
-                    Lock your first-day-first-show alert before bookings open —{' '}
-                    <span className="text-white font-bold">₹50 one-time</span>.
+                    Which theatre will open first? Get a Telegram alert when bookings open at yours.
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setPromoOpen(true)}
-                className="btn-primary shadow-neon flex-shrink-0 justify-center"
-              >
-                Set my alert · ₹50 <ArrowRight size={18} />
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-3">
+                {doomsday && <p className="flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
+                  {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
+                  <span className="text-2xl font-black text-white">{doomsday}</span>
+                  <span className="text-xs text-white/60">one-time</span>
+                </p>}
+                <button onClick={() => setPromoOpen(true)} className="btn-primary justify-center px-5 py-3 text-sm">
+                  Get booking alert <ArrowRight size={17} />
+                </button>
+              </div>
             </div>
           </motion.div>
 
@@ -169,7 +172,7 @@ export default function Home() {
             <button onClick={() => document.getElementById('how')?.scrollIntoView({ behavior: 'smooth' })} className="btn-outline">
               How it works <ChevronDown size={18} />
             </button>
-            <span className="text-sm text-white/40">Browse free · alerts from ₹50</span>
+            <span className="text-sm text-white/40">Browse movies for free</span>
           </motion.div>
 
           {/* stats strip */}
@@ -194,34 +197,11 @@ export default function Home() {
         </div>
       </section>
 
+      <TrackerSection />
+
       {/* ================= LIVE HYPE ================= */}
       <HypeMeter />
       <PromotionCards />
-
-      {/* ================= TRACKER ================= */}
-      <section className="py-10 md:py-16">
-        <div className="max-w-7xl mx-auto px-4">
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="mb-8"
-          >
-            <span className="badge bg-accent-500/10 text-accent-400 border-accent-500/30 mb-4">
-              <Ticket size={12} /> The tracker
-            </span>
-            <h2 className="text-3xl md:text-4xl font-black font-display tracking-tight">
-              Pick a movie. We’ll watch it.
-            </h2>
-            <p className="text-white/50 mt-2 max-w-xl">
-              BookMyShow and District in one search — upcoming and now-showing. Browsing is free;
-              sign in to set an alert.
-            </p>
-          </motion.div>
-
-          <TrackerSection id="tracker" />
-        </div>
-      </section>
 
       {/* ================= HOW IT WORKS ================= */}
       <section id="how" className="py-14 md:py-20 scroll-mt-20">
@@ -327,7 +307,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Doomsday promo → alert flow (pay ₹50, alert created on success) */}
+      {/* Doomsday promo → alert flow (alert activates after verified payment) */}
       <AlertModal
         open={promoOpen}
         onClose={() => setPromoOpen(false)}

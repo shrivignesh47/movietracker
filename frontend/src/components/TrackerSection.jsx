@@ -1,463 +1,233 @@
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Film, Ticket, RefreshCw, ArrowRight, Layers, X } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Film, LocateFixed, MapPin, Search, SlidersHorizontal } from 'lucide-react';
 import { movies } from '../api';
-import { motion } from 'framer-motion';
 import CitySearch from './CitySearch';
 
-const SOURCE_LABEL = { bookmyshow: 'BMS', district: 'District' };
-const STATUS_FILTERS = [
-  { key: 'all', label: 'All' },
-  { key: 'now_showing', label: 'Now showing' },
-  { key: 'upcoming', label: 'Upcoming' },
+const cityKey = 'movietracker:browse-city';
+const defaultCity = { code: 'coimbatore', name: 'Coimbatore' };
+const nearbyCities = [
+  ['coimbatore', 'Coimbatore', 11.02, 76.96],
+  ['chennai', 'Chennai', 13.08, 80.27],
+  ['bengaluru', 'Bengaluru', 12.97, 77.59],
+  ['hyderabad', 'Hyderabad', 17.39, 78.49],
+  ['mumbai', 'Mumbai', 19.08, 72.88],
+  ['new-delhi', 'Delhi', 28.61, 77.21],
+  ['pune', 'Pune', 18.52, 73.86],
+  ['kolkata', 'Kolkata', 22.57, 88.36],
+  ['kochi', 'Kochi', 9.93, 76.27],
+  ['madurai', 'Madurai', 9.93, 78.12],
+  ['salem', 'Salem', 11.66, 78.15],
+  ['trichy', 'Tiruchirappalli', 10.79, 78.69],
+  ['tiruppur', 'Tiruppur', 11.11, 77.34],
+  ['ahmedabad', 'Ahmedabad', 23.02, 72.57],
 ];
+const pageSize = 5;
+const portrait = 'https://assets-in.bmscdn.com/iedb/movies/images/mobile/thumbnail/xlarge/makkal-kaavalan-et00519986-1796282982.jpg';
 
-export default function TrackerSection({ id = 'tracker' }) {
-  const [cityCode, setCityCode] = useState('');
-  const [cityName, setCityName] = useState('');
-  const [movieList, setMovieList] = useState([]);
-  const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [touched, setTouched] = useState(false);
-  const [loadNote, setLoadNote] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(-1);
-  const movieWrapRef = useRef(null);
-  const movieInputRef = useRef(null);
-  const reqIdRef = useRef(0);
+function savedCity() {
+  try {
+    const city = JSON.parse(localStorage.getItem(cityKey));
+    return city && typeof city.code === 'string' && city.code && typeof city.name === 'string' && city.name ? city : null;
+  } catch { return null; }
+}
+
+function nearestCity({ latitude, longitude }) {
+  const radians = Math.PI / 180;
+  let closest = null;
+  let distance = 80;
+  for (const [code, name, lat, lng] of nearbyCities) {
+    const a = Math.sin((lat - latitude) * radians / 2) ** 2 +
+      Math.cos(latitude * radians) * Math.cos(lat * radians) * Math.sin((lng - longitude) * radians / 2) ** 2;
+    const km = 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
+    if (km < distance) {
+      distance = km;
+      closest = { code, name };
+    }
+  }
+  return closest;
+}
+
+function tags(value) {
+  return String(value || '').split(/[,|/]+/).map((tag) => tag.trim()).filter(Boolean);
+}
+
+function moviePath(cityCode, movie) {
+  const query = new URLSearchParams({ city_code: cityCode, slug: movie.slug || '' });
+  if (movie.alt_movie_id) {
+    query.set('alt_id', movie.alt_movie_id);
+    query.set('alt_slug', movie.alt_slug || '');
+  }
+  return '/movies/' + encodeURIComponent(movie.source) + '/' + encodeURIComponent(movie.source_movie_id) + '?' + query;
+}
+
+export default function TrackerSection() {
   const navigate = useNavigate();
+  const [city, setCity] = useState(() => savedCity() || defaultCity);
+  const [cityOpen, setCityOpen] = useState(false);
+  const [locationStatus, setLocationStatus] = useState('');
+  const detection = useRef(0);
+  const [result, setResult] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  const [release, setRelease] = useState('all');
+  const [selectedTags, setSelectedTags] = useState({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [limit, setLimit] = useState(pageSize);
 
-  useEffect(() => {
-    const onDoc = (e) => {
-      if (movieWrapRef.current && !movieWrapRef.current.contains(e.target)) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+  const selectCity = useCallback((code, name) => {
+    if (!code || !name) return;
+    detection.current += 1;
+    const next = { code, name };
+    setCity(next);
+    setCityOpen(false);
+    setLocationStatus('');
+    setSelectedTags({});
+    setLimit(pageSize);
+    try { localStorage.setItem(cityKey, JSON.stringify(next)); } catch { /* browsing still works */ }
   }, []);
 
-  const goToMovie = (m) => {
-    setDropdownOpen(false);
-    setActiveIdx(-1);
-    navigate(
-      `/movies/${m.source}/${m.source_movie_id}?city_code=${cityCode}` +
-      `&slug=${encodeURIComponent(m.slug || '')}` +
-      (m.alt_movie_id
-        ? `&alt_id=${encodeURIComponent(m.alt_movie_id)}&alt_slug=${encodeURIComponent(m.alt_slug || '')}`
-        : '')
-    );
-  };
-
-  const fetchCityMovies = async (code, showResults = false) => {
-    if (!code) return;
-    const reqId = ++reqIdRef.current;
-    setLoading(true);
-    if (showResults) setTouched(true);
-    setLoadNote('');
-    try {
-      // Both platforms at once — BookMyShow and District merged, tagged per card.
-      const res = await movies('both', code);
-      if (reqId !== reqIdRef.current) return;
-      const data = res.data?.movies || res.data || [];
-      setMovieList(Array.isArray(data) ? data : []);
-      if (!Array.isArray(data) || data.length === 0) {
-        setLoadNote(
-          res.data?.note ||
-          (res.data?.blocked
-            ? 'Both platforms are rate-limiting right now. Try again in a minute.'
-            : '')
-        );
-      }
-    } catch (_) {
-      if (reqId === reqIdRef.current) {
-        setMovieList([]);
-        setLoadNote('');
-      }
-    } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
-    }
-  };
-
-  const handleCityChange = (code, name) => {
-    setCityCode(code);
-    setCityName(name);
-    setMovieList([]);
-    setTouched(false);
-    setActiveIdx(-1);
-    if (code) {
-      fetchCityMovies(code, false);
-    } else {
-      reqIdRef.current++;
-      setLoading(false);
-    }
-  };
-
-  const loadMovies = async () => {
-    if (!cityCode) return;
-    setDropdownOpen(false);
-    if (movieList.length > 0 && !loading) {
-      setTouched(true);
+  const locate = useCallback((quiet = false) => {
+    if (!navigator.geolocation) {
+      if (!quiet) setLocationStatus('Location is unavailable. Search for your city.');
       return;
     }
-    await fetchCityMovies(cityCode, true);
-  };
+    const request = ++detection.current;
+    if (!quiet) setLocationStatus('Finding your city…');
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (request !== detection.current) return;
+      const nearby = nearestCity(coords);
+      if (nearby) selectCity(nearby.code, nearby.name);
+      else if (!quiet) setLocationStatus('We couldn’t match your location to a supported nearby city. Choose your city below.');
+    }, (error) => {
+      if (request !== detection.current || quiet) return;
+      setLocationStatus(error.code === 1
+        ? 'Location access is blocked. Allow it in your browser’s site settings, or choose a city below.'
+        : 'Your device couldn’t find your location. Try again or choose a city below.');
+    }, { timeout: 7000, maximumAge: 300000 });
+  }, [selectCity]);
 
-  const q = query.trim().toLowerCase();
-  const searched = movieList.filter((m) =>
-    !q ||
-    m.title.toLowerCase().includes(q) ||
-    String(m.language || '').toLowerCase().includes(q) ||
-    String(m.genre || '').toLowerCase().includes(q)
-  );
-  const predictions = searched.slice(0, 15);
-  // "Now showing" also carries untagged movies — they aren't on any upcoming list.
-  const filtered = searched.filter((m) =>
-    statusFilter === 'all'
-      ? true
-      : statusFilter === 'upcoming'
-        ? m.release_status === 'upcoming'
-        : m.release_status !== 'upcoming'
-  );
+  useEffect(() => {
+    if (savedCity()) return;
+    let active = true;
+    const initialRequest = detection.current;
+    navigator.permissions?.query({ name: 'geolocation' }).then(({ state }) => {
+      if (active && state === 'granted' && detection.current === initialRequest) locate(true);
+    }).catch(() => {});
+    return () => { active = false; detection.current += 1; };
+  }, [locate]);
 
-  const onMovieKeyDown = (e) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setDropdownOpen(true);
-      setActiveIdx((i) => Math.min(i + 1, predictions.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (dropdownOpen && activeIdx >= 0 && predictions[activeIdx]) {
-        goToMovie(predictions[activeIdx]);
-      } else {
-        loadMovies();
-      }
-    } else if (e.key === 'Escape') {
-      setDropdownOpen(false);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    movies('both', city.code).then(({ data, error }) => {
+      if (!active) return;
+      setResult({ city: city.code, retry, list: Array.isArray(data?.movies) ? data.movies : [],
+        failed: Boolean(error || data?.blocked) && !data?.movies?.length });
+    }).catch(() => {
+      if (active) setResult({ city: city.code, retry, list: [], failed: true });
+    });
+    return () => { active = false; };
+  }, [city.code, retry]);
+
+  const current = result?.city === city.code && result.retry === retry ? result : null;
+  const catalogue = useMemo(() => (current?.list || []).filter((movie) =>
+    release === 'all' || (release === 'upcoming' ? movie.release_status === 'upcoming' : movie.release_status !== 'upcoming')),
+  [current, release]);
+  const filters = useMemo(() => [['Language', 'language'], ['Genre', 'genre']].map(([label, field]) => ({
+    label, field, options: [...new Map(catalogue.flatMap((movie) => tags(movie[field])).sort()
+      .map((tag) => [tag.toLowerCase(), tag])).values()],
+  })), [catalogue]);
+  const search = query.trim().toLowerCase();
+  const selections = Object.entries(selectedTags).filter(([, tag]) => tag);
+  const visible = catalogue.filter((movie) => selections.every(([field, value]) => tags(movie[field])
+    .some((tag) => tag.toLowerCase() === value.toLowerCase())) &&
+    (!search || movie.title?.toLowerCase().includes(search)));
 
   return (
-    <section id={id} className="scroll-mt-24">
-      <div className="glass-panel p-6 md:p-8 rounded-4xl">
-        <div className="flex flex-col lg:flex-row lg:items-end gap-5">
-          {/* City */}
-          <div className="flex-1">
-            <label className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3 block">
-              Your city
-            </label>
-            <CitySearch
-              source="both"
-              value={cityCode}
-              onChange={handleCityChange}
-            />
-          </div>
-
-          {/* Search */}
-          <div ref={movieWrapRef} className={`flex-1 relative ${dropdownOpen ? 'z-40' : ''}`}>
-            <label className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3 block">
-              Movie name
-            </label>
-            <div className="relative">
-              <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none z-10" />
-              <input
-                ref={movieInputRef}
-                type="text"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setDropdownOpen(true);
-                  setActiveIdx(-1);
-                }}
-                onFocus={() => setDropdownOpen(true)}
-                onKeyDown={onMovieKeyDown}
-                placeholder="Search movies…"
-                autoComplete="off"
-                role="combobox"
-                aria-expanded={dropdownOpen}
-                aria-autocomplete="list"
-                className="glass-input pl-11 pr-10"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('');
-                    setActiveIdx(-1);
-                    movieInputRef.current?.focus();
-                    setDropdownOpen(true);
-                  }}
-                  aria-label="Clear movie search"
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white transition-colors"
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-
-            {dropdownOpen && (
-              <div
-                role="listbox"
-                className="absolute left-0 right-0 top-full mt-2 z-50 max-h-80 overflow-y-auto rounded-2xl border border-white/15 bg-[#0f1115] shadow-2xl py-2"
-              >
-                {!cityCode ? (
-                  <div className="px-4 py-3 text-sm text-white/50">
-                    Select a city first to see movie predictions.
-                  </div>
-                ) : loading && movieList.length === 0 ? (
-                  <div className="px-4 py-3 text-sm text-white/50 flex items-center gap-2">
-                    <RefreshCw size={14} className="animate-spin text-accent-400" />
-                    Loading movies{cityName ? ` in ${cityName}` : ''}…
-                  </div>
-                ) : predictions.length === 0 ? (
-                  <div className="px-4 py-3 text-sm text-white/40">
-                    {movieList.length > 0
-                      ? `No movies matching “${query.trim()}” in ${cityName || 'this city'}.`
-                      : loadNote || 'No movies found for this city.'}
-                  </div>
-                ) : (
-                  predictions.map((m, i) => {
-                    const isUpcoming = m.release_status === 'upcoming';
-                    const letter = (m.title || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || 'M';
-                    const sources = Array.isArray(m.sources) && m.sources.length ? m.sources : [m.source];
-                    return (
-                      <button
-                        key={m.id || m.source_movie_id || `${m.title}-${i}`}
-                        type="button"
-                        role="option"
-                        aria-selected={i === activeIdx}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => goToMovie(m)}
-                        onMouseEnter={() => setActiveIdx(i)}
-                        className={`w-full text-left px-4 py-2.5 flex items-center gap-3 transition-colors ${
-                          i === activeIdx ? 'bg-accent-500/15' : 'hover:bg-white/5'
-                        }`}
-                      >
-                        <div className="w-9 h-12 rounded-lg bg-white/5 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
-                          {m.poster_url ? (
-                            <img src={m.poster_url} alt="" className="w-full h-full object-cover" loading="lazy" />
-                          ) : (
-                            <span className="text-sm font-black font-display text-white/30">{letter}</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold text-white truncate">
-                            {m.title}
-                          </span>
-                          <span className="block text-[11px] text-white/45 truncate">
-                            {[m.language, m.genre].filter(Boolean).join(' · ') || 'Movie'}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
-                              isUpcoming
-                                ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
-                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                            }`}
-                          >
-                            {isUpcoming ? 'Upcoming' : 'Showing'}
-                          </span>
-                          {sources.map((s) => (
-                            <span
-                              key={s}
-                              className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
-                                s === 'bookmyshow'
-                                  ? 'bg-blue-500/10 text-blue-300 border-blue-400/25'
-                                  : 'bg-purple-500/10 text-purple-300 border-purple-400/25'
-                              }`}
-                            >
-                              {SOURCE_LABEL[s] || s}
-                            </span>
-                          ))}
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Action */}
-          <button
-            onClick={loadMovies}
-            disabled={!cityCode || loading}
-            className="btn-primary lg:w-auto w-full justify-center disabled:opacity-40"
-          >
-            {loading ? (
-              <RefreshCw size={20} className="animate-spin" />
-            ) : (
-              <><Film size={20} /> Track movies</>
-            )}
-          </button>
+    <section id="tracker" className="mx-auto max-w-7xl scroll-mt-24 px-4 pb-8 pt-8 md:pt-12" aria-labelledby="browse-movies-heading">
+      <div className="relative flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap gap-2" aria-label="Release status">
+          {[['all', 'All movies'], ['now', 'In cinemas'], ['upcoming', 'Upcoming']].map(([key, label]) =>
+            <button key={key} type="button" aria-pressed={release === key} onClick={() => { setRelease(key); setSelectedTags({}); setLimit(pageSize); }}
+              className={'rounded-xl border px-3 py-2 text-sm font-semibold ' + (release === key ? 'border-accent-500/40 bg-accent-500/15 text-white' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10')}>
+              {label}
+            </button>)}
         </div>
-
-        <p className="flex items-center gap-2 text-[11px] text-white/40 mt-4">
-          <Layers size={13} className="text-accent-400" />
-          Searches BookMyShow and District together — upcoming and now-showing listed together, each card tagged with its platform and release status.
-        </p>
+        <div className="sm:relative">
+          <button type="button" aria-expanded={cityOpen} aria-controls="browse-city-picker" onClick={() => setCityOpen(!cityOpen)} className="btn-outline gap-2 px-3 py-2 text-sm">
+            <MapPin size={16} className="text-accent-300" /> {city.name} <ChevronDown size={15} />
+          </button>
+          {cityOpen && <div id="browse-city-picker" className="absolute inset-x-0 top-full z-30 mt-2 rounded-2xl border border-white/15 bg-[#17171e] p-3 shadow-xl sm:left-auto sm:right-0 sm:w-72">
+            <CitySearch source="both" value="" onChange={selectCity} placeholder="Search city" />
+            <button type="button" onClick={() => locate()} className="mt-3 flex items-center gap-2 px-2 py-1 text-sm font-semibold text-accent-300"><LocateFixed size={16} /> Use my location</button>
+            {locationStatus && <p role="status" className="mt-2 px-2 text-xs text-white/70">{locationStatus}</p>}
+            <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-3" aria-label="Popular cities">
+              {nearbyCities.slice(0, 6).map(([code, name]) => <button key={code} type="button"
+                onClick={() => selectCity(code, name)} className="rounded-lg border border-white/15 px-2 py-1 text-xs hover:border-accent-400">
+                {name}
+              </button>)}
+            </div>
+          </div>}
+        </div>
       </div>
-
-      {/* Results */}
-      {touched && (
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mt-8"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <h3 className="font-bold text-lg font-display">
-              {loading
-                ? 'Finding movies…'
-                : `${filtered.length} movie${filtered.length !== 1 ? 's' : ''}${cityName ? ` in ${cityName}` : ''}`}
-            </h3>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                {STATUS_FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    onClick={() => setStatusFilter(f.key)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
-                      statusFilter === f.key
-                        ? 'bg-gradient-to-r from-accent-500 to-cinema-600 text-white border-transparent shadow-neon'
-                        : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-white/40 hidden sm:block">Tap a movie to view theaters & set an alert</p>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <div key={i} className="movie-card p-4 animate-pulse">
-                  <div className="aspect-[2/3] rounded-2xl bg-white/5 mb-4" />
-                  <div className="h-4 bg-white/5 rounded-lg w-3/4 mb-2" />
-                  <div className="h-3 bg-white/5 rounded-lg w-1/2" />
-                </div>
-              ))}
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="glass-panel p-14 text-center rounded-4xl">
-              <Film size={48} className="mx-auto mb-4 text-white/20" />
-              <h4 className="font-bold text-white mb-2">No movies found</h4>
-              <p className="text-white/50 text-sm">
-                {movieList.length > 0
-                  ? 'No movies match the selected filter.'
-                  : loadNote || 'Try a different city or search term.'}
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
-              {filtered.map((m, i) => (
-                <MovieCard
-                  key={m.id || m.source_movie_id || i}
-                  movie={m}
-                  index={i}
-                  onSelect={() => navigate(
-                    `/movies/${m.source}/${m.source_movie_id}?city_code=${cityCode}` +
-                    `&slug=${encodeURIComponent(m.slug || '')}` +
-                    (m.alt_movie_id
-                      ? `&alt_id=${encodeURIComponent(m.alt_movie_id)}&alt_slug=${encodeURIComponent(m.alt_slug || '')}`
-                      : '')
-                  )}
-                />
-              ))}
-            </div>
-          )}
-        </motion.div>
-      )}
+      <div className="mb-5 mt-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <h2 id="browse-movies-heading" className="font-display text-3xl font-black tracking-tight sm:text-5xl">
+          Movies in <span className="text-accent-300">{city.name}</span>
+        </h2>
+        <label className="relative block w-full sm:max-w-xs">
+          <Search size={17} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/45" />
+          <input type="search" aria-label="Search movies" placeholder="Search movies" value={query}
+            onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} className="glass-input rounded-full pl-11" />
+        </label>
+      </div>
+      {filters.some(({ options }) => options.length) && <div className="mb-5 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-outline px-3 py-2 text-sm" aria-expanded={filtersOpen}
+            aria-controls="movie-filter-options" onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal size={15} /> Language & genre <ChevronDown size={15} />
+          </button>
+          {selections.map(([field, value]) => <button key={field} type="button" className="rounded-full border border-accent-500/40 px-3 py-1.5 text-sm text-accent-300"
+            onClick={() => { setSelectedTags((current) => ({ ...current, [field]: '' })); setLimit(pageSize); }}
+            aria-label={'Clear ' + value + ' filter'}>{value} ×</button>)}
+        </div>
+        {filtersOpen && <div id="movie-filter-options" className="glass-panel grid gap-3 p-4 sm:grid-cols-2">
+          {filters.map(({ label, field, options }) => <label key={field} className="text-sm font-semibold text-white/80">
+            {label}
+            <select aria-label={label} className="glass-input mt-1" value={selectedTags[field] || ''}
+              onChange={(event) => { const tag = event.target.value; setSelectedTags((current) => ({ ...current, [field]: tag })); setLimit(pageSize); }}>
+              <option value="">All {label.toLowerCase()}s</option>
+              {options.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            </select>
+          </label>)}
+        </div>}
+      </div>}
+      {!current ? <p role="status" className="glass-panel p-7 text-sm text-white/65">Loading movies in {city.name}…</p> :
+        current.failed ? <div className="glass-panel p-7 text-sm">Movie listings are temporarily unavailable. <button type="button" onClick={() => setRetry(retry + 1)} className="ml-2 text-accent-300 underline">Retry</button></div> :
+        !visible.length ? <p className="glass-panel p-7 text-sm text-white/65">{search || selections.length ? 'No movies match your search.' : 'No movies listed for this selection.'}</p> :
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 md:gap-4 xl:grid-cols-5">
+          {visible.slice(0, limit).map((movie) => <BrowseCard key={city.code + ':' + movie.source + ':' + movie.source_movie_id} movie={movie}
+            onSelect={() => navigate(moviePath(city.code, movie))} />)}
+        </div>}
+      {visible.length > limit && <div className="mt-5 flex justify-center">
+        <button type="button" className="btn-outline px-4 py-2 text-sm" onClick={() => setLimit(limit + pageSize)}>Show more movies <ChevronDown size={15} /></button>
+      </div>}
     </section>
   );
 }
 
-function MovieCard({ movie, index, onSelect }) {
-  const letter = (movie.title || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || 'M';
-  const sources = Array.isArray(movie.sources) && movie.sources.length
-    ? movie.sources
-    : [movie.source];
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: Math.min(index * 0.04, 0.4) }}
-      onClick={onSelect}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => e.key === 'Enter' && onSelect()}
-      className="group movie-card p-4 focus:outline-none focus:ring-2 focus:ring-accent-500"
-    >
-      <div className="aspect-[2/3] rounded-2xl bg-gradient-to-br from-dark-850 to-dark-950 overflow-hidden relative mb-4 border border-white/10">
-        {movie.poster_url ? (
-          <img
-            src={movie.poster_url}
-            alt={movie.title}
-            loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <span className="text-6xl font-black font-display text-white/15 group-hover:text-accent-500/40 transition-colors">
-              {letter}
-            </span>
-          </div>
-        )}
-        {movie.release_status && (
-          <div className="absolute top-2.5 left-2.5">
-            <span
-              className={`bg-black/70 backdrop-blur-sm px-2 py-0.5 rounded-lg text-[10px] font-bold border uppercase ${
-                movie.release_status === 'upcoming'
-                  ? 'text-amber-300 border-amber-400/40'
-                  : 'text-emerald-300 border-emerald-400/40'
-              }`}
-            >
-              {movie.release_status === 'upcoming' ? 'Upcoming' : 'Now showing'}
-            </span>
-          </div>
-        )}
-        <div className="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
-          {sources.map((s) => (
-            <span
-              key={s}
-              className={`bg-black/70 backdrop-blur-sm px-2 py-0.5 rounded-lg text-[10px] font-bold border uppercase ${
-                s === 'bookmyshow'
-                  ? 'text-blue-300 border-blue-400/30'
-                  : 'text-purple-300 border-purple-400/30'
-              }`}
-            >
-              {SOURCE_LABEL[s] || s}
-            </span>
-          ))}
-        </div>
-        {movie.is_bookable && (
-          <div className="absolute bottom-2.5 left-2.5 bg-green-500 px-2.5 py-1 rounded-xl text-[10px] font-bold text-white shadow-neon">
-            Bookable now
-          </div>
-        )}
-      </div>
-      <h4 className="font-bold text-white text-sm leading-tight mb-1.5 group-hover:text-accent-400 transition-colors line-clamp-2">
-        {movie.title}
-      </h4>
-      <div className="flex items-center gap-1 text-xs text-white/50 mb-3 line-clamp-1">
-        {movie.language && <span>{movie.language}</span>}
-        {movie.genre && <> <span className="mx-0.5">•</span> <span>{movie.genre}</span></>}
-        {movie.duration && <> <span className="mx-0.5">•</span> <span>{movie.duration}</span></>}
-      </div>
-      <div className="flex items-center justify-between text-xs font-semibold text-accent-400">
-        <span className="flex items-center gap-1">
-          <Ticket size={13} /> Set alert
-        </span>
-        <ArrowRight size={14} className="text-white/40 group-hover:text-accent-400 group-hover:translate-x-1 transition-all" />
-      </div>
-    </motion.div>
-  );
+function BrowseCard({ movie, onSelect }) {
+  const featured = [movie.source_movie_id, movie.alt_movie_id].some((id) => String(id).toUpperCase() === 'ET00519986');
+  const poster = featured ? portrait : movie.poster_url;
+  return <button type="button" className="group min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.035] text-left hover:border-accent-500/50 focus-visible:outline focus-visible:outline-accent-300" onClick={onSelect}>
+    <div className="relative flex aspect-[2/3] items-center justify-center overflow-hidden bg-[#15151b]">
+      <Film aria-hidden="true" size={34} className="text-white/25" />
+      {poster && <img src={poster} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }}
+        className="absolute inset-0 h-full w-full bg-[#15151b] object-contain" />}
+      {movie.censor && <span className="absolute left-2 top-2 rounded-md bg-black/85 px-2 py-1 text-[10px] font-bold">{movie.censor}</span>}
+    </div>
+    <div className="p-3">
+      <h3 className="flex items-start justify-between gap-2 text-sm font-bold group-hover:text-accent-300">{movie.title}<ArrowUpRight className="shrink-0" size={15} /></h3>
+      <p className="mt-1 truncate text-xs text-white/60">{[movie.language, movie.genre].filter(Boolean).join(' · ') || (movie.release_status === 'upcoming' ? 'Upcoming' : 'View showtimes')}</p>
+    </div>
+  </button>;
 }

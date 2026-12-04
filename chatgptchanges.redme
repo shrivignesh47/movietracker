@@ -94,3 +94,4 @@ Razorpay checkout
 - Added order creation, Standard Checkout and captured payment verification for alerts and plans. Hosted Razorpay checkout requires a live key.
 
 - Open My Plan checkout in a responsive dialog, align plan cards, and hand off to the Razorpay modal.
+- Publish the city movie catalogue on the homepage with poster cards, search, and release, language and genre filters.

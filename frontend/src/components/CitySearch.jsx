@@ -99,7 +99,7 @@ export default function CitySearch({ source, value, onChange, placeholder = 'Sea
     fetchCities('');
   };
 
-  const showList = open && (results.length > 0 || loading);
+  const showList = open;
 
   return (
     <div ref={wrapRef} className={`relative ${showList ? 'z-40' : ''}`}>
@@ -121,6 +121,7 @@ export default function CitySearch({ source, value, onChange, placeholder = 'Sea
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
+        aria-label={placeholder}
         autoComplete="off"
         role="combobox"
         aria-expanded={showList}
