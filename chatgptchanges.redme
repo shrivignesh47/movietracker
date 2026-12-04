@@ -128,3 +128,4 @@ Movie page and seat finder
 - Sign-in shows a resend action for unconfirmed email addresses and explains verification delivery errors.
 - Signup and resend request the production login URL for email confirmation. The hosted Supabase redirect allow-list includes that exact URL.
 - Scanner capacity: share provider responses, cap concurrent requests per provider, page oldest unchecked alerts, and batch status writes. Telegram delivery uses durable reservations, rate-limit retries, and admin backlog visibility.
+- Add an opt-in Telegram + email switch for new booking alerts. Email goes to the verified account address through a separate Resend queue. Set RESEND_API_KEY and BOOKING_EMAIL_FROM in Supabase Edge Function secrets and verify the sender domain in Resend to enable it.

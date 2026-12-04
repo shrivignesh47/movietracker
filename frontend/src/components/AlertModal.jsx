@@ -132,6 +132,7 @@ export default function AlertModal({
   const [loadingMovieTheaters, setLoadingMovieTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [emailNotifications, setEmailNotifications] = useState(false);
   const [saved, setSaved] = useState(false);
   const [otp, setOtp] = useState(null);
   const [generating, setGenerating] = useState(false);
@@ -162,6 +163,7 @@ export default function AlertModal({
     setSaved(false);
     setOtp(null);
     setSaving(false);
+    setEmailNotifications(false);
     setGenerating(false);
     setCheckingLink(false);
     setQuote(null);
@@ -546,6 +548,7 @@ export default function AlertModal({
       theater_name: theater.trim() || null,
       language: selectedMovieMeta?.language || (sameAsInitial ? initial.language : null) || null,
       target_date: targetDate || null,
+      email_notifications: emailNotifications,
     };
   };
 
@@ -964,7 +967,23 @@ export default function AlertModal({
 
                 {/* Telegram gate */}
                 <div>
-                  {stepLabel(showCity ? 5 : 4, 'Telegram notification')}
+                  {stepLabel(showCity ? 5 : 4, 'Notifications')}
+                  <label className="mb-3 flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                    <span>
+                      <span className="block text-sm font-semibold">Telegram + email</span>
+                      <span className="mt-1 block text-xs text-white/65">
+                        {quote && !quote.email_alerts_available
+                          ? 'Email delivery is currently unavailable. You can still use Telegram.'
+                          : 'Also send the booking alert to your verified account email.'}
+                      </span>
+                    </span>
+                    <span className="shrink-0">
+                      <input type="checkbox" role="switch" aria-label="Telegram and email notifications"
+                        checked={emailNotifications} disabled={!quote?.email_alerts_available || saving}
+                        onChange={(event) => setEmailNotifications(event.target.checked)} className="peer sr-only" />
+                      <span aria-hidden="true" className="relative block h-6 w-11 rounded-full bg-white/20 transition-colors after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-accent-500 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-300 peer-disabled:opacity-40" />
+                    </span>
+                  </label>
                   {connected ? (
                     <div className="flex items-center gap-3 bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
                       <div className="w-9 h-9 rounded-xl bg-green-500/20 text-green-400 flex items-center justify-center shrink-0">

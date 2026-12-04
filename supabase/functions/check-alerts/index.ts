@@ -3,6 +3,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { createProviderCache } from "./workload.ts";
 import { drainTelegramQueue } from "./delivery.ts";
+import { drainBookingEmails } from "./email.ts";
+import { bookingEmailConfig } from "../_shared/booking-email.ts";
 
 const providerCache = createProviderCache();
 
@@ -637,6 +639,11 @@ serve(async (req) => {
     let queuedCount = 0;
     let scanErrors = 0;
     let scanning = true;
+    const emailConfig = bookingEmailConfig();
+    const emailDelivery = scheduled && emailConfig
+      ? drainBookingEmails(supabaseAdmin, emailConfig, startedAt + 51000, () => scanning)
+        .catch((error) => { console.error("Booking email queue failed", error?.code); return 0; })
+      : Promise.resolve(0);
     const delivery = (scheduled
       ? drainTelegramQueue(supabaseAdmin, botToken, startedAt + 51000, () => scanning)
       : Promise.resolve({ notified: 0, throttled: 0 }))
@@ -765,7 +772,7 @@ serve(async (req) => {
           (alert.target_date ? `📅 Show date: ${alert.target_date}\n` : "") +
           `🎟️ Platform: ${platform}\n\n` +
           `👉 Book your seats:\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
-        const { data, error } = await supabaseAdmin.rpc("scanner_enqueue_delivery", {
+        const { data, error } = await supabaseAdmin.rpc("scanner_enqueue_booking", {
           p_alert_id: alert.id, p_platform: platform, p_message: alertMsg,
         });
         if (error) throw error;
@@ -817,7 +824,7 @@ serve(async (req) => {
       }
     } finally {
       scanning = false;
-      await delivery;
+      await Promise.all([delivery, emailDelivery]);
     }
     const deliveryStats = await delivery;
     const currentMetrics = providerCache.metrics();
@@ -827,6 +834,7 @@ serve(async (req) => {
         ok: true,
         checked: checkedCount,
         notified: deliveryStats.notified,
+        emails_accepted: await emailDelivery,
         queued: queuedCount,
         delivery_throttled: deliveryStats.throttled,
         delivery_error: deliveryStats.error,

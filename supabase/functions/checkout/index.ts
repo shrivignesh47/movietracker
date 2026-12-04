@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payuKey, payuMode, payuReady, payuSalt, sha512, siteOrigin } from "../_shared/payu.ts";
 import { createRazorpayOrder, razorpayKeyId, razorpayMode, razorpayReady } from "../_shared/razorpay.ts";
+import { bookingEmailConfig } from "../_shared/booking-email.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -24,7 +25,9 @@ function readAlert(raw: any) {
   if (!alert.movie_title || !alert.city_code ||
       !["district", "bookmyshow"].includes(alert.source || "") ||
       (alert.screening_format && !["2D", "3D"].includes(alert.screening_format))) return null;
-  return alert;
+  if (raw.email_notifications != null && typeof raw.email_notifications !== "boolean") return null;
+  return { ...alert, movie_title: alert.movie_title, screening_format: alert.screening_format,
+    email_notifications: raw.email_notifications === true };
 }
 
 Deno.serve(async (req) => {
@@ -41,6 +44,10 @@ Deno.serve(async (req) => {
     if (!["quote", "pay", "use_slot"].includes(action)) return json({ error: "Invalid action" }, 400);
     const subscription = body.subscription === true && action !== "use_slot";
     const alert = subscription ? null : readAlert(body.alert);
+    const emailAlertsAvailable = Boolean(bookingEmailConfig() && user.email_confirmed_at);
+    if (alert?.email_notifications && !emailAlertsAvailable) {
+      return json({ error: "Booking email is unavailable for this account." }, 409);
+    }
     const title = subscription ? "" : action === "quote" ? String(body.movie_title || "").trim() : alert?.movie_title;
     if (!subscription && (!title || title.length > 256)) {
       return json({ error: "Valid movie and alert details required" }, 400);
@@ -78,7 +85,7 @@ Deno.serve(async (req) => {
     const plan = plans.data.find((p) => p.trackers_used < p.trackers_total);
     if (plan) {
       if (action === "pay") return json({ error: "Your current plan has tracker slots available. Use them before buying another plan." }, 409);
-      return json({ mode: "plan_slot", screening_format_supported: formatSupport, plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
+      return json({ mode: "plan_slot", email_alerts_available: emailAlertsAvailable, screening_format_supported: formatSupport, plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
     }
 
     const config = Object.fromEntries(settings.data.map(({ key, value }) => [key, Number(value)]));
@@ -118,6 +125,7 @@ Deno.serve(async (req) => {
       return json({
         mode: price.data ? "pay_per_alert" : "plan_required",
         screening_format_supported: formatSupport,
+        email_alerts_available: emailAlertsAvailable,
         movie_title: price.data?.movie_title,
         amount_paise: finalAmount, discount_paise: discount,
         plan_price_paise: finalAmount, plan_trackers: trackers, plan_days: days,
