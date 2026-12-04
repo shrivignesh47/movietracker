@@ -1,7 +1,7 @@
 import SitePresence from './SitePresence';
 import { AnnouncementBar } from './SitePromotions';
 import { useState, useEffect } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Menu, X, Bell, Film, Ticket, LogOut, Send, User } from 'lucide-react';
 import { auth, supabase } from '../api';
 import { motion } from 'framer-motion';
@@ -38,14 +38,9 @@ export default function Layout() {
       {/* ============ DESKTOP NAV ============ */}
       <nav className="fixed top-0 left-0 right-0 z-50 bg-dark-980/85 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 cursor-pointer shrink-0" onClick={() => navigate('/')}>
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-accent-500 to-cinema-600 flex items-center justify-center font-bold text-lg shadow-neon">
-              <Ticket size={20} />
-            </div>
-            <span className="font-bold text-lg tracking-tight font-display hidden sm:inline">
-              Movie<span className="text-accent-400">Tracker</span>
-            </span>
-          </div>
+          <Link to="/" className="shrink-0 rounded focus-visible:outline focus-visible:outline-accent-300">
+            <MovieTrackerLogo className="h-11 w-auto" />
+          </Link>
 
           <div className="hidden md:flex items-center gap-1.5">
             <NavLink to="/" label="Tracker" icon={<Film size={17} />} active={isHome || location.pathname.startsWith('/movies')} />
@@ -98,14 +93,9 @@ export default function Layout() {
           >
             <Menu size={20} />
           </button>
-          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => navigate('/')}>
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-accent-500 to-cinema-600 flex items-center justify-center shadow-neon">
-              <Ticket size={17} />
-            </div>
-            <span className="font-bold text-lg tracking-tight font-display">
-              Movie<span className="text-accent-400">Tracker</span>
-            </span>
-          </div>
+          <Link to="/" className="rounded focus-visible:outline focus-visible:outline-accent-300">
+            <MovieTrackerLogo className="h-10 w-auto" />
+          </Link>
           <button
             onClick={() => navigate(user ? '/alerts' : '/login')}
             className="text-xs font-bold bg-gradient-to-r from-accent-500 to-cinema-600 text-white px-4 py-2.5 rounded-xl shadow-neon active:scale-95"
@@ -165,12 +155,9 @@ export default function Layout() {
       <footer className="border-t border-white/10 mt-8">
         <div className="max-w-7xl mx-auto px-4 py-10 grid grid-cols-1 md:grid-cols-3 gap-8">
           <div>
-            <div className="flex items-center gap-2.5 mb-3">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-accent-500 to-cinema-600 flex items-center justify-center shadow-neon">
-                <Ticket size={17} />
-              </div>
-              <span className="font-bold text-lg font-display">Movie<span className="text-accent-400">Tracker</span></span>
-            </div>
+            <Link to="/" className="mb-4 inline-block rounded focus-visible:outline focus-visible:outline-accent-300">
+              <MovieTrackerLogo className="h-14 w-auto" />
+            </Link>
             <img src="/webuild.logo.png" alt="Webuild IN" width="640" height="213"
               className="mb-3 h-auto w-44" loading="lazy" decoding="async" />
             <p className="text-white/40 text-sm leading-relaxed">
@@ -210,6 +197,10 @@ export default function Layout() {
       </footer>
     </div>
   );
+}
+
+function MovieTrackerLogo({ className }) {
+  return <img src="/movietracker-logo.png" alt="MovieTracker" className={className} decoding="async" />;
 }
 
 function NavLink({ to, label, icon, active }) {

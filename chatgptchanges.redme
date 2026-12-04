@@ -86,3 +86,6 @@ Individual delivery evidence
 - Delivery reports fall back to a scoped Superadmin tracker-history export when the evidence RPC is missing. This export explicitly labels all tracker rows as unverified.
 - Preserved legacy scanner notification timestamps in individual reports and tracker lists under a separate label. Verified the report against the live tracker record.
 - Telegram status distinguishes watching, triggered, paused, and expired alerts. Browser alert lists refresh while visible.
+
+MovieTracker branding
+- Updated the website header and footer with the transparent MovieTracker logo and a light wordmark for the dark theme.
