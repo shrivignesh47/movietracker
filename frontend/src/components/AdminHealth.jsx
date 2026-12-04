@@ -46,7 +46,7 @@ export default function AdminHealth({ refreshMs = 30000, refreshKey = 0 } = {}) 
   if (failed) return <p role="alert" className="text-sm text-amber-400">Telegram and scanner health are unavailable.</p>;
   if (!health) return <p role="status" className="text-sm text-white/50">Checking Telegram and scanner health…</p>;
 
-  const { scanner, telegram } = health;
+  const { scanner, telegram, delivery_queue: deliveryQueue } = health;
   const scannerRunning = scanner?.locked_at && Date.now() - Date.parse(scanner.locked_at) < 300_000;
   const scannerOverdue = scanner?.last_run_at && Date.now() - Date.parse(scanner.last_run_at) > 300_000;
   const last = samples.at(-1);
@@ -73,6 +73,9 @@ export default function AdminHealth({ refreshMs = 30000, refreshKey = 0 } = {}) 
         {telegram.username && <p className="break-all text-xs text-white/60">@{telegram.username}</p>}
         <p className="text-xs text-white/70">Webhook {telegram.webhook.toLowerCase()} · {telegram.linked_accounts} linked accounts</p>
         {telegram.pending_updates != null && <p className="text-xs text-white/60">{telegram.pending_updates} pending updates</p>}
+        {deliveryQueue && <p className="text-xs text-white/70">{deliveryQueue.queued} alerts queued for delivery</p>}
+        {deliveryQueue?.oldest_at && <p className="text-xs text-white/60">Oldest queued {adminDate(deliveryQueue.oldest_at)} IST</p>}
+        {deliveryQueue?.retry_at && <p className="text-xs text-amber-300">Telegram rate limit until {adminDate(deliveryQueue.retry_at)} IST</p>}
         {telegram.last_webhook_error_at && <p className="text-xs text-amber-300">Last webhook error {adminDate(telegram.last_webhook_error_at)} IST</p>}
       </HealthCard>
       <HealthCard icon={Radio} title="Alert scanner"

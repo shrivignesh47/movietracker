@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { createProviderCache } from "./workload.ts";
+import { drainTelegramQueue } from "./delivery.ts";
+
+const providerCache = createProviderCache();
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
@@ -49,15 +54,13 @@ type BmsRegion = { code: string; slug: string; name: string; lat: string; lng: s
 let bmsRegionCache: { regions: BmsRegion[]; at: number } | null = null;
 const BMS_REGION_TTL = 6 * 60 * 60 * 1000; // 6h
 
-async function fetchBmsRegions(): Promise<BmsRegion[] | null> {
+async function fetchBmsRegions(deadline: AbortSignal): Promise<BmsRegion[] | null> {
   if (bmsRegionCache && Date.now() - bmsRegionCache.at < BMS_REGION_TTL) return bmsRegionCache.regions;
   try {
-    const res = await fetch("https://in.bookmyshow.com/api/explore/v1/discover/regions", {
-      headers: bmsHeaders("application/json"),
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) return null;
-    const json = await res.json().catch(() => null);
+    const { data: json } = await providerCache.read(
+      "https://in.bookmyshow.com/api/explore/v1/discover/regions",
+      bmsHeaders("application/json"), (response) => response.json(), deadline,
+    );
     const bms = json?.BookMyShow ?? json;
     const list = [...(bms?.TopCities ?? []), ...(bms?.OtherCities ?? [])];
     const regions: BmsRegion[] = list
@@ -184,7 +187,7 @@ function extractInitialState(html: string): any | null {
   }
 }
 
-async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string) {
+async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string, deadline: AbortSignal) {
   const url = new URL(`https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`);
   const variantLanguage = et === "ET00526306" ? "english" : et === "ET00526312" ? "tamil" : "";
   if (movieSlug === "avengers-doomsday" && variantLanguage) {
@@ -192,16 +195,11 @@ async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, d
     url.searchParams.set("language", variantLanguage);
     url.searchParams.set("refEventCode", "ET00439706");
   }
-  try {
-    const res = await fetch(url, {
-      headers: bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-      signal: AbortSignal.timeout(25000),
-    });
-    const body = res.status === 200 ? await res.text() : "";
-    return { status: res.status, body, state: body ? extractInitialState(body) : null, url: url.href };
-  } catch {
-    return { status: 0, body: "", state: null, url: url.href };
-  }
+  const { status, data } = await providerCache.read(
+    url.href, bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+    async (response) => bmsDynamicData(extractInitialState(await response.text())), deadline,
+  );
+  return { status, data, url: url.href };
 }
 
 function bmsDynamicData(state: any): any | null {
@@ -278,7 +276,7 @@ function bmsVenuesOf(data: any, language?: string | null, screeningFormat?: stri
 }
 
 /** Resolve ET + slug + poster from the city listing (by ET or by title). */
-async function bmsResolveMovie(region: BmsRegion, et: string | null, title: string | null) {
+async function bmsResolveMovie(region: BmsRegion, et: string | null, title: string | null, deadline: AbortSignal) {
   const urls = [
     `https://in.bookmyshow.com/api/explore/v1/discover/movies?city=${encodeURIComponent(region.slug)}&region=${encodeURIComponent(region.code)}`,
     `https://in.bookmyshow.com/api/explore/v1/discover/home/${encodeURIComponent(region.slug)}?region=${encodeURIComponent(region.code)}&embedded=true&lat=${region.lat}&lon=${region.lng}`,
@@ -287,9 +285,9 @@ async function bmsResolveMovie(region: BmsRegion, et: string | null, title: stri
   const wantTitle = title ? bmsNorm(title) : null;
   for (const url of urls) {
     try {
-      const res = await fetch(url, { headers: bmsHeaders("application/json"), signal: AbortSignal.timeout(20000) });
-      if (!res.ok) continue;
-      const json = await res.json().catch(() => null);
+      const { data: json } = await providerCache.read(
+        url, bmsHeaders("application/json"), (response) => response.json(), deadline,
+      );
       for (const listing of json?.listings ?? []) {
         for (const card of listing?.cards ?? []) {
           const m = String(card?.ctaUrl ?? "").match(/\/movies\/([^/]+)\/([^/]+)\/(ET\d+)/);
@@ -329,7 +327,7 @@ const decodeEntities = (s: string) =>
     .replace(/&quot;|&#34;/gi, '"')
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)));
 
-async function districtResolveMovie(cityCode: string, title: string): Promise<string | null> {
+async function districtResolveMovie(cityCode: string, title: string, deadline: AbortSignal): Promise<string | null> {
   const norm = (s: string) => String(s).toLowerCase().replace(/&[a-z]+;/gi, " ").replace(/[^a-z0-9]+/g, " ").trim();
   const want = norm(title);
   if (!want || !cityCode) return null;
@@ -339,19 +337,15 @@ async function districtResolveMovie(cityCode: string, title: string): Promise<st
 
   let id: string | null = null;
   try {
-    const res = await fetch(`https://www.district.in/movies?city=${encodeURIComponent(cityCode)}`, {
-      headers: {
-        accept: "text/html,application/xhtml+xml",
+    const { data: html } = await providerCache.read(`https://www.district.in/movies?city=${encodeURIComponent(cityCode)}`, {
+      accept: "text/html,application/xhtml+xml",
         "accept-language": "en-IN,en;q=0.9",
         "user-agent": UA,
         "x-app-type": "ed_mweb",
         "x-guest-token": guestToken(),
         "x-request-id": crypto.randomUUID(),
-      },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (res.ok) {
-      const html = await res.text();
+    }, (response) => response.text(), deadline);
+    if (html) {
       const cand = new Map<string, string>(); // MV id → normalized title
       let m: RegExpExecArray | null;
 
@@ -401,7 +395,10 @@ async function districtResolveMovie(cityCode: string, title: string): Promise<st
   } catch {
     /* network/parse failure → no id, retried after the TTL */
   }
-  districtResolveCache.set(key, { id, at: Date.now() });
+  if (id && !deadline.aborted) {
+    if (districtResolveCache.size >= 512) districtResolveCache.clear();
+    districtResolveCache.set(key, { id, at: Date.now() });
+  }
   return id;
 }
 
@@ -410,8 +407,8 @@ async function districtResolveMovie(cityCode: string, title: string): Promise<st
  * Walks every date chip BMS offers (today + next days) because advance
  * bookings can open for a future date while today has no shows yet.
  */
-async function checkBookMyShow(alert: any) {
-  const regions = await fetchBmsRegions();
+async function checkBookMyShow(alert: any, deadline: AbortSignal) {
+  const regions = await fetchBmsRegions(deadline);
   if (!regions) return { open: false, note: "bms regions unavailable" };
 
   const region = resolveBmsRegion(regions, String(alert.city_code ?? ""));
@@ -423,7 +420,7 @@ async function checkBookMyShow(alert: any) {
   const neededResolve = !et || !slug;
 
   if (neededResolve) {
-    const found = await bmsResolveMovie(region, et || null, alert.movie_title);
+    const found = await bmsResolveMovie(region, et || null, alert.movie_title, deadline);
     if (!found) return { open: false, note: "movie not found in BMS listing" };
     et = found.et;
     slug = found.slug;
@@ -445,8 +442,8 @@ async function checkBookMyShow(alert: any) {
       { id: "ET00526312", language: "Tamil" },
     ].filter((variant) => !language || variant.language.toLowerCase() === language.toLowerCase());
     const matches = await Promise.all(variants.map(async (variant) => {
-      const page = await bmsFetchPage(region.slug, slug, variant.id, advanceDate);
-      const venue = bmsVenuesOf(bmsDynamicData(page.state), variant.language)
+      const page = await bmsFetchPage(region.slug, slug, variant.id, advanceDate, deadline);
+      const venue = bmsVenuesOf(page.data, variant.language)
         .find(({ name, sessions }) => sessions > 0 && (!target || theaterMatches(name, target)));
       return venue && { open: true, theaterName: venue.name, bookableUrl: page.url };
     }));
@@ -454,10 +451,9 @@ async function checkBookMyShow(alert: any) {
     if (match) return match;
   }
 
-  const first = await bmsFetchPage(region.slug, slug, et, targetDate ?? todayCode);
-  if (first.status === 404 || !first.state) return { open: false, note: "bms page not found" };
-  const firstData = bmsDynamicData(first.state);
-  if (!firstData) return { open: false, note: "no showtimes payload" };
+  const first = await bmsFetchPage(region.slug, slug, et, targetDate ?? todayCode, deadline);
+  const firstData = first.data;
+  if (!firstData) return { open: false, note: first.status === 404 ? "bms page not found" : "BookMyShow temporarily unavailable" };
 
   const chips = bmsChipsOf(firstData);
   // A chosen show date narrows the check to that date; otherwise walk every
@@ -473,9 +469,8 @@ async function checkBookMyShow(alert: any) {
   for (const dateCode of dates) {
     let data = firstData;
     if (dateCode !== (targetDate ?? todayCode)) {
-      const page = await bmsFetchPage(region.slug, slug, et, dateCode);
-      if (page.status === 404 || !page.state) continue;
-      data = bmsDynamicData(page.state);
+      const page = await bmsFetchPage(region.slug, slug, et, dateCode, deadline);
+      data = page.data;
       if (!data) continue;
     }
     const venues = bmsVenuesOf(data, language, alert.screening_format).filter((v) => v.sessions > 0);
@@ -495,7 +490,7 @@ async function checkBookMyShow(alert: any) {
 // ---------------------------------------------------------------------------
 // District booking-open check
 // ---------------------------------------------------------------------------
-async function checkDistrict(alert: any) {
+async function checkDistrict(alert: any, deadline: AbortSignal) {
   try {
     const contentId = String(alert.source_movie_id ?? "").replace(/^MV/i, "");
     if (!contentId) return { open: false, note: "no district movie id" };
@@ -518,22 +513,15 @@ async function checkDistrict(alert: any) {
       cinemaOrderLogic: "3",
     });
 
-    const res = await fetch(`https://www.district.in/gw/consumer/movies/v5/movie?${q}`, {
-      headers: {
+    const { status, data } = await providerCache.read(`https://www.district.in/gw/consumer/movies/v5/movie?${q}`, {
         accept: "*/*",
         api_source: "district",
         "x-app-type": "ed_mweb",
         "x-guest-token": guestToken(),
         "user-agent": UA,
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (res.status === 204 || res.status === 400 || !res.ok) {
-      return { open: false, note: `district http ${res.status}` };
-    }
-
-    const data = await res.json().catch(() => null);
+    }, (response) => response.json(), deadline);
+    if (status === 400 || status === 204) return { open: false, note: "nothing on District for this city" };
+    if (status !== 200 || !data) return { open: false, note: "District temporarily unavailable" };
     // Reached only on a 200 — District answers 204/400 for a bad content_id,
     // so `idOk` tells the caller the MV id was accepted and may be persisted.
     const idOk = true;
@@ -562,7 +550,7 @@ async function checkDistrict(alert: any) {
 
     for (const c of cinemas) {
       const name = String(c?.cinemaInfo?.name || "Unknown theatre");
-      const sessions = (Array.isArray(c?.sessions) ? c.sessions : []).filter((s: any) => {
+      const hasSession = (Array.isArray(c?.sessions) ? c.sessions : []).some((s: any) => {
         if (!matchesScreeningFormat(s?.scrnFmt, alert.screening_format)) return false;
         if (!language) return true;
         const key = String(s?.mcd ?? "").toLowerCase();
@@ -571,7 +559,7 @@ async function checkDistrict(alert: any) {
         if (!title) return true;
         return title === language;
       });
-      if (!sessions.length) continue;
+      if (!hasSession) continue;
       if (!firstVenueName) firstVenueName = name;
       if (!target || theaterMatches(name, target)) {
         return {
@@ -585,25 +573,6 @@ async function checkDistrict(alert: any) {
     return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet", idOk };
   } catch {
     return { open: false, note: "district check failed" };
-  }
-}
-
-async function sendTelegramAlert(botToken: string, chatId: number | string, text: string, evidenceId: string) {
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        disable_web_page_preview: false,
-        reply_markup: { inline_keyboard: [[{ text: "Confirm received", callback_data: `receipt:${evidenceId}` }]] },
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    return await res.json();
-  } catch {
-    return null;
   }
 }
 
@@ -621,16 +590,17 @@ serve(async (req) => {
     // Access: cron scheduler (x-cron-secret) or a signed-in user JWT.
     const cronSecret = Deno.env.get("CRON_SECRET");
     const cronHeader = req.headers.get("x-cron-secret");
-    let authorized = !!cronSecret && cronHeader === cronSecret;
-    if (!authorized) {
+    const scheduled = !!cronSecret && cronHeader === cronSecret;
+    let manualUserId: string | null = null;
+    if (!scheduled) {
       const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
       if (token) {
         const probe = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
         const { data } = await probe.auth.getUser(token);
-        authorized = !!data?.user;
+        manualUserId = data?.user?.id ?? null;
       }
     }
-    if (!authorized) {
+    if (!scheduled && !manualUserId) {
       return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -650,7 +620,8 @@ serve(async (req) => {
     // so a crashed run can never wedge the scheduler.
     lockOwner = crypto.randomUUID();
     startedAt = Date.now();
-    const { data: gotLock } = await supabaseAdmin.rpc("scanner_try_lock", { p_owner: lockOwner });
+    const { data: gotLock, error: lockError } = await supabaseAdmin.rpc("scanner_try_lock", { p_owner: lockOwner });
+    if (lockError) throw lockError;
     if (!gotLock) {
       return new Response(
         JSON.stringify({ ok: true, skipped: "previous check-alerts run still active" }),
@@ -658,54 +629,29 @@ serve(async (req) => {
       );
     }
 
-    // All active alerts + profile chat id (telegram_links has no direct FK
-    // from alerts, so it is looked up per user below).
-    const { data: activeAlerts, error } = await supabaseAdmin
-      .from("alerts")
-      .select("*, profile:profiles(telegram_chat_id, telegram_username)")
-      .eq("is_active", true).or(`tracking_expires_at.is.null,tracking_expires_at.gt.${new Date().toISOString()}`);
-
-    if (error) throw error;
-
-    let checkedCount = 0;
-    let notifiedCount = 0;
+    const scanStarted = new Date(Date.now() - (scheduled ? 0 : 60000)).toISOString();
+    const deadline = AbortSignal.timeout(scheduled ? 39000 : 6000);
+    const metricsBefore = providerCache.metrics();
     const results: any[] = [];
-    const alertsList = activeAlerts || [];
+    let checkedCount = 0;
+    let queuedCount = 0;
+    let scanErrors = 0;
+    let scanning = true;
+    const delivery = (scheduled
+      ? drainTelegramQueue(supabaseAdmin, botToken, startedAt + 51000, () => scanning)
+      : Promise.resolve({ notified: 0, throttled: 0 }))
+      .then((stats) => ({ ...stats, error: false }))
+      .catch((error) => {
+        console.error("Telegram queue could not be drained", error?.code);
+        return { notified: 0, throttled: 0, error: true };
+      });
 
-    // Each alert is an independent HTTP walk of both platforms, so they run
-    // in a small worker pool instead of strictly one after another — with a
-    // growing user base a serial loop no longer fit inside the 1-minute cron
-    // window (and could not be sped up by adding more app servers either).
-    const CONCURRENCY = 6;
+    const checks: { id: number; note: string | null }[] = [];
     const processAlert = async (alert: any) => {
-      checkedCount++;
-
-      // Delivery only while the account is STILL linked. telegram_links (or
-      // the profile) is the authority: /disconnect clears the link, the
-      // profile and the alert's own chat id, so a chat id left behind on an
-      // old alert row must never keep sending messages.
-      let chatId: number | string | null = null;
-      if (alert.user_id) {
-        const { data: link } = await supabaseAdmin
-          .from("telegram_links")
-          .select("telegram_chat_id")
-          .eq("user_id", alert.user_id)
-          .maybeSingle();
-        chatId = link?.telegram_chat_id ?? null;
-      }
-      if (!chatId) chatId = (alert.profile as any)?.telegram_chat_id ?? null;
-      if (!chatId && alert.telegram_chat_id) {
-        // No live link anymore — drop the stale id so it can't be reused.
-        await supabaseAdmin
-          .from("alerts")
-          .update({ telegram_chat_id: null })
-          .eq("id", alert.id);
-      }
-
       const primaryIsDistrict = alert.source === "district";
       const primaryStatus: any = primaryIsDistrict
-        ? await checkDistrict(alert)
-        : await checkBookMyShow(alert);
+        ? await checkDistrict(alert, deadline)
+        : await checkBookMyShow(alert, deadline);
       let bookingStatus = primaryStatus;
       let platform = primaryIsDistrict ? "District" : "BookMyShow";
       let altStatus: any = null;
@@ -724,6 +670,8 @@ serve(async (req) => {
           .eq("id", alert.id);
       }
 
+      if (deadline.aborted && !bookingStatus.open) return;
+
       // EVERY alert watches both platforms — bookings sometimes open on the
       // other one first, so the other side is always checked before giving up.
       // Only the primary platform's id is guaranteed to be stored; the other
@@ -737,11 +685,11 @@ serve(async (req) => {
           // stored alt id must be a District MV id — anything else (missing,
           // or an ET from an older save) gets resolved from the listing.
           if (!/^MV\d+$/i.test(altId) && !/^\d+$/.test(altId)) {
-            altId = (await districtResolveMovie(String(alert.city_code ?? ""), alert.movie_title)) ?? "";
+            altId = (await districtResolveMovie(String(alert.city_code ?? ""), alert.movie_title, deadline)) ?? "";
           }
           if (altId) {
             altAlert.source_movie_id = /^MV/i.test(altId) ? altId : `MV${altId}`;
-            altStatus = await checkDistrict(altAlert);
+            altStatus = await checkDistrict(altAlert, deadline);
             // Persist only when District actually accepted the id (a 200),
             // mirroring the BMS write-back — a rejected id never sticks.
             if (
@@ -768,7 +716,7 @@ serve(async (req) => {
           // page loads with them.
           altAlert.source_movie_id = /^ET\d+$/i.test(altId) ? altId.toUpperCase() : null;
           altAlert.slug = String(alert.alt_slug ?? "").trim() || null;
-          altStatus = await checkBookMyShow(altAlert);
+          altStatus = await checkBookMyShow(altAlert, deadline);
           if (altStatus.resolvedEt && altStatus.resolvedSlug) {
             const patch: Record<string, string> = {};
             if (String(alert.alt_source_movie_id ?? "") !== altStatus.resolvedEt) {
@@ -804,83 +752,32 @@ serve(async (req) => {
           ? `${primaryLabel}: ${plainNote(primaryStatus, "checking")} · ${altLabel}: ${plainNote(altStatus, "checking")}`
           : (bookingStatus.note ? plainNote(bookingStatus, "checking") : null);
 
-      const nowIso = new Date().toISOString();
+      if (deadline.aborted && !bookingStatus.open) return;
 
       if (bookingStatus.open) {
-        // One notification per alert (booking-open is a one-shot event).
-        if (alert.status !== "triggered") {
-          const { data: evidenceId, error: reservationError } = await supabaseAdmin.rpc("reserve_alert_delivery", {
-            p_alert_id: alert.id, p_chat_id: chatId || null, p_platform: platform,
-          });
-          if (reservationError) throw reservationError;
-          if (!evidenceId) {
-            results.push({ id: alert.id, movie: alert.movie_title, status: "delivery_already_reserved_or_inactive" });
-            return;
-          }
-
-          let delivery = !botToken ? "not_configured" : chatId ? "uncertain" : "not_linked";
-          let messageId: number | null = null;
-          let sentAt: string | null = null;
-          let telegramErrorCode: number | null = null;
-          if (botToken && chatId) {
-            const theaterDisplay = bookingStatus.theaterName || alert.theater_name || "All Theaters";
-            const alertMsg =
-              `🚨 TICKETS OPEN NOW! 🚨\n\n` +
-              `🎬 ${alert.movie_title}\n` +
-              `🎭 Theater: ${theaterDisplay}\n` +
-              `📍 City: ${alert.city_name || alert.city_code}\n` +
-              (alert.language ? `🗣️ Language: ${alert.language}\n` : "") +
-              (alert.target_date ? `📅 Show date: ${alert.target_date}\n` : "") +
-              `🎟️ Platform: ${platform}\n\n` +
-              `👉 Book your seats:\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
-
-            const sent = await sendTelegramAlert(botToken, chatId, alertMsg, evidenceId);
-            const message = sent?.result;
-            if (sent?.ok === true && Number(message?.chat?.id) === Number(chatId) &&
-                Number.isSafeInteger(message?.message_id) && message.message_id > 0 &&
-                Number.isSafeInteger(message?.date) && message.date > 0) {
-              delivery = "sent";
-              messageId = message.message_id;
-              sentAt = new Date(message.date * 1000).toISOString();
-            } else if (sent?.ok === false && Number.isInteger(sent.error_code)) {
-              delivery = "failed";
-              telegramErrorCode = sent.error_code;
-            }
-          }
-
-          const { error: receiptError } = await supabaseAdmin.rpc("finish_alert_delivery", {
-            p_id: evidenceId, p_outcome: delivery, p_message_id: messageId,
-            p_sent_at: sentAt, p_error_code: telegramErrorCode,
-          });
-          if (receiptError) throw receiptError;
-          if (delivery === "sent") notifiedCount++;
-
-          results.push({
-            id: alert.id,
-            movie: alert.movie_title,
-            theater: alert.theater_name || null,
-            status: "triggered",
-            notified: delivery === "sent",
-          });
-        } else {
-          await supabaseAdmin.from("alerts").update({ last_checked_at: nowIso, last_check_note: null }).eq("id", alert.id);
-          results.push({ id: alert.id, movie: alert.movie_title, status: "already_triggered" });
-        }
+        const theaterDisplay = bookingStatus.theaterName || alert.theater_name || "All Theaters";
+        const alertMsg =
+          `🚨 TICKETS OPEN NOW! 🚨\n\n` +
+          `🎬 ${alert.movie_title}\n` +
+          `🎭 Theater: ${theaterDisplay}\n` +
+          `📍 City: ${alert.city_name || alert.city_code}\n` +
+          (alert.language ? `🗣️ Language: ${alert.language}\n` : "") +
+          (alert.target_date ? `📅 Show date: ${alert.target_date}\n` : "") +
+          `🎟️ Platform: ${platform}\n\n` +
+          `👉 Book your seats:\n${bookingStatus.bookableUrl || "Check platform app/website"}`;
+        const { data, error } = await supabaseAdmin.rpc("scanner_enqueue_delivery", {
+          p_alert_id: alert.id, p_platform: platform, p_message: alertMsg,
+        });
+        if (error) throw error;
+        checkedCount++;
+        if (data) queuedCount++;
         return;
       }
 
-      // Not open yet: keep watching, remember when we last checked and why
-      // it's still waiting (surfaced on the Alerts page). Triggered alerts are
-      // one-shot — they never go back to "waiting", so they carry no note.
-      await supabaseAdmin
-        .from("alerts")
-        .update({
-          last_checked_at: nowIso,
-          last_check_note: alert.status === "triggered" ? null : waitingNote,
-        })
-        .eq("id", alert.id);
+      checks.push({ id: alert.id, note: waitingNote });
+      checkedCount++;
 
-      results.push({
+      if (results.length < 50) results.push({
         id: alert.id,
         movie: alert.movie_title,
         theater: alert.theater_name || null,
@@ -889,24 +786,54 @@ serve(async (req) => {
       });
     };
 
-    let cursor = 0;
-    const workers = Array.from(
-      { length: Math.max(1, Math.min(CONCURRENCY, alertsList.length)) },
-      async () => {
-        while (cursor < alertsList.length) {
-          const alert = alertsList[cursor++];
-          // One bad alert must never abort the whole run.
-          await processAlert(alert).catch((e) => console.error("alert check failed", alert?.id, e));
+    try {
+      while (!deadline.aborted) {
+        const { data: batch, error } = await supabaseAdmin.rpc("scanner_due_alerts", {
+          p_before: scanStarted, p_limit: scheduled ? 250 : 8, p_user_id: manualUserId,
+        });
+        if (error) throw error;
+        if (!batch?.length) break;
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(8, batch.length) }, async () => {
+          while (!deadline.aborted && cursor < batch.length) {
+            const alert = batch[cursor++];
+            try {
+              await processAlert(alert);
+            } catch (error: any) {
+              scanErrors++;
+              console.error("Alert scan failed", alert.id, error?.code);
+              // Move this row behind unprocessed alerts even when a check fails.
+              checks.push({ id: alert.id, note: "Temporary scanner error. Will retry." });
+            }
+          }
+        });
+        await Promise.all(workers);
+        if (checks.length) {
+          const { error: markError } = await supabaseAdmin.rpc("scanner_mark_checked", { p_checks: checks });
+          if (markError) throw markError;
+          checks.length = 0;
         }
+        if (!scheduled || batch.length < 250) break;
       }
-    );
-    await Promise.all(workers);
+    } finally {
+      scanning = false;
+      await delivery;
+    }
+    const deliveryStats = await delivery;
+    const currentMetrics = providerCache.metrics();
 
     return new Response(
       JSON.stringify({
         ok: true,
         checked: checkedCount,
-        notified: notifiedCount,
+        notified: deliveryStats.notified,
+        queued: queuedCount,
+        delivery_throttled: deliveryStats.throttled,
+        delivery_error: deliveryStats.error,
+        scan_errors: scanErrors,
+        scan_budget_exhausted: deadline.aborted,
+        provider_requests: currentMetrics.provider_requests - metricsBefore.provider_requests,
+        cache_hits: currentMetrics.cache_hits - metricsBefore.cache_hits,
         tookMs: Date.now() - startedAt,
         results,
       }),

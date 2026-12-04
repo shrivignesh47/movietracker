@@ -48,16 +48,18 @@ Deno.serve(async (req) => {
 
     if (view === "health") {
       const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
-      const [scanner, links, bot, webhook] = await Promise.all([
+      const [scanner, links, bot, webhook, deliveryQueue] = await Promise.all([
         db.from("scanner_state").select("last_run_at,last_run_ms,locked_at").eq("id", 1).maybeSingle(),
         db.from("telegram_links").select("id", { count: "exact", head: true }).not("telegram_chat_id", "is", null),
         botToken ? telegramProbe(botToken, "getMe") : null,
         botToken ? telegramProbe(botToken, "getWebhookInfo") : null,
+        db.rpc("scanner_queue_health"),
       ]);
       if (scanner.error || links.error) throw scanner.error || links.error;
 
       return json({
         scanner: scanner.data,
+        delivery_queue: deliveryQueue.error ? null : deliveryQueue.data,
         server_ms: Math.round(performance.now() - startedAt),
         telegram: {
           status: !botToken ? "Not configured" : bot ? "Reachable" : "Unavailable",

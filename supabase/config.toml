@@ -13,6 +13,9 @@ port = 54323
 [functions.checkout]
 verify_jwt = false
 
+[functions.check-alerts]
+verify_jwt = false
+
 [functions.payu-return]
 verify_jwt = false
 

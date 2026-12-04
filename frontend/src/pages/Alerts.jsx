@@ -90,8 +90,9 @@ export default function AlertsPage() {
     setCheckingNow(true);
     try {
       const res = await alerts.check();
-      const notified = res?.data?.notified || 0;
-      toast.success(`Check complete! ${notified} notification(s) sent.`);
+      if (res?.data?.skipped) toast('The scanner is already running.');
+      else if (res?.data?.queued) toast.success('Booking opened. Telegram delivery is queued.');
+      else toast.success('Alerts refreshed.');
       const updated = await alerts.list();
       setAlertList(updated.data || []);
     } catch (err) {
