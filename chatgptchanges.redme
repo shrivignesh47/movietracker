@@ -92,3 +92,5 @@ MovieTracker branding
 
 Razorpay checkout
 - Added order creation, Standard Checkout and captured payment verification for alerts and plans. Hosted Razorpay checkout requires a live key.
+
+- Open My Plan checkout in a responsive dialog, align plan cards, and hand off to the Razorpay modal.
