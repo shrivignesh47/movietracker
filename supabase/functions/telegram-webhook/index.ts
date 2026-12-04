@@ -396,7 +396,7 @@ serve(async (req) => {
           const state = trackerState(a);
           const status = { triggered: "🚨 Triggered", expired: "Expired", paused: "⏸️ Paused", watching: "🟢 Watching" }[state];
           msgText += `#${a.id} ${a.movie_title}\n`;
-          msgText += `   📍 City: ${a.city_name || a.city_code} | Platform: ${a.source}\n`;
+          msgText += `   📍 City: ${a.city_name || a.city_code} | Checks: BookMyShow + District\n`;
           if (a.theater_name) msgText += `   🎭 Theater: ${a.theater_name}\n`;
           msgText += `   ⚡ Status: ${status}\n`;
           if (state === "triggered" && a.last_notified_at) {

@@ -6,6 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/local-seatfinder': {
+        target: 'http://127.0.0.1:5176',
+        rewrite: (path) => path.replace('/local-seatfinder', '/seat-layout'),
+      },
       '/api': {
         target: 'https://nnctxsaqjrmpxswhxxbn.supabase.co/functions/v1',
         changeOrigin: true,

@@ -6,6 +6,7 @@ import CitySearch from './CitySearch';
 
 const cityKey = 'movietracker:browse-city';
 const defaultCity = { code: 'coimbatore', name: 'Coimbatore' };
+export const getBrowseCity = () => savedCity() || defaultCity;
 const nearbyCities = [
   ['coimbatore', 'Coimbatore', 11.02, 76.96],
   ['chennai', 'Chennai', 13.08, 80.27],
@@ -63,7 +64,7 @@ function moviePath(cityCode, movie) {
 
 export default function TrackerSection() {
   const navigate = useNavigate();
-  const [city, setCity] = useState(() => savedCity() || defaultCity);
+  const [city, setCity] = useState(getBrowseCity);
   const [cityOpen, setCityOpen] = useState(false);
   const [locationStatus, setLocationStatus] = useState('');
   const detection = useRef(0);

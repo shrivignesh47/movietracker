@@ -157,6 +157,14 @@ function sessionsOf(cinema: any, langMap?: Map<string, string>) {
         total: typeof s?.total === "number" ? s.total : null,
         color: s?.statusColor ?? null,
         mcd,
+        districtContext: {
+          cinemaId: cinema?.id ?? null,
+          providerId: s?.providerId ?? cinema?.providerId ?? cinema?.cinemaInfo?.providerId ?? null,
+          moviecode: s?.moviecode ?? s?.movieCode ?? null,
+          movieFormatCode: s?.movieFormatCode ?? s?.mfc ?? null,
+          screenFormat: s?.scrnFmt ?? null,
+          freeSeating: typeof s?.freeSeating === "boolean" ? s.freeSeating : null,
+        },
         tiers: tiersOf(s),
       };
     })
@@ -591,7 +599,13 @@ function extractInitialState(html: string): any | null {
 }
 
 async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string) {
-  const url = `https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`;
+  const url = new URL(`https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`);
+  const variantLanguage = { ET00526306: "english", ET00526312: "tamil" }[et as "ET00526306" | "ET00526312"];
+  if (movieSlug === "avengers-doomsday" && variantLanguage) {
+    url.searchParams.set("etCodes", et);
+    url.searchParams.set("language", variantLanguage);
+    url.searchParams.set("refEventCode", "ET00439706");
+  }
   try {
     const res = await fetch(url, {
       headers: bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
@@ -735,6 +749,10 @@ function bmsTheatersOf(data: any, language: string | null) {
           const format = bits.slice(1).join(" • ") || null;
           const audi = segs[1] || ad.attributes || s.screenAttr || null;
           const { price, tiers, soldOut } = bmsSeatInfo(widgets);
+          const availability = ({ "0": "sold_out", "1": "almost_full", "2": "filling_fast", "3": "available" } as Record<string, string>)[String(ad.availStatus)];
+          const available = [ad.availableSeats, ad.sAvail].find((value) => Number.isInteger(value) && value >= 0) ?? null;
+          const total = [ad.totalSeats, ad.sTotal].find((value) => Number.isInteger(value) && value > 0) ?? null;
+          const count = total !== null && available !== null && available > total ? null : available;
           sessions.push({
             sid,
             time: ad.showTime || s.title || "",
@@ -744,8 +762,9 @@ function bmsTheatersOf(data: any, language: string | null) {
             audi,
             subtitle: null,
             price,
-            avail: soldOut ? 0 : null,
-            total: soldOut ? 1 : null,
+            avail: soldOut || availability === "sold_out" ? 0 : count,
+            total,
+            availability,
             color: null,
             tiers,
           });
@@ -886,7 +905,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   let usedCode = requestedCode;
   let errMsg = data ? bmsErrorOf(data) : null;
 
-  if (chips.enabled.length && !chips.enabled.includes(requestedCode)) {
+  if (chips.enabled.length && !chips.enabled.includes(requestedCode) && !p.date) {
     // BMS silently falls back to the nearest date for non-chip dates — ask for
     // a date it actually offers instead.
     const target = chips.enabled.find((c) => c >= requestedCode) ?? chips.enabled[0];
@@ -911,7 +930,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
       }
     }
   } else if (
-    chips.enabled.includes(requestedCode) &&
+    (p.date || chips.enabled.includes(requestedCode)) &&
     parsed.showCodes.length &&
     !parsed.showCodes.includes(requestedCode)
   ) {

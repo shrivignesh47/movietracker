@@ -185,16 +185,22 @@ function extractInitialState(html: string): any | null {
 }
 
 async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string) {
-  const url = `https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`;
+  const url = new URL(`https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`);
+  const variantLanguage = et === "ET00526306" ? "english" : et === "ET00526312" ? "tamil" : "";
+  if (movieSlug === "avengers-doomsday" && variantLanguage) {
+    url.searchParams.set("etCodes", et);
+    url.searchParams.set("language", variantLanguage);
+    url.searchParams.set("refEventCode", "ET00439706");
+  }
   try {
     const res = await fetch(url, {
       headers: bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
       signal: AbortSignal.timeout(25000),
     });
     const body = res.status === 200 ? await res.text() : "";
-    return { status: res.status, body, state: body ? extractInitialState(body) : null, url };
+    return { status: res.status, body, state: body ? extractInitialState(body) : null, url: url.href };
   } catch {
-    return { status: 0, body: "", state: null, url };
+    return { status: 0, body: "", state: null, url: url.href };
   }
 }
 
@@ -233,7 +239,11 @@ function bmsLanguageOf(fmtStr: any): string {
 }
 
 /** Venue name → session count from a showtimes payload (language aware). */
-function bmsVenuesOf(data: any, language?: string | null): { name: string; sessions: number }[] {
+function matchesScreeningFormat(format: unknown, requested?: string | null) {
+  return !requested || String(format ?? "").match(/\b[23]D\b/i)?.[0].toUpperCase() === requested;
+}
+
+function bmsVenuesOf(data: any, language?: string | null, screeningFormat?: string | null): { name: string; sessions: number }[] {
   const out: { name: string; sessions: number }[] = [];
   const want = String(language ?? "").trim().toLowerCase();
   for (const w of data?.showtimeWidgets ?? []) {
@@ -250,11 +260,12 @@ function bmsVenuesOf(data: any, language?: string | null): { name: string; sessi
           for (const s of sec?.showtimes ?? []) {
             const sid = String(s?.additionalData?.sessionId ?? "");
             if (!sid) continue;
-            if (want) {
+            if (want || screeningFormat) {
               const widgets = s?.customGestureCTA?.additionalData?.bottomSheetData?.widgets ?? [];
               const fmt = widgets.find((x: any) => x?.layoutId === "format-container")?.variableData?.format;
               const lang = bmsLanguageOf(fmt).toLowerCase();
-              if (lang && lang !== want) continue;
+              if (want && lang && lang !== want) continue;
+              if (!matchesScreeningFormat(fmt, screeningFormat)) continue;
             }
             sessions++;
           }
@@ -427,6 +438,21 @@ async function checkBookMyShow(alert: any) {
     ? String(alert.target_date).replace(/-/g, "")
     : null;
   const todayCode = bmsTodayCode();
+  if (region.slug === "coimbatore" && slug === "avengers-doomsday" && alert.screening_format !== "2D") {
+    const advanceDate = targetDate ?? (todayCode < "20261217" ? "20261217" : todayCode);
+    const variants = [
+      { id: "ET00526306", language: "English" },
+      { id: "ET00526312", language: "Tamil" },
+    ].filter((variant) => !language || variant.language.toLowerCase() === language.toLowerCase());
+    const matches = await Promise.all(variants.map(async (variant) => {
+      const page = await bmsFetchPage(region.slug, slug, variant.id, advanceDate);
+      const venue = bmsVenuesOf(bmsDynamicData(page.state), variant.language)
+        .find(({ name, sessions }) => sessions > 0 && (!target || theaterMatches(name, target)));
+      return venue && { open: true, theaterName: venue.name, bookableUrl: page.url };
+    }));
+    const match = matches.find(Boolean);
+    if (match) return match;
+  }
 
   const first = await bmsFetchPage(region.slug, slug, et, targetDate ?? todayCode);
   if (first.status === 404 || !first.state) return { open: false, note: "bms page not found" };
@@ -452,7 +478,7 @@ async function checkBookMyShow(alert: any) {
       data = bmsDynamicData(page.state);
       if (!data) continue;
     }
-    const venues = bmsVenuesOf(data, language).filter((v) => v.sessions > 0);
+    const venues = bmsVenuesOf(data, language, alert.screening_format).filter((v) => v.sessions > 0);
     if (!venues.length) continue;
     if (!firstVenueName) firstVenueName = venues[0].name;
 
@@ -537,6 +563,7 @@ async function checkDistrict(alert: any) {
     for (const c of cinemas) {
       const name = String(c?.cinemaInfo?.name || "Unknown theatre");
       const sessions = (Array.isArray(c?.sessions) ? c.sessions : []).filter((s: any) => {
+        if (!matchesScreeningFormat(s?.scrnFmt, alert.screening_format)) return false;
         if (!language) return true;
         const key = String(s?.mcd ?? "").toLowerCase();
         if (!key) return true;

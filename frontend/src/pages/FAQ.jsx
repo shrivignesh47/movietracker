@@ -25,16 +25,16 @@ const FAQS = [
   },
   {
     q: 'How much does it cost?',
-    a: 'The Avengers: Doomsday alert is ₹50 one-time (promotional price during the first-day hype). The MovieTracker Plan is ₹99 for 30 days and covers 3 movie trackers. See the full breakdown on the pricing page.',
+    a: 'The Avengers: Doomsday alert has a one-time price shown on the pricing page. The MovieTracker Plan is ₹99 for 30 days and covers 3 movie trackers. See the full breakdown on the pricing page.',
     link: { to: '/pricing', label: 'See pricing' },
   },
   {
     q: 'How do I pay?',
-    a: 'Payments go through PayU in Indian Rupees (₹). Apply any coupon on MovieTracker, then choose a payment method on PayU. We never see or store your card details.',
+    a: 'Pay in Indian rupees (₹). Apply any coupon before continuing to secure checkout. We never see or store your card details.',
   },
   {
     q: 'What is your refund policy?',
-    a: 'If your alert never fired and bookings genuinely opened without you being notified, you get a full refund with proof. Refunds go back to your original payment method via PayU within 5–7 working days. Once an alert has fired, the purchase is non-refundable.',
+    a: 'If your alert never fired and bookings genuinely opened without you being notified, you get a full refund with proof. Refunds go back to your original payment method within 5–7 working days. Once an alert has fired, the purchase is non-refundable.',
     link: { to: '/cancellation-refunds', label: 'Read the refund policy' },
   },
   {
@@ -51,7 +51,7 @@ const FAQS = [
   },
   {
     q: 'Is my data safe?',
-    a: 'Yes. We never ask for your BookMyShow or District login credentials, we never see your card numbers (payments are handled by PayU), and we never book on your behalf. We don\u2019t sell or share your data, and you can wipe everything from the Delete my data page anytime.',
+    a: 'Yes. We never ask for your BookMyShow or District login credentials, we never see your card numbers (payments are handled by our payment provider), and we never book on your behalf. We don\u2019t sell or share your data, and you can wipe everything from the Delete my data page anytime.',
     link: { to: '/privacy', label: 'Privacy Policy' },
   },
   {

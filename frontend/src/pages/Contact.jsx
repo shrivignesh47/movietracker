@@ -91,7 +91,7 @@ export default function Contact() {
             eligible for a full refund. Contact support with your{' '}
             <strong className="text-white">txnid</strong> and proof (a screenshot showing bookings
             opened, plus your alert details). Refunds are processed back to the original payment
-            method via PayU within 5–7 working days.
+            method within 5–7 working days.
           </p>
           <Link
             to="/cancellation-refunds"

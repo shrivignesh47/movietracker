@@ -47,9 +47,15 @@ export default function AdminOffers() {
     const title = values.get('title').trim();
     const key = movieKey(title);
     if (!key) return toast.error('Enter a movie title with letters or numbers.');
+    const price = Math.round(Number(values.get('price')) * 100);
+    const reference = values.get('reference') ? Math.round(Number(values.get('reference')) * 100) : null;
+    if (reference !== null && reference <= price) return toast.error('The original price must be higher than the offer price.');
     if (await save(supabase.from('movie_pricing').upsert({
       movie_key: key, movie_title: title,
-      price_paise: Math.round(Number(values.get('price')) * 100), is_active: true,
+      price_paise: price,
+      ...(reference !== null || prices.some((row) => row.movie_key === key && row.reference_price_paise != null)
+        ? { reference_price_paise: reference } : {}),
+      is_active: true,
     }), 'Movie price saved')) form.reset();
   }
 
@@ -78,15 +84,18 @@ export default function AdminOffers() {
           <label className="block text-sm">Movie title
             <input className="glass-input mt-1" name="title" required maxLength={160} />
           </label>
-          <label className="block text-sm">Price in rupees
+          <label className="block text-sm">Checkout price in rupees
             <input className="glass-input mt-1" name="price" type="number" min="1" max="100000" step="0.01" required />
+          </label>
+          <label className="block text-sm">Original price in rupees (optional)
+            <input className="glass-input mt-1" name="reference" type="number" min="1" max="100000" step="0.01" />
           </label>
           <button disabled={busy} className="btn-primary">Save movie price</button>
         </form>
         <ul className="divide-y divide-white/10">
           {prices.map((price) => (
             <li key={price.movie_key} className="flex items-center justify-between gap-3 py-3 text-sm">
-              <span>{price.movie_title} · {money(price.price_paise)}</span>
+              <span>{price.movie_title} · {price.reference_price_paise && <del className="mr-1 text-white/55">{money(price.reference_price_paise)}</del>}{money(price.price_paise)}</span>
               <button disabled={busy} className="btn-outline" onClick={() => save(
                 supabase.from('movie_pricing').update({ is_active: !price.is_active }).eq('movie_key', price.movie_key),
                 price.is_active ? 'Movie price disabled' : 'Movie price enabled',

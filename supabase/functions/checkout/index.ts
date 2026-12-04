@@ -14,7 +14,7 @@ const safeField = (value: string) => value.replace(/[|\r\n]/g, " ");
 function readAlert(raw: any) {
   if (!raw || typeof raw !== "object") return null;
   const fields = ["movie_title", "source", "city_code", "city_name", "source_movie_id",
-    "slug", "alt_source_movie_id", "alt_slug", "theater_name", "language", "target_date"];
+    "slug", "alt_source_movie_id", "alt_slug", "theater_name", "language", "target_date", "screening_format"];
   const alert: Record<string, string | null> = {};
   for (const field of fields) {
     const value = raw[field];
@@ -22,7 +22,8 @@ function readAlert(raw: any) {
     alert[field] = value?.trim() || null;
   }
   if (!alert.movie_title || !alert.city_code ||
-      !["district", "bookmyshow"].includes(alert.source || "")) return null;
+      !["district", "bookmyshow"].includes(alert.source || "") ||
+      (alert.screening_format && !["2D", "3D"].includes(alert.screening_format))) return null;
   return alert;
 }
 
@@ -43,6 +44,12 @@ Deno.serve(async (req) => {
     const title = subscription ? "" : action === "quote" ? String(body.movie_title || "").trim() : alert?.movie_title;
     if (!subscription && (!title || title.length > 256)) {
       return json({ error: "Valid movie and alert details required" }, 400);
+    }
+    const formatSupport = !subscription && (action === "quote" || alert?.screening_format)
+      ? !((await admin.from("alerts").select("screening_format").limit(0)).error)
+      : false;
+    if (alert?.screening_format && !formatSupport) {
+      return json({ error: "Format-specific alerts are temporarily unavailable." }, 503);
     }
 
     if (action !== "quote" && !subscription) {
@@ -71,7 +78,7 @@ Deno.serve(async (req) => {
     const plan = plans.data.find((p) => p.trackers_used < p.trackers_total);
     if (plan) {
       if (action === "pay") return json({ error: "Your current plan has tracker slots available. Use them before buying another plan." }, 409);
-      return json({ mode: "plan_slot", plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
+      return json({ mode: "plan_slot", screening_format_supported: formatSupport, plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
     }
 
     const config = Object.fromEntries(settings.data.map(({ key, value }) => [key, Number(value)]));
@@ -110,6 +117,7 @@ Deno.serve(async (req) => {
     if (action === "quote") {
       return json({
         mode: price.data ? "pay_per_alert" : "plan_required",
+        screening_format_supported: formatSupport,
         movie_title: price.data?.movie_title,
         amount_paise: finalAmount, discount_paise: discount,
         plan_price_paise: finalAmount, plan_trackers: trackers, plan_days: days,
@@ -127,6 +135,7 @@ Deno.serve(async (req) => {
     if (!Number.isSafeInteger(finalAmount) || finalAmount < 100) return json({ error: "Order amount must be at least ₹1." }, 400);
     const useRazorpay = razorpayReady && body.gateway === "razorpay" &&
       (razorpayMode === "live" || !Deno.env.get("SB_REGION"));
+    if (body.gateway === "razorpay" && !useRazorpay) return json({ error: "Secure checkout is currently unavailable." }, 503);
     if (!useRazorpay && !payuReady()) return json({ error: "Secure checkout is currently unavailable." }, 503);
 
     const txnid = (useRazorpay ? "RZ" : "MT") + crypto.randomUUID().replaceAll("-", "").slice(0, 22).toUpperCase();

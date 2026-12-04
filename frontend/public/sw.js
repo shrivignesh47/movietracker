@@ -5,13 +5,13 @@
  * are cross-origin and always go straight to the network, so alert data is
  * never served from a stale cache.
  *
- *  - navigations  → network first (nginx serves index.html with no-cache),
+ *  - navigations  → revalidate the page with the server,
  *                   falls back to the cached shell when offline
  *  - /assets/*    → cache first (filenames are content-hashed by Vite),
  *                   refreshed in the background
  *  - everything else same-origin → stale-while-revalidate
  */
-const VERSION = 'movietracker-v1';
+const VERSION = 'movietracker-v2';
 const SHELL = [
   '/',
   '/index.html',
@@ -34,7 +34,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('movietracker-') && k !== VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -61,7 +61,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           if (response && response.ok) {
             caches.open(VERSION).then((cache) => cache.put('/index.html', response.clone()));

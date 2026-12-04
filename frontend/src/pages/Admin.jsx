@@ -8,6 +8,7 @@ import AdminBilling from '../components/AdminBilling';
 import Login from './Login';
 import { adminDate } from '../components/AdminHealth';
 import AdminOverview from '../components/AdminOverview';
+import AdminRazorpayTest from '../components/AdminRazorpayTest';
 import AdminPaidCustomers from '../components/AdminPaidCustomers';
 import AdminOffers from '../components/AdminOffers';
 import AdminSubscription from '../components/AdminSubscription';
@@ -225,7 +226,7 @@ export default function AdminPage() {
               <div className="flex flex-wrap gap-3 items-end">
                 <label className="text-sm">Tracking status
                   <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
-                    {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered (unverified)', 'Paused', 'Expired'].map((value) =>
+                    {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered', 'Paused', 'Expired'].map((value) =>
                       <option key={value}>{value}</option>
                     )}
                   </select>
@@ -251,6 +252,7 @@ export default function AdminPage() {
               <AdminBilling kind="plans" />
             </DashboardSection>
             <DashboardSection id="payments" title="Transactions">
+              <AdminRazorpayTest />
               <AdminBilling kind="payments" />
             </DashboardSection>
             <DashboardSection id="offers" title="Prices and coupons">
@@ -331,7 +333,7 @@ function UserList({ users, operatorId, onSetRole }) {
 function trackerStatus(alert) {
   if (alert.status === 'triggered') {
     return { sent: 'Pushed', failed: 'Push failed', not_linked: 'No Telegram link',
-      not_configured: 'Bot not configured' }[alert.telegram_delivery] || 'Triggered (unverified)';
+      not_configured: 'Bot not configured' }[alert.telegram_delivery] || 'Triggered';
   }
   if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return 'Expired';
   return alert.is_active ? 'Watching' : 'Paused';
@@ -345,7 +347,7 @@ function AlertList({ alerts, busy, onToggle, onRemove }) {
           <tr className="border-b border-white/10 bg-white/5">
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Movie</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">User</th>
-            <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">City / Source</th>
+            <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">City / Primary scan</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Theater</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Status</th>
             <th className="px-6 py-4 text-xs font-semibold text-white/40 uppercase tracking-wider">Last checked (IST)</th>
@@ -381,7 +383,7 @@ function AlertList({ alerts, busy, onToggle, onRemove }) {
                     {status}
                   </span>
                   {status === 'Pushed' && <p className="mt-1 text-xs text-white/50">{adminDate(a.last_notified_at)} IST</p>}
-                  {status === 'Triggered (unverified)' && a.last_notified_at && (
+                  {status === 'Triggered' && a.last_notified_at && (
                     <p className="mt-1 text-xs text-white/55">Scanner recorded {adminDate(a.last_notified_at)} IST</p>
                   )}
                   {active && a.last_check_note && <p className="mt-1 text-xs text-white/50">{a.last_check_note}</p>}

@@ -31,5 +31,11 @@ verify_jwt = false
 [functions.telegram-webhook]
 verify_jwt = false
 
+[functions.seat-layout]
+verify_jwt = false
+
 [functions.verify-payment]
+verify_jwt = false
+
+[functions.razorpay-test]
 verify_jwt = false

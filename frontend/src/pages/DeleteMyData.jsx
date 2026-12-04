@@ -64,7 +64,7 @@ export default function DeleteMyData() {
           </div>
           <h1 className="text-2xl font-black font-display mb-3">MovieTracker account deleted</h1>
           <p className="text-white/50 text-sm mb-7">
-            Your MovieTracker account, alerts, Telegram link and local order records were removed. PayU manages its own payment records.
+            Your MovieTracker account, alerts, Telegram link and local order records were removed. Our payment provider manages its own payment records.
             Thanks for having used MovieTracker.
           </p>
           <Link to="/" className="btn-primary w-full justify-center">

@@ -26,6 +26,10 @@ export function fetchRazorpayPayment(id: string) {
   return request("/payments/" + encodeURIComponent(id));
 }
 
+export function fetchRazorpayOrder(id: string) {
+  return request("/orders/" + encodeURIComponent(id));
+}
+
 export async function verifyRazorpaySignature(order: string, payment: string, signature: string) {
   if (!razorpayReady || !/^[a-f0-9]{64}$/i.test(signature)) return false;
   const encoder = new TextEncoder();

@@ -20,7 +20,7 @@ const PLAN_POINTS = [
 ];
 
 export default function Pricing() {
-  const { doomsday, plan, planTrackers, planDays, planVisible } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible } = usePublicPricing();
   return (
     <div className="min-h-screen">
       <div className="max-w-4xl mx-auto py-10 md:py-16">
@@ -32,7 +32,7 @@ export default function Pricing() {
           Simple pricing. No surprises. 🔥
         </h1>
         <p className="text-white/50 text-sm md:text-base leading-relaxed mb-8 max-w-2xl">
-          Pay in Indian Rupees (₹) through PayU — we never see your card details. Every price is
+          Pay in Indian Rupees (₹) through secure checkout — we never see your card details. Every price is
           shown to you before you pay.
         </p>
 
@@ -57,7 +57,7 @@ export default function Pricing() {
             <p className="text-sm text-white/50 mb-4">Promotional price during the first-day hype</p>
             <p className="text-4xl font-black font-display text-white mb-1">
               {doomsday
-                ? <>{doomsday} <span className="text-sm font-bold text-white/50">one-time</span></>
+                ? <>{doomsdayOriginal && <del className="mr-2 text-xl text-white/50">{doomsdayOriginal}</del>}{doomsday} <span className="text-sm font-bold text-white/50">one-time</span></>
                 : <span className="text-base">See price at checkout</span>}
             </p>
             <p className="text-xs text-white/40 mb-5">Pay once. Your tracker runs until it fires.</p>
@@ -113,14 +113,14 @@ export default function Pricing() {
           <div className="flex items-start gap-3">
             <Check size={17} className="text-accent-400 mt-0.5 shrink-0" />
             <p className="text-sm md:text-base text-white/60 leading-relaxed">
-              <strong className="text-white">Have an offer code?</strong> Apply it on MovieTracker before continuing to PayU.
+              <strong className="text-white">Have an offer code?</strong> Apply it on MovieTracker before continuing to checkout.
             </p>
           </div>
           <div className="flex items-start gap-3">
             <ShieldCheck size={17} className="text-accent-400 mt-0.5 shrink-0" />
             <p className="text-sm md:text-base text-white/60 leading-relaxed">
               <strong className="text-white">Refund if an alert never fires</strong> — contact us
-              with proof and get a full refund via PayU within 5–7 working days. See the{' '}
+              with proof and get a full refund within 5–7 working days. See the{' '}
               <Link to="/cancellation-refunds" className="text-accent-400 hover:text-accent-300">
                 Cancellation &amp; Refunds policy
               </Link>

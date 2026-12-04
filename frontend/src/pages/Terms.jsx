@@ -107,7 +107,7 @@ export default function Terms() {
           <h2 className="text-lg font-bold font-display text-white mb-3">5. Pricing &amp; payments</h2>
           <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-3">
             <li>
-              <strong className="text-white">Avengers: Doomsday alert — ₹50 one-time</strong>{' '}
+              <strong className="text-white">Avengers: Doomsday alert with a one-time payment</strong>{' '}
               is sold as a one-time purchase at the price shown at checkout.
             </li>
             <li>
@@ -118,11 +118,11 @@ export default function Terms() {
               We may set per-movie prices for specific blockbuster releases. The exact price is
               always shown to you before you pay.
             </li>
-            <li>Coupon codes can be applied on MovieTracker before continuing to PayU.</li>
+            <li>Coupon codes can be applied on MovieTracker before continuing to checkout.</li>
             <li>All prices are in Indian Rupees (₹) and include applicable taxes unless stated otherwise.</li>
           </ul>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
-            Payments are processed by <strong className="text-white">PayU</strong> — we never see or
+            Payments are processed by our payment provider — we never see or
             store your card details. Prices may change with notice; changes do not affect purchases
             you have already made.
           </p>

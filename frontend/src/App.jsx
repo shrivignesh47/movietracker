@@ -32,7 +32,7 @@ export default function App() {
         {/* Open tracker experience */}
         <Route path="/" element={<Home />} />
         <Route path="/movies" element={<Home />} />
-        <Route path="/movies/:source/:movieId" element={<MovieDetail />} />
+        <Route path="/movies/:market/:listing" element={<MovieDetail />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/telegram" element={<Telegram />} />
         <Route path="/dashboard" element={<Home />} />

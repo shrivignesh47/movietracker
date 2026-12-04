@@ -110,14 +110,14 @@ export default function Refunds() {
             and include:
           </p>
           <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-4">
-            <li>Your payment <strong className="text-white">txnid</strong> from PayU</li>
+            <li>Your payment reference from MovieTracker</li>
             <li>The <strong className="text-white">email address</strong> you used at checkout</li>
             <li>Your <strong className="text-white">alert ID</strong> and the date it was created</li>
             <li>Your proof (screenshot that bookings opened + alert details)</li>
           </ul>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
             Approved refunds are processed back to the <strong className="text-white">original
-            payment method via PayU within 5–7 working days</strong>. You will get an email when the
+            payment method within 5–7 working days</strong>. You will get an email when the
             refund is initiated.
           </p>
         </motion.section>
@@ -136,7 +136,7 @@ export default function Refunds() {
               movie trackers. One-time payment, no auto-renew.
             </li>
             <li>
-              <strong className="text-white">Avengers: Doomsday alert — ₹50 one-time</strong>{' '}
+              <strong className="text-white">Avengers: Doomsday alert with a one-time payment</strong>{' '}
               is refundable in full if the alert never fired and meets the eligibility criteria above.
             </li>
             <li>

@@ -325,6 +325,21 @@ export const theaters = (source, movieId, cityCode, opts = {}) =>
     alt_slug: opts.altSlug || null,
   });
 
+export async function seatLayout(show, preferences) {
+  const request = {
+    platform: show.platform, session_id: show.sid, city: show.city, date: show.date,
+    venue_code: show.venueCode, event_code: show.eventCode, movie_title: show.movieTitle,
+    district_context: show.districtContext, preferences,
+  };
+  if (import.meta.env.DEV && show.platform === 'district') {
+    try {
+      const local = await axios.post('/local-seatfinder', request, { timeout: 23000 });
+      if (local.data?.available) return local;
+    } catch { /* The hosted feed handles cases without a running local service. */ }
+  }
+  return EF.post('/seat-layout', request, { timeout: 7000 });
+}
+
 // ============================================
 // Alerts — Works with or without login
 // Syncs to Supabase when signed in
@@ -510,6 +525,8 @@ export const checkout = {
 export const payments = {
   verify: (txnid) => ef('/payu-verify', { txnid }),
   verifyRazorpay: (proof) => ef('/verify-payment', proof),
+  createRazorpayTest: () => ef('/razorpay-test', { action: 'create' }),
+  verifyRazorpayTest: (proof) => ef('/razorpay-test', { action: 'verify', ...proof }),
 };
 
 export const plans = {

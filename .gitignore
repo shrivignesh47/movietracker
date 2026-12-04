@@ -1,5 +1,7 @@
 .env
 .env.*
+.venv/
+.venv-seatfinder/
 !.env.example
 node_modules/
 */node_modules/

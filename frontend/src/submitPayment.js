@@ -21,14 +21,14 @@ function loadRazorpay() {
   return checkoutScript;
 }
 
-async function confirmPayment(response) {
+async function confirmPayment(response, verify) {
   const proof = {
     razorpay_payment_id: response.razorpay_payment_id,
     razorpay_order_id: response.razorpay_order_id,
     razorpay_signature: response.razorpay_signature,
   };
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const { data, error } = await payments.verifyRazorpay(proof);
+    const { data, error } = await verify(proof);
     if (data?.ok) return data;
     if (!error?.pending) throw new Error(error?.error || 'Payment could not be verified.');
     if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -36,7 +36,7 @@ async function confirmPayment(response) {
   throw new Error('Your payment is awaiting capture. Contact support with payment reference ' + proof.razorpay_payment_id + ' before retrying.');
 }
 
-export default async function submitPayment(order, phone, onFailure) {
+export default async function submitPayment(order, phone, onFailure, verify = payments.verifyRazorpay) {
   if (order.gateway !== 'razorpay') {
     submitToPayu(order.action, order.fields);
     return null;
@@ -52,11 +52,11 @@ export default async function submitPayment(order, phone, onFailure) {
       currency: order.currency,
       name: 'MovieTracker',
       image: window.location.origin + '/movietracker-logo.png',
-      prefill: { contact: '+91' + phone },
+      ...(phone ? { prefill: { contact: '+91' + phone } } : {}),
       theme: { color: '#d83164' },
       handler: (response) => {
         verifying = true;
-        confirmPayment(response).then(resolve, reject);
+        confirmPayment(response, verify).then(resolve, reject);
       },
       modal: { ondismiss: () => { if (!verifying) reject(new Error('Payment cancelled.')); } },
     });

@@ -1,3 +1,4 @@
+import { openMovie } from '../movieNavigation';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Film, Ticket, RefreshCw, Layers } from 'lucide-react';
@@ -131,13 +132,7 @@ export default function MoviesPage() {
                 <MovieCard
                   key={m.source_movie_id}
                   movie={m}
-                  onSelect={() => navigate(
-                    `/movies/${m.source}/${m.source_movie_id}?city_code=${cityCode}` +
-                    `&slug=${encodeURIComponent(m.slug || '')}` +
-                    (m.alt_movie_id
-                      ? `&alt_id=${encodeURIComponent(m.alt_movie_id)}&alt_slug=${encodeURIComponent(m.alt_slug || '')}`
-                      : '')
-                  )}
+                  onSelect={() => openMovie(navigate, cityCode, m)}
                 />
               ))}
             </div>

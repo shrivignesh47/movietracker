@@ -87,11 +87,39 @@ Individual delivery evidence
 - Preserved legacy scanner notification timestamps in individual reports and tracker lists under a separate label. Verified the report against the live tracker record.
 - Telegram status distinguishes watching, triggered, paused, and expired alerts. Browser alert lists refresh while visible.
 
-MovieTracker branding
-- Updated the website header and footer with the transparent MovieTracker logo and a light wordmark for the dark theme.
+Movie offers, showtimes and plan checkout
+- Doomsday has a homepage offer with an optional struck-through original price. Superadmin controls both prices. Migration 20261204000600 sets ₹25 against ₹50 when the existing ₹50 Doomsday offer is still unchanged.
+- Movie links now use /movies/:city/:slug. Old links resolve and redirect when the catalogue can identify the movie. Movie pages use portrait artwork and show each platform's times separately, grouping matching theatre names.
+- Showtimes open a seat viewer with clickable seats, row filters and suggestions for adjacent seats when a licensed feed supplies fresh seat-level data. Without that data, the viewer links to the booking platform. Set LICENSED_SEAT_FEED_URL and LICENSED_SEAT_FEED_TOKEN before deploying seat-layout to enable seat-level results.
+- My Plan shows the available offer, purchase options and account plan history. Customer-facing checkout copy uses MovieTracker branding. Direct purchase requires the updated checkout function and plan migrations.
+- Individual reports separate the detected opening platform from the primary scan source. Historical triggered rows without a saved Telegram receipt are labelled accordingly. The Telegram alert list now describes coverage across both platforms.
 
-Razorpay checkout
-- Added order creation, Standard Checkout and captured payment verification for alerts and plans. Hosted Razorpay checkout requires a live key.
+Movie page and seat finder
+- Makkal Kaavalan uses its full-size BookMyShow portrait artwork. The movie header now gives the poster its own space with no image overlay or cropping.
+- Showtimes can be filtered by time of day, theatre, platform, format and ticket budget, and sorted by earliest start or lowest listed price.
+- Best Seats compares available seat maps in batches. It ranks adjacent seats by group size, centre preference and distance from the front. The row-by-row viewer uses the same preferences and refreshes availability when opened.
+- Showtimes with the same start time share one card per theatre. Platform, price and auditorium options stay separate within that card. The seat viewer adds an estimated screen preview from the selected seat when the licensed feed supplies a layout.
+- The Doomsday offer and homepage hero appear first, followed by the poster catalogue. It loads the saved city or Coimbatore immediately and can use browser location to select a nearby supported city. City search, movie search, release status and language/genre filters are available above the catalogue.
+- Location failures now explain browser permissions or an unavailable position and offer quick city choices. Language and genre filters sit in one collapsible panel and can be combined.
+- The Coimbatore Doomsday page requests BookMyShow's English and Tamil MS-Infinity Vision 3D event IDs for the selected date. The initial listing opens on 17 December before the premiere. Live listings at KG Cinemas were verified for both languages, and All Shows and Best Seats now sit in the desktop filter sidebar.
+- A MovieTracker dialog selects language and format and filters both platforms in place. Theatre listings use compact shared-time rows, and Best Seats cards preview real seat layouts when the live feed supplies them.
+- Theatre cards now show a responsive grid grouped by time of day. Each start time has one tile, and a booking-options dialog lists the individual platforms when both carry the show.
+- The movie header shows one booking link per platform. Showtime tiles display reported available seats separately for each listing and show total capacity where District supplies it.
+- The seat-layout service accepts an optional ranked feed using LICENSED_SEAT_FEED_FORMAT=ranked. Set LICENSED_SEAT_FEED_URL to the authorized API base ending before the event code and LICENSED_SEAT_FEED_TOKEN to the partner token. Ranked responses are matched by date, venue, event and session, and are used for counts, recommendations and preview cards. A feed providing labelled seat rows enables individual seat selection.
+- The seat viewer displays only seat layouts returned for the selected showtime. When its layout is unavailable, it links to the booking platform.
+- Live seat previews appear in both Best Seats and the seat viewer. Lookups preserve each provider's event, venue, session and show date, including language-specific BookMyShow events.
+- District seat-layout data can be normalized from seatLayout.colAreas.objArea. The District showtime response carries request metadata where available. An authorized adapter configured with DISTRICT_SEAT_FEED_URL and DISTRICT_SEAT_FEED_TOKEN may return raw seat layout data with platform, session_id and snapshot_at. Configure DISTRICT_AVAILABLE_SEAT_STATUS from the provider's status definitions.
+- The District adapter receives district_payload with the selected show's cinema, provider, content, session date, movie and format codes. Incomplete listings are skipped instead of reusing another show's identifiers.
+- DISTRICT_SEAT_FEED_FORMAT=direct sends the District payload as the complete request body to the configured authorized endpoint. The function checks the returned cinema and movie identifiers before showing the layout.
+- To consume Seatfinder full-detail JSON, configure LICENSED_SEAT_FEED_FORMAT=seatfinder with the URL and token of a hosted service that returns its version 1 seats response. MovieTracker sends the movie title and selected show identifiers, matches the returned show ID, and uses the map timestamp to reject stale results.
+- The local District-only Seatfinder bridge runs with Node 24 using node scripts/seatfinder-service.mjs and listens on loopback port 5176. It uses Seatfinder commit 4f265c5346269b9572ec182842b29b7be68ffe8f in .venv-seatfinder with Python 3.11–3.13. Vite forwards local District seat requests to it before trying the hosted service. The bridge discovers the selected show by exact ID, then requests only its seat map.
+- A missing map says Seat map coming soon. BookMyShow tiles show an exact count when the response includes one, or the provider's availability status where count data is absent.
+- Theatre showtimes share a responsive grid, with the time-of-day label on each tile. Hover and press animations respect reduced-motion settings.
+- Updated the website header and footer with the transparent MovieTracker logo and a light wordmark for the dark theme.
+- Razorpay Standard Checkout is available for alerts and plans when server keys are configured. The server calculates price, creates the order, verifies the signature, checks capture and settles the matching order. Existing PayU payments keep their verification flow. Apply 20261204000700 and deploy checkout and verify-payment before enabling Razorpay.
+- Superadmin Transactions includes an isolated ₹1 Razorpay setup test. It uses Test Mode keys and verifies captured test payments without creating an alert, plan or customer payment record.
 
 - Open My Plan checkout in a responsive dialog, align plan cards, and hand off to the Razorpay modal.
 - Publish the city movie catalogue on the homepage with poster cards, search, and release, language and genre filters.
+
+- The homepage Doomsday alert opens in the browsing city, loads theatres from both booking platforms and supports 2D and 3D tracking. Apply the screening-format migration and deploy the scanner before enabling format-specific checkout. Razorpay requests fail clearly when live checkout is unavailable. Online navigations revalidate the app shell after releases.

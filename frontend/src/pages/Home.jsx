@@ -5,7 +5,7 @@ import {
   Send, Film, Ticket, CheckCircle2, Star, ChevronDown, Flame, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import TrackerSection from '../components/TrackerSection';
+import TrackerSection, { getBrowseCity } from '../components/TrackerSection';
 import HypeMeter from '../components/HypeMeter';
 import { PromotionCards } from '../components/SitePromotions';
 import AlertModal from '../components/AlertModal';
@@ -311,7 +311,9 @@ export default function Home() {
       <AlertModal
         open={promoOpen}
         onClose={() => setPromoOpen(false)}
-        initial={{ movieTitle: 'Avengers: Doomsday' }}
+        initial={{ movieTitle: 'Avengers: Doomsday', cityCode: getBrowseCity().code, cityName: getBrowseCity().name }}
+        showCity
+        showFormat
         tgStatus={tgStatus}
         refreshTg={refreshTg}
       />

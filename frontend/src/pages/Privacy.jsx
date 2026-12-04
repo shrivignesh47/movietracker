@@ -39,7 +39,7 @@ export default function Privacy() {
             </li>
             <li>
               <strong className="text-white">Payment records</strong> — transaction IDs and payment
-              status handled by our payment provider, PayU.
+              status handled by our payment provider.
             </li>
           </ul>
         </motion.section>
@@ -78,7 +78,7 @@ export default function Privacy() {
             </li>
             <li>
               <strong className="text-white">Card numbers</strong> — payments are handled entirely by
-              PayU; we never see or store card details.
+              our payment provider. we never see or store card details.
             </li>
             <li>
               <strong className="text-white">Bookings made on your behalf</strong> — we do not book,
@@ -96,9 +96,9 @@ export default function Privacy() {
         >
           <h2 className="text-lg font-bold font-display text-white mb-3">Payments</h2>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
-            All payments are processed by <strong className="text-white">PayU</strong> in Indian
-            Rupees (₹). When you pay, your card or UPI details go directly to PayU — MovieTracker
-            never sees your card or UPI details. We forward your name, email and checkout mobile number to PayU. We store order and alert details to activate purchases and review refund requests.
+            All payments are processed by our payment provider in Indian
+            Rupees (₹). When you pay, your card or UPI details go directly to the payment provider — MovieTracker
+            never sees your card or UPI details. We forward your name, email and checkout mobile number to the payment provider. We store order and alert details to activate purchases and review refund requests.
           </p>
         </motion.section>
 
@@ -162,7 +162,7 @@ export default function Privacy() {
           <h2 className="text-lg font-bold font-display text-white mb-3">Data retention</h2>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
             We keep your account and alert data for as long as your account exists, so your trackers
-            keep working. Deleting your account removes its MovieTracker records. PayU manages any copies it holds under its own policies.
+            keep working. Deleting your account removes its MovieTracker records. Our payment provider manages any copies it holds under its own policies.
           </p>
         </motion.section>
 

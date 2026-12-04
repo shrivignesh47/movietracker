@@ -103,7 +103,7 @@ export default function Features() {
           <div>
             <h2 className="text-lg font-bold font-display text-white mb-1">Ready to never miss a show?</h2>
             <p className="text-sm text-white/50 leading-relaxed">
-              ₹50 one-time Doomsday alert · ₹99 plan for 3 trackers · refund if an alert never fires.
+              One-time Doomsday alert · monthly plans for multiple trackers · refund if an alert never fires.
             </p>
           </div>
           <div className="flex flex-wrap gap-3 shrink-0">

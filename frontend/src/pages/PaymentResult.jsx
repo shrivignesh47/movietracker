@@ -52,7 +52,7 @@ export default function PaymentResult() {
         attempts.current += 1;
         if (attempts.current >= 10) {
           setState('waiting');
-          setMessage('PayU has not confirmed this payment yet. It usually settles in a few seconds — check again shortly or contact support with your txn id.');
+          setMessage('Your payment is awaiting confirmation. It usually settles in a few seconds — check again shortly or contact support with your txn id.');
           return;
         }
         timer.current = setTimeout(run, 2500);
@@ -128,7 +128,7 @@ export default function PaymentResult() {
             <Loader2 size={44} className="text-accent-400 animate-spin mx-auto mb-5" />
             <h1 className="text-2xl font-black font-display mb-2">Confirming your payment…</h1>
             <p className="text-white/50 text-sm">
-              Talking to PayU — this takes a few seconds. Don't close this tab just yet.
+              Confirming your payment. Keep this tab open.
             </p>
           </>
         )}
@@ -143,7 +143,7 @@ export default function PaymentResult() {
             </h1>
             <p className="text-white/50 text-sm mb-6">
               Txn <span className="font-mono text-white/70">{txnid}</span> ·{' '}
-              ₹{((detail?.payment?.amount_paise || 0) / 100).toFixed(2)} paid via PayU
+              ₹{((detail?.payment?.amount_paise || 0) / 100).toFixed(2)} paid
             </p>
 
             {isPlan ? (
@@ -175,7 +175,7 @@ export default function PaymentResult() {
               <Link to="/" className="btn-outline flex-1 justify-center">Back to tracker</Link>
             </div>
             <p className="text-[11px] text-white/40 mt-5 flex items-center justify-center gap-1.5">
-              <ShieldCheck size={13} /> Processed by PayU · we never see your card details
+              <ShieldCheck size={13} /> Secure checkout · we never see your card details
             </p>
           </>
         )}

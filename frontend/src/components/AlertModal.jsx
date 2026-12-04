@@ -53,6 +53,11 @@ const spreadPicks = (pool, count) => {
 const retriedLists = new Set();
 
 const normTitle = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const screenDimension = (format) => String(format || '').match(/\b[23]D\b/i)?.[0].toUpperCase();
+const doomsday = {
+  title: 'Avengers: Doomsday', source: 'bookmyshow', source_movie_id: 'ET00439706',
+  slug: 'avengers-doomsday', alt_movie_id: 'MV176735', alt_slug: 'avengers-doomsday',
+};
 
 const normTheater = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -107,6 +112,7 @@ export default function AlertModal({
   refreshTg,
   initial = {},
   showCity = false,
+  showFormat = false,
   onSaved,
 }) {
   const navigate = useNavigate();
@@ -121,9 +127,12 @@ export default function AlertModal({
   const [cityCode, setCityCode] = useState('');
   const [cityName, setCityName] = useState('');
   const [theater, setTheater] = useState('');
+  const [screenFormat, setScreenFormat] = useState('');
+  const [formatTheaters, setFormatTheaters] = useState([]);
   const [citySuggestions, setCitySuggestions] = useState([]);   // city-wide union (both platforms)
   const [movieSuggestions, setMovieSuggestions] = useState([]); // picked movie's own theatres
   const [loadingTheaters, setLoadingTheaters] = useState(false);
+  const [loadingMovieTheaters, setLoadingMovieTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -149,6 +158,9 @@ export default function AlertModal({
     setCityCode(initial.cityCode || '');
     setCityName(initial.cityName || '');
     setTheater(initial.theater || '');
+    setScreenFormat('');
+    setFormatTheaters([]);
+    setLoadingMovieTheaters(false);
     setCitySuggestions([]);
     setMovieSuggestions([]);
     setTargetDate(initial.targetDate || '');
@@ -212,7 +224,11 @@ export default function AlertModal({
   // Always the union: the movie's own theatres first (most relevant), then
   // every other theatre we know in the city from BOTH platforms — including
   // ones that haven't started listing this movie yet.
-  const suggestions = mergeSuggestions(initialSuggestions, movieSuggestions, citySuggestions);
+  const matchesFormat = ({ sessions }) => sessions?.some(({ format }) => screenDimension(format) === screenFormat);
+  const matchingTheaters = screenFormat ? formatTheaters.filter(matchesFormat) : [];
+  const suggestions = screenFormat
+    ? mergeSuggestions(matchingTheaters)
+    : mergeSuggestions(initialSuggestions, movieSuggestions, citySuggestions);
   const showDates = Array.isArray(initial.showDates) ? initial.showDates : [];
 
   // Selecting a movie from the list: commit it. `source` only records which
@@ -398,9 +414,15 @@ export default function AlertModal({
   // a subset of the city's) — from BOTH platforms, merged together. It is
   // merged IN FRONT of the city-wide union, never replace the union, so
   // theatres that haven't started listing it stay listed.
+  const listedMovie = showFormat && cityMovies.find((movie) => normTitle(movie.title) === normTitle(movieTitle));
+  const movieForTheaters = selectedMovieMeta || listedMovie ||
+    (showFormat && normTitle(movieTitle) === normTitle(doomsday.title) ? doomsday : null);
   useEffect(() => {
-    if (!open || !selectedMovieMeta || !cityCode) return;
-    const m = selectedMovieMeta;
+    if (!open || !movieForTheaters || !cityCode) {
+      setLoadingMovieTheaters(false);
+      return;
+    }
+    const m = movieForTheaters;
     const metaIsBms = m.source === 'bookmyshow';
     // ids to hit one platform with: primary ids when it IS that platform,
     // the folded alt ids when it's the other one.
@@ -421,36 +443,43 @@ export default function AlertModal({
         altSlug: m.slug || null,
       };
     };
-    const fetchOne = async (platform) => {
+    const fetchOne = async (platform, overrideId, date) => {
       const { id, slug, altId, altSlug } = idsFor(platform);
-      if (!id) return []; // not listed on this platform — nothing to ask
+      if (!id && !overrideId) return null;
       try {
-        const res = await fetchTheaters(platform, id, cityCode, { slug, altId, altSlug });
-        return Array.isArray(res.data?.suggestions) ? res.data.suggestions : [];
+        const res = await fetchTheaters(platform, overrideId || id, cityCode, { slug, altId, altSlug, date });
+        return res.data;
       } catch {
-        return [];
+        return null;
       }
     };
 
     let cancelled = false;
-    setLoadingTheaters(true);
+    setLoadingMovieTheaters(true);
     (async () => {
       try {
-        const [bms, dist] = await Promise.all([
-          fetchOne('bookmyshow'),
-          fetchOne('district'),
+        const isDoomsday = showFormat && normTitle(m.title) === normTitle(doomsday.title);
+        const upcomingDate = isDoomsday && new Date() < new Date('2026-12-17T00:00:00+05:30')
+          ? '2026-12-17' : undefined;
+        const variants = isDoomsday && cityCode === 'coimbatore' ? ['ET00526306', 'ET00526312'] : [];
+        const feeds = await Promise.all([
+          fetchOne('bookmyshow', undefined, upcomingDate),
+          fetchOne('district', undefined, upcomingDate),
+          ...variants.map((id) => fetchOne('bookmyshow', id, upcomingDate)),
         ]);
         if (cancelled) return;
-        setMovieSuggestions(mergeSuggestions(bms, dist));
+        setMovieSuggestions(mergeSuggestions(...feeds.filter(Boolean).flatMap((feed) =>
+          [feed.suggestions || [], feed.theaters || []])));
+        setFormatTheaters(feeds.flatMap((feed) => feed?.theaters || []));
       } catch {
         if (!cancelled) setMovieSuggestions([]);
       } finally {
-        if (!cancelled) setLoadingTheaters(false);
+        if (!cancelled) setLoadingMovieTheaters(false);
       }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedMovieMeta, cityCode]);
+  }, [open, movieForTheaters, cityCode, showFormat]);
 
   // While an OTP is on screen, listen for the bot linking the account.
   useEffect(() => {
@@ -508,7 +537,7 @@ export default function AlertModal({
     // the other platform's id in `alt_source_movie_id`.
     // (Never reuse the movie page's ids after the title was edited away.)
     const sameAsInitial = normTitle(movieTitle) === normTitle(initial.movieTitle || '');
-    const meta = selectedMovieMeta;
+    const meta = movieForTheaters;
     let primaryId = null;
     let primarySlug = null;
     let altId = null;
@@ -523,14 +552,16 @@ export default function AlertModal({
     }
     return {
       movie_title: movieTitle.trim(),
-      source,
+      source: meta?.source || source,
       source_movie_id: primaryId,
       slug: primarySlug,
       alt_source_movie_id: altId,
-      city_code: cityCode || initial.cityCode || 'hyderabad',
+      alt_slug: meta ? meta.alt_slug || null : (sameAsInitial ? initial.altSlug || null : null),
+      city_code: cityCode,
       city_name: cityName || initial.cityName || null,
       theater_name: theater.trim() || null,
-      language: meta?.language || (sameAsInitial ? initial.language : null) || null,
+      language: selectedMovieMeta?.language || (sameAsInitial ? initial.language : null) || null,
+      screening_format: screenFormat || null,
       target_date: targetDate || null,
     };
   };
@@ -539,6 +570,14 @@ export default function AlertModal({
     e?.preventDefault?.();
     if (!movieTitle.trim()) {
       toast.error('Please enter the movie title');
+      return;
+    }
+    if (!cityCode) {
+      toast.error('Choose a city for your alert.');
+      return;
+    }
+    if (screenFormat && !quote?.screening_format_supported) {
+      toast.error('Format-specific alerts are temporarily unavailable.');
       return;
     }
     if (!user) return; // sign-in panel is showing instead
@@ -763,6 +802,8 @@ export default function AlertModal({
                     value={movieTitle}
                     onChange={(e) => {
                       setMovieTitle(e.target.value);
+                      setScreenFormat('');
+                      setFormatTheaters([]);
                       if (selectedMovieMeta) {
                         setSelectedMovieMeta(null);
                         // back to the city-wide theatre list (movie's own drop out of the merge)
@@ -856,25 +897,49 @@ export default function AlertModal({
                       source="both"
                       value={cityCode}
                       label={cityName}
-                      onChange={(code, name) => { setCityCode(code); setCityName(name); }}
+                      onChange={(code, name) => {
+                        if (code === cityCode) return;
+                        setCityCode(code);
+                        setCityName(name);
+                        setCityMovies([]);
+                        setCitySuggestions([]);
+                        setMovieSuggestions([]);
+                        setFormatTheaters([]);
+                        setSelectedMovieMeta(null);
+                        setScreenFormat('');
+                        setTheater('');
+                      }}
                       placeholder="Search any Indian city…"
                     />
                   </div>
                 )}
 
+                {showFormat && <label className="block">
+                  {stepLabel(3, 'Screening format')}
+                  <select className="glass-input" value={screenFormat} onChange={(event) => {
+                    setScreenFormat(event.target.value);
+                    setTheater('');
+                  }}>
+                    <option value="">Any format</option>
+                    {['2D', '3D'].map((format) => <option key={format} value={format}>{format}</option>)}
+                  </select>
+                  {!loadingMovieTheaters && screenFormat && matchingTheaters.length === 0 &&
+                    <p className="mt-1.5 text-xs text-white/60">No {screenFormat} showtimes are listed yet. You can watch all theatres or enter one by name.</p>}
+                </label>}
+
                 {/* Theatre */}
                 <div>
-                  {stepLabel(showCity ? 3 : 2, 'Your theatre')}
+                  {stepLabel(showFormat ? 4 : showCity ? 3 : 2, 'Your theatre')}
                   <TheaterSelect
-                    options={suggestions}
+                    options={showFormat ? suggestions.map((item) => ({ ...item, distance: null })) : suggestions}
                     value={theater}
                     onChange={setTheater}
                     cityLabel={cityLabel}
-                    loading={loadingTheaters}
+                    loading={loadingTheaters || loadingMovieTheaters}
                     placeholder={suggestions.length ? 'Search your theatre…' : 'Theatre name (e.g. Cinepolis)…'}
                   />
                   <p className="text-[11px] text-white/40 mt-1.5">
-                    {loadingTheaters
+                    {loadingTheaters || loadingMovieTheaters
                       ? `Finding theatres in ${cityLabel || 'your city'}…`
                       : suggestions.length
                         ? `${suggestions.length} theatre${suggestions.length !== 1 ? 's' : ''} found${cityLabel ? ` in ${cityLabel}` : ''} — pick yours, or leave blank to watch every theatre.`
@@ -884,7 +949,7 @@ export default function AlertModal({
 
                 {/* Date */}
                 <div>
-                  {stepLabel(showCity ? 4 : 3, 'Show date')}
+                  {stepLabel(showFormat ? 5 : showCity ? 4 : 3, 'Show date')}
                   {showDates.length > 0 ? (
                     <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
                       <button
@@ -937,7 +1002,7 @@ export default function AlertModal({
 
                 {/* Telegram gate */}
                 <div>
-                  {stepLabel(showCity ? 5 : 4, 'Telegram notification')}
+                  {stepLabel(showFormat ? 6 : showCity ? 5 : 4, 'Telegram notification')}
                   {connected ? (
                     <div className="flex items-center gap-3 bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
                       <div className="w-9 h-9 rounded-xl bg-green-500/20 text-green-400 flex items-center justify-center shrink-0">
@@ -1016,7 +1081,7 @@ export default function AlertModal({
 
                 {/* Payment (server-quoted: plan slot → ₹50 per-movie → ₹99 plan) */}
                 <div>
-                  {stepLabel(showCity ? 6 : 5, 'Payment')}
+                  {stepLabel(showFormat ? 7 : showCity ? 6 : 5, 'Payment')}
                   {quoteLoading ? (
                     <div className="flex items-center gap-2 text-xs text-white/50 py-2">
                       <RefreshCw size={14} className="animate-spin" /> Checking the price…
@@ -1047,7 +1112,7 @@ export default function AlertModal({
                       </div>
 
                       <p className="text-[11px] text-white/40">
-                        PayU · UPI, cards or netbanking. Refund if the alert never fires.
+                        Secure checkout · UPI, cards or net banking. Refund if the alert never fires.
                       </p>
                     </div>
                   ) : quote?.mode === 'plan_required' ? (
@@ -1083,7 +1148,7 @@ export default function AlertModal({
                         className="glass-input mt-1" autoComplete="off" />
                     </label>
                     <label className="text-sm text-white/70">
-                      Mobile number for PayU
+                      Mobile number
                       <input type="tel" inputMode="numeric" autoComplete="tel-national"
                         value={phone} onChange={(e) => setPhone(e.target.value)}
                         pattern="[0-9]{10}" required className="glass-input mt-1" />
@@ -1094,12 +1159,15 @@ export default function AlertModal({
                   </div>
                 )}
                 {quoteError && <p role="alert" className="text-sm text-red-400">{quoteError}</p>}
+                {screenFormat && quote && !quote.screening_format_supported &&
+                  <p role="status" className="text-sm text-amber-300">Format-specific alerts are temporarily unavailable. Choose Any format to continue.</p>}
 
                 {/* Confirm */}
                 <div className="pt-1 space-y-3">
                   <button
                     type="submit"
-                    disabled={saving || !connected || quoteLoading || !quote || !!quoteError}
+                    disabled={saving || !connected || quoteLoading || !quote || !!quoteError ||
+                      Boolean(screenFormat && !quote?.screening_format_supported)}
                     className="btn-primary w-full justify-center text-base py-4 shadow-neon"
                   >
                     {saving ? (
@@ -1111,7 +1179,7 @@ export default function AlertModal({
                     ) : quote.mode === 'plan_slot' ? (
                       <><CheckCircle size={18} /> Use plan slot — free</>
                     ) : quote.mode === 'pay_per_alert' ? (
-                      <><IndianRupee size={18} /> Pay ₹{(quote.amount_paise / 100).toLocaleString('en-IN')} on PayU</>
+                      <><IndianRupee size={18} /> Pay ₹{(quote.amount_paise / 100).toLocaleString('en-IN')}</>
                     ) : (
                       <><IndianRupee size={18} /> Get plan — ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}</>
                     )}
@@ -1120,7 +1188,7 @@ export default function AlertModal({
                     <ShieldCheck size={13} className="text-green-400 shrink-0" />
                     {quote?.mode === 'plan_slot'
                       ? 'Scanned every minute · pause or delete anytime'
-                      : 'Secure PayU checkout · alert created after payment · refund if it never fires'}
+                      : 'Secure checkout · alert created after payment · refund if it never fires'}
                   </p>
                 </div>
               </form>
