@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Bell, Zap, MapPin, Languages, Timer, Shield, ArrowRight,
-  Send, Film, Ticket, CheckCircle2, Star, ChevronDown, Flame, IndianRupee,
+  Send, Film, Ticket, CheckCircle2, Star, ChevronDown, CalendarDays, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import TrackerSection, { getBrowseCity } from '../components/TrackerSection';
@@ -12,12 +12,40 @@ import AlertModal from '../components/AlertModal';
 import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
 
-const TICKER_ITEMS = [
-  'Avengers: Doomsday first-day booking alerts',
-  'Live showtimes fetched straight from official District listings',
-  '8 cities live — Hyderabad, Chennai, Bengaluru, Mumbai, Delhi, Pune, Kochi, Ahmedabad',
-  'Telegram alert the moment bookings open at your theatre',
-];
+const DOOMSDAY_POSTER = 'https://assets-in.bmscdn.com/discovery-catalog/events/tr:w-400,h-600,bg-CCCCCC,e-usm-2-2-0.5-0.008/et00439706-zlqtzyrupz-portrait.jpg';
+const INDIA_RELEASE = '2026-12-17T00:00:00+05:30';
+
+function ReleaseCountdown() {
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil((Date.parse(INDIA_RELEASE) - now) / 1000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= Date.parse(INDIA_RELEASE)) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  if (!seconds) return null;
+  const units = [
+    ['Days', Math.floor(seconds / 86400)],
+    ['Hours', Math.floor(seconds / 3600) % 24],
+    ['Minutes', Math.floor(seconds / 60) % 60],
+    ['Seconds', seconds % 60],
+  ];
+
+  return <div role="timer" aria-label="Countdown to the India release date"
+    className="grid max-w-sm grid-cols-4 gap-2 sm:gap-3">
+    {units.map(([label, value]) => (
+      <div key={label} className="rounded-xl border border-white/15 bg-black/30 px-1 py-2.5 text-center sm:py-3">
+        <div className="text-2xl font-black tabular-nums sm:text-3xl">{String(value).padStart(2, '0')}</div>
+        <div className="text-[11px] font-medium text-white/65">{label}</div>
+      </div>
+    ))}
+  </div>;
+}
 
 const STATS = [
   { icon: <Zap size={20} />, value: 'Live', label: 'Showtimes fetched on demand' },
@@ -44,7 +72,6 @@ const FEATURES = [
 
 export default function Home() {
   const navigate = useNavigate();
-  const [tickerIndex, setTickerIndex] = useState(0);
   const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible } = usePublicPricing();
   const [params, setParams] = useSearchParams();
   const promoOpen = params.get('alert') === 'doomsday';
@@ -55,11 +82,6 @@ export default function Home() {
     return next;
   }, { replace: true });
   const [tgStatus, setTgStatus] = useState(null);
-
-  useEffect(() => {
-    const t = setInterval(() => setTickerIndex((i) => (i + 1) % TICKER_ITEMS.length), 3000);
-    return () => clearInterval(t);
-  }, []);
 
   // Telegram state for the promo's alert modal (same as the movie page).
   useEffect(() => {
@@ -80,101 +102,41 @@ export default function Home() {
         <div className="absolute -top-20 right-0 w-[420px] h-[420px] bg-cinema-600/20 blur-[130px] rounded-full pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 relative">
-          {/* ============ DOOMSDAY PROMO ============ */}
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="relative overflow-hidden rounded-3xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-rose-500/10 to-violet-500/10 p-5 md:p-6 mb-8"
-          >
-            <div className="absolute -top-16 -right-10 w-64 h-64 bg-amber-500/20 blur-[90px] rounded-full pointer-events-none" />
-            <div className="relative flex flex-col sm:flex-row sm:items-center gap-4">
-              <div className="flex items-center gap-4 flex-1 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 text-black flex items-center justify-center flex-shrink-0 shadow-neon">
-                  <Flame size={24} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-amber-400 mb-0.5">
-                    {doomsdayOriginal ? 'First-day alert offer' : 'First-day booking alert'}
-                  </p>
-                  <h2 className="text-lg md:text-2xl font-black font-display tracking-tight truncate">
-                    Avengers: Doomsday
-                  </h2>
-                  <p className="text-xs md:text-sm text-white/50">
-                    Which theatre will open first? Get a Telegram alert when bookings open at yours.
-                  </p>
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-3">
-                {doomsday && <p className="flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
-                  {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
-                  <span className="text-2xl font-black text-white">{doomsday}</span>
-                  <span className="text-xs text-white/60">one-time</span>
-                </p>}
-                <button onClick={() => setPromoOpen(true)} className="btn-primary justify-center px-5 py-3 text-sm">
-                  Get booking alert <ArrowRight size={17} />
+          <article aria-labelledby="doomsday-feature" className="grid items-center gap-7 rounded-3xl border border-rose-400/20 bg-gradient-to-br from-[#261119] via-[#131016] to-[#101217] p-5 sm:p-8 md:grid-cols-[minmax(0,320px)_1fr] md:gap-12 lg:p-10">
+            <div className="relative mx-auto flex aspect-[2/3] w-full max-w-[240px] items-center justify-center overflow-hidden rounded-2xl bg-black/40 shadow-2xl md:max-w-none">
+              <Film aria-hidden="true" className="text-white/30" size={38} />
+              <img src={DOOMSDAY_POSTER} alt="Avengers: Doomsday theatrical poster" width="400" height="600"
+                fetchPriority="high" className="absolute inset-0 h-full w-full object-contain"
+                onError={(event) => { event.currentTarget.hidden = true; }} />
+            </div>
+            <div className="min-w-0">
+              <p className="mb-3 text-xs font-bold uppercase tracking-widest text-rose-300">First-day booking alerts</p>
+              <h1 id="doomsday-feature" className="font-display text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-7xl">
+                Avengers: <span className="text-rose-300">Doomsday</span>
+              </h1>
+              <p className="mb-3 mt-5 flex items-center gap-2 text-sm font-semibold text-white/85">
+                <CalendarDays className="shrink-0 text-rose-300" size={17} aria-hidden="true" />
+                India release <time dateTime="2026-12-17">17 December 2026</time>
+              </p>
+              <ReleaseCountdown />
+              <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/70 sm:text-base">
+                Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.
+              </p>
+              {doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
+                {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
+                <span className="text-2xl font-black text-white">{doomsday}</span>
+                <span className="text-xs text-white/65">one-time alert</span>
+              </p>}
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => setPromoOpen(true)} className="btn-primary justify-center px-5 py-3 text-sm">
+                  <Bell size={17} /> Set booking alert <ArrowRight size={17} />
+                </button>
+                <button type="button" onClick={scrollToTracker} className="btn-outline px-5 py-3 text-sm">
+                  Browse movies <ChevronDown size={16} />
                 </button>
               </div>
             </div>
-          </motion.div>
-
-          {/* live ticker */}
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="inline-flex items-center gap-3 bg-white/5 border border-white/10 rounded-full pl-3 pr-5 py-2 mb-8 backdrop-blur-xl"
-          >
-            <span className="flex items-center gap-2 bg-red-500/20 text-red-400 border border-red-500/30 rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" /> Live
-            </span>
-            <motion.span
-              key={tickerIndex}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="text-sm text-white/70 font-medium"
-            >
-              {TICKER_ITEMS[tickerIndex]}
-            </motion.span>
-          </motion.div>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="text-4xl sm:text-6xl lg:text-7xl font-black font-display tracking-tight leading-[1.05] max-w-4xl"
-          >
-            Be first when{' '}
-            <span className="bg-gradient-to-r from-accent-400 via-rose-400 to-cinema-500 bg-clip-text text-transparent">
-              bookings open.
-            </span>
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.12 }}
-            className="mt-6 text-lg md:text-xl text-white/60 max-w-2xl leading-relaxed"
-          >
-            MovieTracker watches <strong className="text-white/90">BookMyShow</strong> and{' '}
-            <strong className="text-white/90">District</strong> around the clock and pings you on
-            Telegram the second tickets open for your movie — at your theatre, in your city.
-          </motion.p>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.22 }}
-            className="mt-9 flex flex-wrap items-center gap-4"
-          >
-            <button onClick={scrollToTracker} className="btn-primary">
-              Start tracking <ArrowRight size={20} />
-            </button>
-            <button onClick={() => document.getElementById('how')?.scrollIntoView({ behavior: 'smooth' })} className="btn-outline">
-              How it works <ChevronDown size={18} />
-            </button>
-            <span className="text-sm text-white/40">Browse movies for free</span>
-          </motion.div>
-
+          </article>
           {/* stats strip */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
