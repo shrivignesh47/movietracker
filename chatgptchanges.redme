@@ -123,3 +123,4 @@ Movie page and seat finder
 - Publish the city movie catalogue on the homepage with poster cards, search, and release, language and genre filters.
 
 - The homepage Doomsday alert opens in the browsing city, loads theatres from both booking platforms and supports 2D and 3D tracking. Apply the screening-format migration and deploy the scanner before enabling format-specific checkout. Razorpay requests fail clearly when live checkout is unavailable. Online navigations revalidate the app shell after releases.
+- Prebooking uses the city-wide theatre list from both platforms and watches booking openings across every screening format.

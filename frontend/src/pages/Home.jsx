@@ -313,7 +313,7 @@ export default function Home() {
         onClose={() => setPromoOpen(false)}
         initial={{ movieTitle: 'Avengers: Doomsday', cityCode: getBrowseCity().code, cityName: getBrowseCity().name }}
         showCity
-        showFormat
+        prebooking
         tgStatus={tgStatus}
         refreshTg={refreshTg}
       />

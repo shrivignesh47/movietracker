@@ -53,7 +53,6 @@ const spreadPicks = (pool, count) => {
 const retriedLists = new Set();
 
 const normTitle = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const screenDimension = (format) => String(format || '').match(/\b[23]D\b/i)?.[0].toUpperCase();
 const doomsday = {
   title: 'Avengers: Doomsday', source: 'bookmyshow', source_movie_id: 'ET00439706',
   slug: 'avengers-doomsday', alt_movie_id: 'MV176735', alt_slug: 'avengers-doomsday',
@@ -112,7 +111,7 @@ export default function AlertModal({
   refreshTg,
   initial = {},
   showCity = false,
-  showFormat = false,
+  prebooking = false,
   onSaved,
 }) {
   const navigate = useNavigate();
@@ -127,8 +126,6 @@ export default function AlertModal({
   const [cityCode, setCityCode] = useState('');
   const [cityName, setCityName] = useState('');
   const [theater, setTheater] = useState('');
-  const [screenFormat, setScreenFormat] = useState('');
-  const [formatTheaters, setFormatTheaters] = useState([]);
   const [citySuggestions, setCitySuggestions] = useState([]);   // city-wide union (both platforms)
   const [movieSuggestions, setMovieSuggestions] = useState([]); // picked movie's own theatres
   const [loadingTheaters, setLoadingTheaters] = useState(false);
@@ -158,8 +155,6 @@ export default function AlertModal({
     setCityCode(initial.cityCode || '');
     setCityName(initial.cityName || '');
     setTheater(initial.theater || '');
-    setScreenFormat('');
-    setFormatTheaters([]);
     setLoadingMovieTheaters(false);
     setCitySuggestions([]);
     setMovieSuggestions([]);
@@ -224,10 +219,8 @@ export default function AlertModal({
   // Always the union: the movie's own theatres first (most relevant), then
   // every other theatre we know in the city from BOTH platforms — including
   // ones that haven't started listing this movie yet.
-  const matchesFormat = ({ sessions }) => sessions?.some(({ format }) => screenDimension(format) === screenFormat);
-  const matchingTheaters = screenFormat ? formatTheaters.filter(matchesFormat) : [];
-  const suggestions = screenFormat
-    ? mergeSuggestions(matchingTheaters)
+  const suggestions = prebooking
+    ? citySuggestions.map((item) => ({ ...item, distance: null }))
     : mergeSuggestions(initialSuggestions, movieSuggestions, citySuggestions);
   const showDates = Array.isArray(initial.showDates) ? initial.showDates : [];
 
@@ -414,11 +407,11 @@ export default function AlertModal({
   // a subset of the city's) — from BOTH platforms, merged together. It is
   // merged IN FRONT of the city-wide union, never replace the union, so
   // theatres that haven't started listing it stay listed.
-  const listedMovie = showFormat && cityMovies.find((movie) => normTitle(movie.title) === normTitle(movieTitle));
+  const listedMovie = prebooking && cityMovies.find((movie) => normTitle(movie.title) === normTitle(movieTitle));
   const movieForTheaters = selectedMovieMeta || listedMovie ||
-    (showFormat && normTitle(movieTitle) === normTitle(doomsday.title) ? doomsday : null);
+    (prebooking && normTitle(movieTitle) === normTitle(doomsday.title) ? doomsday : null);
   useEffect(() => {
-    if (!open || !movieForTheaters || !cityCode) {
+    if (!open || prebooking || !movieForTheaters || !cityCode) {
       setLoadingMovieTheaters(false);
       return;
     }
@@ -443,11 +436,11 @@ export default function AlertModal({
         altSlug: m.slug || null,
       };
     };
-    const fetchOne = async (platform, overrideId, date) => {
+    const fetchOne = async (platform) => {
       const { id, slug, altId, altSlug } = idsFor(platform);
-      if (!id && !overrideId) return null;
+      if (!id) return null;
       try {
-        const res = await fetchTheaters(platform, overrideId || id, cityCode, { slug, altId, altSlug, date });
+        const res = await fetchTheaters(platform, id, cityCode, { slug, altId, altSlug });
         return res.data;
       } catch {
         return null;
@@ -458,19 +451,10 @@ export default function AlertModal({
     setLoadingMovieTheaters(true);
     (async () => {
       try {
-        const isDoomsday = showFormat && normTitle(m.title) === normTitle(doomsday.title);
-        const upcomingDate = isDoomsday && new Date() < new Date('2026-12-17T00:00:00+05:30')
-          ? '2026-12-17' : undefined;
-        const variants = isDoomsday && cityCode === 'coimbatore' ? ['ET00526306', 'ET00526312'] : [];
-        const feeds = await Promise.all([
-          fetchOne('bookmyshow', undefined, upcomingDate),
-          fetchOne('district', undefined, upcomingDate),
-          ...variants.map((id) => fetchOne('bookmyshow', id, upcomingDate)),
-        ]);
+        const feeds = await Promise.all([fetchOne('bookmyshow'), fetchOne('district')]);
         if (cancelled) return;
         setMovieSuggestions(mergeSuggestions(...feeds.filter(Boolean).flatMap((feed) =>
           [feed.suggestions || [], feed.theaters || []])));
-        setFormatTheaters(feeds.flatMap((feed) => feed?.theaters || []));
       } catch {
         if (!cancelled) setMovieSuggestions([]);
       } finally {
@@ -479,7 +463,7 @@ export default function AlertModal({
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, movieForTheaters, cityCode, showFormat]);
+  }, [open, movieForTheaters, cityCode, prebooking]);
 
   // While an OTP is on screen, listen for the bot linking the account.
   useEffect(() => {
@@ -561,7 +545,6 @@ export default function AlertModal({
       city_name: cityName || initial.cityName || null,
       theater_name: theater.trim() || null,
       language: selectedMovieMeta?.language || (sameAsInitial ? initial.language : null) || null,
-      screening_format: screenFormat || null,
       target_date: targetDate || null,
     };
   };
@@ -574,10 +557,6 @@ export default function AlertModal({
     }
     if (!cityCode) {
       toast.error('Choose a city for your alert.');
-      return;
-    }
-    if (screenFormat && !quote?.screening_format_supported) {
-      toast.error('Format-specific alerts are temporarily unavailable.');
       return;
     }
     if (!user) return; // sign-in panel is showing instead
@@ -789,7 +768,7 @@ export default function AlertModal({
                       Set your alert
                     </h3>
                     <p className="text-xs text-white/50">
-                      Theatre → date → Telegram. We watch, you get pinged.
+                      {prebooking ? 'Choose a theatre and get a Telegram alert when bookings open.' : 'Theatre → date → Telegram. We watch, you get pinged.'}
                     </p>
                   </div>
                 </div>
@@ -802,8 +781,6 @@ export default function AlertModal({
                     value={movieTitle}
                     onChange={(e) => {
                       setMovieTitle(e.target.value);
-                      setScreenFormat('');
-                      setFormatTheaters([]);
                       if (selectedMovieMeta) {
                         setSelectedMovieMeta(null);
                         // back to the city-wide theatre list (movie's own drop out of the merge)
@@ -904,9 +881,7 @@ export default function AlertModal({
                         setCityMovies([]);
                         setCitySuggestions([]);
                         setMovieSuggestions([]);
-                        setFormatTheaters([]);
                         setSelectedMovieMeta(null);
-                        setScreenFormat('');
                         setTheater('');
                       }}
                       placeholder="Search any Indian city…"
@@ -914,24 +889,11 @@ export default function AlertModal({
                   </div>
                 )}
 
-                {showFormat && <label className="block">
-                  {stepLabel(3, 'Screening format')}
-                  <select className="glass-input" value={screenFormat} onChange={(event) => {
-                    setScreenFormat(event.target.value);
-                    setTheater('');
-                  }}>
-                    <option value="">Any format</option>
-                    {['2D', '3D'].map((format) => <option key={format} value={format}>{format}</option>)}
-                  </select>
-                  {!loadingMovieTheaters && screenFormat && matchingTheaters.length === 0 &&
-                    <p className="mt-1.5 text-xs text-white/60">No {screenFormat} showtimes are listed yet. You can watch all theatres or enter one by name.</p>}
-                </label>}
-
                 {/* Theatre */}
                 <div>
-                  {stepLabel(showFormat ? 4 : showCity ? 3 : 2, 'Your theatre')}
+                  {stepLabel(showCity ? 3 : 2, 'Your theatre')}
                   <TheaterSelect
-                    options={showFormat ? suggestions.map((item) => ({ ...item, distance: null })) : suggestions}
+                    options={suggestions}
                     value={theater}
                     onChange={setTheater}
                     cityLabel={cityLabel}
@@ -949,7 +911,7 @@ export default function AlertModal({
 
                 {/* Date */}
                 <div>
-                  {stepLabel(showFormat ? 5 : showCity ? 4 : 3, 'Show date')}
+                  {stepLabel(showCity ? 4 : 3, 'Show date')}
                   {showDates.length > 0 ? (
                     <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
                       <button
@@ -1002,7 +964,7 @@ export default function AlertModal({
 
                 {/* Telegram gate */}
                 <div>
-                  {stepLabel(showFormat ? 6 : showCity ? 5 : 4, 'Telegram notification')}
+                  {stepLabel(showCity ? 5 : 4, 'Telegram notification')}
                   {connected ? (
                     <div className="flex items-center gap-3 bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
                       <div className="w-9 h-9 rounded-xl bg-green-500/20 text-green-400 flex items-center justify-center shrink-0">
@@ -1081,7 +1043,7 @@ export default function AlertModal({
 
                 {/* Payment (server-quoted: plan slot → ₹50 per-movie → ₹99 plan) */}
                 <div>
-                  {stepLabel(showFormat ? 7 : showCity ? 6 : 5, 'Payment')}
+                  {stepLabel(showCity ? 6 : 5, 'Payment')}
                   {quoteLoading ? (
                     <div className="flex items-center gap-2 text-xs text-white/50 py-2">
                       <RefreshCw size={14} className="animate-spin" /> Checking the price…
@@ -1159,15 +1121,12 @@ export default function AlertModal({
                   </div>
                 )}
                 {quoteError && <p role="alert" className="text-sm text-red-400">{quoteError}</p>}
-                {screenFormat && quote && !quote.screening_format_supported &&
-                  <p role="status" className="text-sm text-amber-300">Format-specific alerts are temporarily unavailable. Choose Any format to continue.</p>}
 
                 {/* Confirm */}
                 <div className="pt-1 space-y-3">
                   <button
                     type="submit"
-                    disabled={saving || !connected || quoteLoading || !quote || !!quoteError ||
-                      Boolean(screenFormat && !quote?.screening_format_supported)}
+                    disabled={saving || !connected || quoteLoading || !quote || !!quoteError}
                     className="btn-primary w-full justify-center text-base py-4 shadow-neon"
                   >
                     {saving ? (
