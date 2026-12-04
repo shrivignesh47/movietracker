@@ -503,12 +503,13 @@ export const checkout = {
   quote: (movieTitle, couponCode) => ef('/checkout', { action: 'quote', movie_title: movieTitle, coupon_code: couponCode }),
   quotePlan: (couponCode) => ef('/checkout', { action: 'quote', subscription: true, coupon_code: couponCode }),
   // params: { product_type, movie_title?, alert?, coupon_code? }
-  pay: (params) => ef('/checkout', { action: 'pay', ...params }),
+  pay: (params) => ef('/checkout', { action: 'pay', gateway: 'razorpay', ...params }),
   useSlot: (alert) => ef('/checkout', { action: 'use_slot', alert }),
 };
 
 export const payments = {
   verify: (txnid) => ef('/payu-verify', { txnid }),
+  verifyRazorpay: (proof) => ef('/verify-payment', proof),
 };
 
 export const plans = {

@@ -2,7 +2,8 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, CreditCard, ShieldCheck } from 'lucide-react';
 import { checkout, plans as planApi, supabase } from '../api';
-import submitToPayu from '../submitToPayu';
+import submitPayment from '../submitPayment';
+import { toast } from 'react-hot-toast';
 
 const amount = (paise) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR',
@@ -102,7 +103,13 @@ export default function Subscription() {
         expected_plan_days: offer.plan_days,
       });
       if (error) throw new Error(error.message || error.error || 'Could not start payment.');
-      submitToPayu(data.action, data.fields);
+      const payment = await submitPayment(data, phone.trim(), setPaymentError);
+      if (payment) {
+        setSaving(false);
+        setPaymentError('');
+        setRefresh((previous) => previous + 1);
+        toast.success('Payment confirmed. Your plan is active.');
+      }
     } catch (error) {
       setPaymentError(error.message);
       setSaving(false);

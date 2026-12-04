@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payuKey, payuMode, payuReady, payuSalt, sha512, siteOrigin } from "../_shared/payu.ts";
+import { createRazorpayOrder, razorpayKeyId, razorpayMode, razorpayReady } from "../_shared/razorpay.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -35,7 +36,7 @@ Deno.serve(async (req) => {
     if (!user?.email) return json({ error: "Sign in required" }, 401);
 
     const body = await req.json().catch(() => null);
-    const action = body?.action;
+    const action = body?.action === "create-order" ? "pay" : body?.action;
     if (!["quote", "pay", "use_slot"].includes(action)) return json({ error: "Invalid action" }, 400);
     const subscription = body.subscription === true && action !== "use_slot";
     const alert = subscription ? null : readAlert(body.alert);
@@ -122,17 +123,25 @@ Deno.serve(async (req) => {
       return json({ error: "The checkout price or plan changed. Review the updated offer before paying." }, 409);
     }
     const phone = String(body.phone || "").trim();
-    if (!/^\d{10}$/.test(phone)) return json({ error: "Enter a 10-digit mobile number for PayU." }, 400);
-    if (!payuReady()) return json({ error: "PayU checkout is currently unavailable." }, 503);
+    if (!/^\d{10}$/.test(phone)) return json({ error: "Enter a 10-digit mobile number." }, 400);
+    if (!Number.isSafeInteger(finalAmount) || finalAmount < 100) return json({ error: "Order amount must be at least ₹1." }, 400);
+    const useRazorpay = razorpayReady && body.gateway === "razorpay" &&
+      (razorpayMode === "live" || !Deno.env.get("SB_REGION"));
+    if (!useRazorpay && !payuReady()) return json({ error: "Secure checkout is currently unavailable." }, 503);
 
-    const txnid = "MT" + crypto.randomUUID().replaceAll("-", "").slice(0, 22).toUpperCase();
+    const txnid = (useRazorpay ? "RZ" : "MT") + crypto.randomUUID().replaceAll("-", "").slice(0, 22).toUpperCase();
+    const order = useRazorpay ? await createRazorpayOrder(finalAmount, txnid) : null;
+    if (useRazorpay && (!/^order_[a-zA-Z0-9]+$/.test(order?.id) || order.amount !== finalAmount ||
+        order.currency !== "INR" || order.receipt !== txnid)) throw new Error("Razorpay order could not be validated");
     const { data: payment, error } = await admin.from("payments").insert({
       user_id: user.id, txnid, amount_paise: finalAmount, discount_paise: discount,
       product_type: product, movie_key: key, coupon_id: couponId, alert_payload: alert ?? {},
       plan_trackers: product === "plan" ? trackers : null, plan_days: product === "plan" ? days : null,
-      payu_mode: payuMode,
+      payu_mode: useRazorpay ? razorpayMode : payuMode,
+      ...(order ? { gateway: "razorpay", razorpay_order_id: order.id } : {}),
     }).select("id").single();
     if (error) throw error;
+    if (order) return json({ gateway: "razorpay", order_id: order.id, amount: order.amount, currency: order.currency, key_id: razorpayKeyId });
 
     const { data: profile } = await admin.from("profiles").select("name").eq("id", user.id).maybeSingle();
     const firstname = safeField(profile?.name || "Movie Fan").slice(0, 40);

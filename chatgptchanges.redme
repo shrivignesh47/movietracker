@@ -89,3 +89,6 @@ Individual delivery evidence
 
 MovieTracker branding
 - Updated the website header and footer with the transparent MovieTracker logo and a light wordmark for the dark theme.
+
+Razorpay checkout
+- Added order creation, Standard Checkout and captured payment verification for alerts and plans. Hosted Razorpay checkout requires a live key.

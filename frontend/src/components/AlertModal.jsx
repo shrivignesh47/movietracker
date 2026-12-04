@@ -1,4 +1,4 @@
-import submitToPayu from '../submitToPayu';
+import submitPayment from '../submitPayment';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -578,8 +578,13 @@ export default function AlertModal({
 
       const { data, error } = await checkout.pay(params);
       if (error) throw new Error(error.message || error.error || 'Could not start the payment');
-      submitToPayu(data.action, data.fields);
-      // Page navigates to PayU — keep the spinner on the way out.
+      const payment = await submitPayment(data, phone, (message) => toast.error(message));
+      if (payment) {
+        setSaving(false);
+        toast.success('Payment confirmed. Your alert is active.');
+        onClose();
+        navigate('/alerts');
+      }
       return;
     } catch (err) {
       toast.error(err.message || 'Failed to save alert');

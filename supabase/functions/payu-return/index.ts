@@ -6,7 +6,7 @@ Deno.serve(async (req) => {
   try {
     const f = new URLSearchParams(await req.text());
     const txnid = f.get("txnid") || "";
-    if (!/^[A-Z0-9]{1,25}$/.test(txnid) || !payuKey || !payuSalt || f.get("key") !== payuKey) {
+    if (!/^[A-Z0-9]{1,25}$/.test(txnid) || txnid.startsWith("RZ") || !payuKey || !payuSalt || f.get("key") !== payuKey) {
       return new Response("Invalid callback", { status: 400 });
     }
 

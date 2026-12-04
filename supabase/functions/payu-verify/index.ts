@@ -16,7 +16,7 @@ Deno.serve(async (req) => {
     const { data: { user } } = await admin.auth.getUser(req.headers.get("Authorization")?.replace(/^Bearer /i, ""));
     if (!user) return json({ error: "Sign in required" }, 401);
     const { txnid } = await req.json();
-    if (typeof txnid !== "string" || !/^[A-Z0-9]{1,25}$/.test(txnid)) {
+    if (typeof txnid !== "string" || !/^[A-Z0-9]{1,25}$/.test(txnid) || txnid.startsWith("RZ")) {
       return json({ error: "Invalid transaction ID" }, 400);
     }
     const lookup = () => admin.from("payments").select("*").eq("txnid", txnid).eq("user_id", user.id).maybeSingle();
