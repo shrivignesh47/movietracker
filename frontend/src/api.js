@@ -25,9 +25,13 @@ EF.interceptors.request.use(async (config) => {
 // ============================================
 // Auth
 // ============================================
+const emailRedirectTo = 'https://movietracker.webuildin.tech/login';
+
 export const auth = {
   signup: (email, password, name) =>
-    supabase.auth.signUp({ email, password, options: { data: { name } } }),
+    supabase.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo } }),
+  resendConfirmation: (email) =>
+    supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo } }),
   login: (email, password) =>
     supabase.auth.signInWithPassword({ email, password }),
   me: () => supabase.auth.getUser(),

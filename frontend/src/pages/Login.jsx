@@ -12,6 +12,8 @@ export default function Login({ onAdminSignIn } = {}) {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [resending, setResending] = useState(false);
   const navigate = useNavigate();
   const from = searchParams.get('from') || '/';
   const returnTo = /^\/(?![\/\\])/.test(from) && !/[\\\u0000-\u001f]/.test(from) ? from : '/';
@@ -50,15 +52,33 @@ export default function Login({ onAdminSignIn } = {}) {
           navigate(returnTo, { replace: true });
           return;
         }
-        toast.success('Check your email to confirm your account, then sign in.');
+        setPendingEmail(email.trim());
         setMode('login');
       }
     } catch (err) {
-      toast.error(err.message || 'Something went wrong');
+      if (err.code === 'email_not_confirmed') setPendingEmail(email.trim());
+      else if (err.code === 'email_address_not_authorized') {
+        toast.error('Verification email is unavailable for this address. Contact MovieTracker support.');
+      } else toast.error(err.message || 'Something went wrong');
     } finally {
       setLoading(false);
     }
   };
+
+  async function resendConfirmation() {
+    setResending(true);
+    try {
+      const { error } = await auth.resendConfirmation(pendingEmail);
+      if (error) throw error;
+      toast.success('Confirmation requested. Check your inbox and spam folder.');
+    } catch (error) {
+      toast.error(error.status === 429
+        ? 'Please wait a moment before requesting another email.'
+        : 'Could not resend the confirmation email. Contact MovieTracker support if this continues.');
+    } finally {
+      setResending(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-dark-980 flex items-center justify-center px-4">
@@ -106,7 +126,7 @@ export default function Login({ onAdminSignIn } = {}) {
               <input
                 type="email" id="login-email" autoComplete="username" required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setEmail(e.target.value); setPendingEmail(''); }}
                 placeholder="you@example.com"
                 className="glass-input"
               />
@@ -136,12 +156,20 @@ export default function Login({ onAdminSignIn } = {}) {
             </button>
           </form>
 
+          {pendingEmail && <div className="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-sm">
+            <p role="status" className="text-amber-200">Email not confirmed. Check your inbox and spam folder for the confirmation link.</p>
+            <button type="button" disabled={resending || loading} onClick={resendConfirmation}
+              className="mt-2 font-semibold text-accent-300 underline disabled:opacity-50">
+              {resending ? 'Requesting email…' : 'Resend confirmation email'}
+            </button>
+          </div>}
+
           {!onAdminSignIn && <p className="text-center text-sm text-white/50 mt-8">
             {mode === 'login'
               ? "Don't have an account? "
               : 'Already have an account? '}
             <button
-              onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
+              onClick={() => { setPendingEmail(''); setMode(mode === 'login' ? 'signup' : 'login'); }}
               className="text-accent-400 font-semibold hover:text-accent-300 transition-colors ml-1"
             >
               {mode === 'login' ? 'Sign up' : 'Sign in'}

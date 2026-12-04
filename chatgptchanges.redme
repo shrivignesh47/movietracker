@@ -125,3 +125,5 @@ Movie page and seat finder
 - The homepage Doomsday alert opens in the browsing city, loads theatres from both booking platforms and supports 2D and 3D tracking. Apply the screening-format migration and deploy the scanner before enabling format-specific checkout. Razorpay requests fail clearly when live checkout is unavailable. Online navigations revalidate the app shell after releases.
 - Prebooking uses the city-wide theatre list from both platforms and watches booking openings across every screening format.
 - Feature Avengers: Doomsday on the homepage with its catalogue poster, India release countdown, and direct booking-alert action.
+- Sign-in shows a resend action for unconfirmed email addresses and explains verification delivery errors.
+- Signup and resend request the production login URL for email confirmation. The hosted Supabase redirect allow-list includes that exact URL.
