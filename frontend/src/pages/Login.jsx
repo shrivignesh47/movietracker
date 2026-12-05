@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Mail, Lock, ArrowRight, ChevronRight } from 'lucide-react';
+import { Mail, Eye, EyeOff, ArrowRight, ChevronRight } from 'lucide-react';
 import { auth, supabase } from '../api';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
@@ -10,6 +10,7 @@ export default function Login({ onAdminSignIn } = {}) {
   const [mode, setMode] = useState(searchParams.get('mode') === 'signup' ? 'signup' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
   const [pendingEmail, setPendingEmail] = useState('');
@@ -135,13 +136,17 @@ export default function Login({ onAdminSignIn } = {}) {
               <label htmlFor="login-password" className="text-xs font-semibold text-white/40 uppercase tracking-wider">Password</label>
               <div className="relative">
                 <input
-                  type="password" id="login-password" autoComplete={onAdminSignIn || mode === "login" ? "current-password" : "new-password"} required
+                  type={showPassword ? 'text' : 'password'} id="login-password" autoComplete={onAdminSignIn || mode === "login" ? "current-password" : "new-password"} required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   className="glass-input pr-12"
                 />
-                <Lock size={18} className="absolute right-4 top-4 text-white/40" />
+                <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-controls="login-password"
+                  className="absolute inset-y-0 right-1 flex items-center px-3 text-white/60 hover:text-white"
+                  onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
               </div>
             </div>
 

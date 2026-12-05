@@ -72,7 +72,7 @@ export default function AdminPaidCustomers() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold">Paid customers</h2>
-          <p className="mt-1 text-sm text-white/55">Successful live PayU payments in INR before refunds.</p>
+          <p className="mt-1 text-sm text-white/55">Successful live payments in INR before refunds.</p>
         </div>
         <button className="btn-primary" type="button" disabled={exporting || !rows.length} onClick={exportWorkbook}>
           <Download size={16} /> {exporting ? 'Preparing workbook...' : 'Download Excel'}

@@ -11,11 +11,12 @@ export default function AdminOffers() {
   const [code, setCode] = useState('');
   const [discountType, setDiscountType] = useState('percent');
   const [busy, setBusy] = useState(false);
+  const [editingPrice, setEditingPrice] = useState(null);
 
   async function load() {
     const [movieRows, couponRows] = await Promise.all([
-      supabase.from('movie_pricing').select('*').order('movie_title'),
-      supabase.from('coupons').select('*').order('id', { ascending: false }),
+      supabase.from('movie_pricing').select('*').is('archived_at', null).order('movie_title'),
+      supabase.from('coupons').select('*').is('archived_at', null).order('id', { ascending: false }),
     ]);
     if (movieRows.error || couponRows.error) throw movieRows.error || couponRows.error;
     setPrices(movieRows.data);
@@ -50,13 +51,14 @@ export default function AdminOffers() {
     const price = Math.round(Number(values.get('price')) * 100);
     const reference = values.get('reference') ? Math.round(Number(values.get('reference')) * 100) : null;
     if (reference !== null && reference <= price) return toast.error('The original price must be higher than the offer price.');
-    if (await save(supabase.from('movie_pricing').upsert({
-      movie_key: key, movie_title: title,
-      price_paise: price,
-      ...(reference !== null || prices.some((row) => row.movie_key === key && row.reference_price_paise != null)
-        ? { reference_price_paise: reference } : {}),
-      is_active: true,
-    }), 'Movie price saved')) form.reset();
+    const valuesToSave = { movie_title: title, price_paise: price, reference_price_paise: reference };
+    const operation = editingPrice
+      ? supabase.from('movie_pricing').update(valuesToSave).eq('movie_key', editingPrice.movie_key).is('archived_at', null)
+      : supabase.from('movie_pricing').upsert({ ...valuesToSave, movie_key: key, is_active: true, archived_at: null });
+    if (await save(operation.select('movie_key').single(), 'Movie price saved')) {
+      setEditingPrice(null);
+      form.reset();
+    }
   }
 
   async function saveCoupon(event) {
@@ -80,26 +82,41 @@ export default function AdminOffers() {
     <div className="grid lg:grid-cols-2 gap-5">
       <section className="glass-panel p-6 rounded-3xl space-y-4">
         <h2 className="font-display font-bold text-xl">Movie prices</h2>
-        <form className="space-y-3" onSubmit={savePrice}>
+        <form key={editingPrice?.movie_key || 'new-price'} className="space-y-3" onSubmit={savePrice}>
           <label className="block text-sm">Movie title
-            <input className="glass-input mt-1" name="title" required maxLength={160} />
+            <input className="glass-input mt-1" name="title" defaultValue={editingPrice?.movie_title}
+              readOnly={Boolean(editingPrice)} required maxLength={160} />
           </label>
           <label className="block text-sm">Checkout price in rupees
-            <input className="glass-input mt-1" name="price" type="number" min="1" max="100000" step="0.01" required />
+            <input className="glass-input mt-1" name="price" type="number" min="1" max="100000" step="0.01"
+              defaultValue={editingPrice ? editingPrice.price_paise / 100 : ''} required />
           </label>
           <label className="block text-sm">Original price in rupees (optional)
-            <input className="glass-input mt-1" name="reference" type="number" min="1" max="100000" step="0.01" />
+            <input className="glass-input mt-1" name="reference" type="number" min="1" max="100000" step="0.01"
+              defaultValue={editingPrice?.reference_price_paise ? editingPrice.reference_price_paise / 100 : ''} />
           </label>
-          <button disabled={busy} className="btn-primary">Save movie price</button>
+          <div className="flex flex-wrap gap-2">
+            <button disabled={busy} className="btn-primary">{editingPrice ? 'Update movie price' : 'Save movie price'}</button>
+            {editingPrice && <button type="button" disabled={busy} className="btn-outline" onClick={() => setEditingPrice(null)}>Cancel edit</button>}
+          </div>
         </form>
         <ul className="divide-y divide-white/10">
           {prices.map((price) => (
-            <li key={price.movie_key} className="flex items-center justify-between gap-3 py-3 text-sm">
+            <li key={price.movie_key} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <span>{price.movie_title} · {price.reference_price_paise && <del className="mr-1 text-white/55">{money(price.reference_price_paise)}</del>}{money(price.price_paise)}</span>
+              <div className="flex flex-wrap gap-2">
+              <button disabled={busy} className="btn-outline" onClick={() => setEditingPrice(price)}>Edit</button>
               <button disabled={busy} className="btn-outline" onClick={() => save(
                 supabase.from('movie_pricing').update({ is_active: !price.is_active }).eq('movie_key', price.movie_key),
                 price.is_active ? 'Movie price disabled' : 'Movie price enabled',
               )}>{price.is_active ? 'Disable' : 'Enable'}</button>
+              <button disabled={busy} className="btn-outline text-red-300" onClick={async () => {
+                if (!window.confirm(`Delete the one-time offer for ${price.movie_title}? New alerts will use the plan when available.`)) return;
+                if (await save(supabase.rpc('archive_offer', { p_kind: 'movie', p_key: price.movie_key }), 'Movie price deleted')) {
+                  setEditingPrice((current) => current?.movie_key === price.movie_key ? null : current);
+                }
+              }}>Delete</button>
+              </div>
             </li>
           ))}
         </ul>
@@ -136,12 +153,19 @@ export default function AdminOffers() {
         </form>
         <ul className="divide-y divide-white/10">
           {coupons.map((coupon) => (
-            <li key={coupon.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+            <li key={coupon.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <span>{coupon.code} · {coupon.discount_type === 'percent' ? coupon.value + '%' : money(coupon.value)} · {coupon.used_count} used</span>
+              <div className="flex flex-wrap gap-2">
               <button disabled={busy} className="btn-outline" onClick={() => save(
                 supabase.from('coupons').update({ is_active: !coupon.is_active }).eq('id', coupon.id),
                 coupon.is_active ? 'Coupon disabled' : 'Coupon enabled',
               )}>{coupon.is_active ? 'Disable' : 'Enable'}</button>
+              <button disabled={busy} className="btn-outline text-red-300" onClick={() => {
+                if (window.confirm(`Delete coupon ${coupon.code}? Customers can no longer apply it.`)) {
+                  save(supabase.rpc('archive_offer', { p_kind: 'coupon', p_key: String(coupon.id) }), 'Coupon deleted');
+                }
+              }}>Delete</button>
+              </div>
             </li>
           ))}
         </ul>

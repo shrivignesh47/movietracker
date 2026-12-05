@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Megaphone, Plus, Save } from 'lucide-react';
+import { LayoutTemplate, Megaphone, Plus, Save } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { supabase } from '../api';
 import { promotionUrl } from '../promotionUrl';
@@ -65,13 +65,21 @@ export default function AdminPromotions() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-outline" disabled={busy} onClick={() => setDraft(ticker || empty('ticker'))}>
-          <Megaphone size={15} /> {ticker ? 'Edit header announcement' : 'Add header announcement'}
-        </button>
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => setDraft(empty('card'))}>
-          <Plus size={15} /> Add promotional card
-        </button>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <section className="admin-card p-4">
+          <h3 className="flex items-center gap-2 font-bold"><Megaphone size={17} /> Header announcement</h3>
+          <p className="mt-1 text-sm text-white/60">Scrolling text at the top of the site.</p>
+          <button type="button" className="btn-outline mt-3" disabled={busy} onClick={() => setDraft(ticker || empty('ticker'))}>
+            {ticker ? 'Edit announcement' : 'Add announcement'}
+          </button>
+        </section>
+        <section className="admin-card p-4">
+          <h3 className="flex items-center gap-2 font-bold"><LayoutTemplate size={17} /> Homepage promotions</h3>
+          <p className="mt-1 text-sm text-white/60">{cards.filter((card) => card.is_visible).length} of {cards.length} cards published</p>
+          <button type="button" className="btn-primary mt-3" disabled={busy} onClick={() => setDraft(empty('card'))}>
+            <Plus size={15} /> Add promotional card
+          </button>
+        </section>
       </div>
 
       {draft && <form className="admin-card space-y-3 p-4" onSubmit={save}>
@@ -100,19 +108,22 @@ export default function AdminPromotions() {
           Show publicly
         </label>
         <div className="flex gap-2">
-          <button type="submit" className="btn-primary" disabled={busy}><Save size={15} /> Save promotion</button>
+          <button type="submit" className="btn-primary" disabled={busy}>
+            <Save size={15} /> {draft.kind === 'ticker' ? 'Save announcement' : 'Save promotional card'}
+          </button>
           <button type="button" className="btn-outline" disabled={busy} onClick={() => setDraft(null)}>Cancel editing</button>
         </div>
       </form>}
 
+      {!items.length && <p className="text-sm text-white/60">No announcements or promotional cards yet.</p>}
       <ul className="divide-y divide-white/10">
         {[...(ticker ? [ticker] : []), ...cards].map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div className="min-w-0">
             <p className="text-sm font-semibold">{item.kind === 'ticker' ? 'Header announcement' : item.title}</p>
             <p className="mt-1 max-w-lg break-words text-xs text-white/65">{item.message}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className={item.is_visible ? 'text-xs text-emerald-300' : 'text-xs text-white/55'}>{item.is_visible ? 'Shown' : 'Hidden'}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={item.is_visible ? 'text-xs text-emerald-300' : 'text-xs text-white/55'}>{item.is_visible ? 'Published' : 'Hidden'}</span>
             <button type="button" className="btn-outline" disabled={busy} onClick={() => setDraft(item)}>Edit</button>
             <button type="button" className="btn-outline" disabled={busy} onClick={async () => {
               const visible = !item.is_visible;
