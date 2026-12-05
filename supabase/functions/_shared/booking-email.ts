@@ -1,5 +1,12 @@
 export function bookingEmailConfig() {
-  const key = Deno.env.get("RESEND_API_KEY")?.trim();
-  const from = Deno.env.get("BOOKING_EMAIL_FROM")?.trim();
-  return key && from ? { key, from } : null;
+  const token = Deno.env.get("BOOKING_SMTP_TOKEN")?.trim();
+  const endpoint = Deno.env.get("BOOKING_SMTP_URL")?.trim();
+  if (!token || !endpoint) return null;
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol === "https:" && !url.username && !url.password) return { token, endpoint };
+  } catch {
+    // The switch stays unavailable for a malformed relay URL.
+  }
+  return null;
 }

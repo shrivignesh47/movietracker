@@ -16,6 +16,9 @@ verify_jwt = false
 [functions.check-alerts]
 verify_jwt = false
 
+[functions.booking-smtp]
+verify_jwt = false
+
 [functions.payu-return]
 verify_jwt = false
 

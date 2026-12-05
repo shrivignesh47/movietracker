@@ -2,11 +2,12 @@ type EmailJob = { id: string; recipient: string; message: string; attempts: numb
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function drainBookingEmails(
-  db: any, config: { key: string; from: string }, stopAt: number, scanning: () => boolean,
+  db: any, config: { token: string; endpoint: string }, stopAt: number, scanning: () => boolean,
   send: typeof fetch = fetch,
 ) {
   let accepted = 0;
-  while (Date.now() + 6500 < stopAt) {
+  let attempted = 0;
+  while (attempted < 25 && Date.now() + 12000 < stopAt) {
     const started = Date.now();
     const { data, error } = await db.rpc("scanner_claim_booking_email");
     if (error) throw error;
@@ -16,39 +17,40 @@ export async function drainBookingEmails(
       await wait(900);
       continue;
     }
-    let status = 0;
-    let providerId: string | null = null;
-    let retrySeconds = Math.min(120, 5 * 2 ** Math.min(job.attempts, 5));
+    attempted++;
+    let outcome = "uncertain";
+    let messageId: string | null = null;
     try {
-      const response = await send("https://api.resend.com/emails", {
+      const response = await send(config.endpoint, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${config.key}`,
-          "Content-Type": "application/json",
-          "Idempotency-Key": `movietracker-booking/${job.id}`,
-        },
-        body: JSON.stringify({ from: config.from, to: [job.recipient],
-          subject: "MovieTracker booking alert", text: job.message }),
-        signal: AbortSignal.timeout(6000),
+        redirect: "error",
+        headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id, recipient: job.recipient, message: job.message }),
+        signal: AbortSignal.timeout(11000),
       });
-      status = response.status;
-      const result = response.ok ? await response.json().catch(() => null) : null;
-      if (typeof result?.id === "string" && result.id) providerId = result.id;
-      const delay = Number(response.headers.get("Retry-After"));
-      if (Number.isFinite(delay) && delay > 0) retrySeconds = Math.min(1800, Math.max(delay, retrySeconds));
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.outcome === "accepted" && typeof result.message_id === "string") {
+        outcome = "accepted";
+        messageId = result.message_id;
+      } else if (response.status === 503 && ["retry", "unavailable"].includes(result?.outcome)) {
+        outcome = result.outcome;
+      } else if ([400, 401, 422].includes(response.status) && ["invalid", "unauthorized", "rejected"].includes(result?.outcome)) {
+        outcome = result.outcome === "unauthorized" ? "unavailable" : "failed";
+      }
     } catch {
-      // Keep the same idempotency key on an ambiguous network failure.
+      // The SMTP server may already have accepted the email. Avoid a duplicate.
     }
-    const retryable = !status || status === 429 || status === 409 || status >= 500 || (status >= 200 && status < 300);
-    const retry = !providerId && retryable && job.attempts < 6;
+    const retry = ["retry", "unavailable"].includes(outcome) && job.attempts < 6;
+    const retrySeconds = Math.min(120, 5 * 2 ** Math.min(job.attempts, 5));
     const update = retry
-      ? { available_at: new Date(Date.now() + retrySeconds * 1000).toISOString() }
-      : { outcome: providerId ? "accepted" : "failed", provider_id: providerId, recipient: null, message: null };
+      ? { smtp_started_at: null, available_at: new Date(Date.now() + retrySeconds * 1000).toISOString() }
+      : { outcome: ["retry", "unavailable"].includes(outcome) ? "failed" : outcome,
+        smtp_started_at: null, provider_id: messageId, recipient: null, message: null };
     const { error: saveError } = await db.from("booking_email_queue").update(update)
       .eq("id", job.id).eq("outcome", "pending").eq("attempts", job.attempts);
     if (saveError) throw saveError;
-    if (providerId) accepted++;
-    if (status === 401 || status === 403 || status === 429) break;
+    if (outcome === "accepted") accepted++;
+    if (outcome === "unavailable" || outcome === "retry") break;
     await wait(Math.max(0, started + 550 - Date.now()));
   }
   return accepted;
