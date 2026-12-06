@@ -1,11 +1,13 @@
 import { districtRequest, districtRows } from "./district.ts";
 import { seatfinderLayout } from "./seatfinder.ts";
+import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from "./seats-movie.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
+const unavailable = (reason: string) => json({ available: false, reason });
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -16,30 +18,35 @@ Deno.serve(async (req) => {
         typeof session_id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(session_id)) {
       return json({ error: "Invalid showtime" }, 400);
     }
+    if (typeof venue_code !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(venue_code) ||
+        typeof event_code !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(event_code) ||
+        typeof city !== "string" || !/^[a-z0-9-]{1,80}$/i.test(city) ||
+        typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return unavailable("incomplete_show");
     const districtFeed = platform === "district" ? Deno.env.get("DISTRICT_SEAT_FEED_URL") : undefined;
-    const feed = districtFeed || Deno.env.get("LICENSED_SEAT_FEED_URL");
-    const token = Deno.env.get(districtFeed ? "DISTRICT_SEAT_FEED_TOKEN" : "LICENSED_SEAT_FEED_TOKEN");
-    if (!feed || !token) return json({ available: false });
+    const bmsFeed = platform === "bookmyshow" ? Deno.env.get("BOOKMYSHOW_SEAT_FEED_URL") : undefined;
+    const prefix = districtFeed ? "DISTRICT_SEAT_FEED" : bmsFeed ? "BOOKMYSHOW_SEAT_FEED" : "LICENSED_SEAT_FEED";
+    const publicLayout = platform === "bookmyshow" && !bmsFeed;
+    const configuredFeed = districtFeed || bmsFeed || (publicLayout ? undefined : Deno.env.get("LICENSED_SEAT_FEED_URL"));
+    const feed = configuredFeed || (publicLayout ? seatsMovieLayoutUrl : undefined);
+    const token = platform === "district" ? Deno.env.get(prefix + "_TOKEN") : undefined;
+    const format = publicLayout ? "layout" : Deno.env.get(prefix + "_FORMAT");
+    const layoutFeed = platform === "bookmyshow" && format === "layout";
+    if (!feed || (platform === "district" && !token)) return unavailable("feed_not_configured");
     const districtPayload = platform === "district" ? districtRequest(district_context, session_id, event_code, city, date) : null;
     if (districtFeed && !districtPayload) return json({ available: false });
-    const districtDirect = Boolean(districtFeed && Deno.env.get("DISTRICT_SEAT_FEED_FORMAT") === "direct");
-    const url = new URL(feed);
+    const districtDirect = Boolean(districtFeed && format === "direct");
+    const show = { city, date, venue_code, session_id, event_code };
+    const url = layoutFeed ? layoutUrl(feed, show) : new URL(feed);
     if (url.protocol !== "https:" || url.username || url.password) return json({ available: false });
-    const rankedFeed = !districtFeed && Deno.env.get("LICENSED_SEAT_FEED_FORMAT") === "ranked";
-    const seatfinderFeed = !districtFeed && Deno.env.get("LICENSED_SEAT_FEED_FORMAT") === "seatfinder";
-    if (seatfinderFeed && (
-      typeof venue_code !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(venue_code) ||
-      typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      typeof city !== "string" || !/^[a-z0-9-]{1,80}$/.test(city) ||
-      typeof movie_title !== "string" || !movie_title.trim() || movie_title.length > 160
-    )) return json({ available: false });
+    const rankedFeed = !districtFeed && format === "ranked";
+    const seatfinderFeed = !districtFeed && format === "seatfinder";
+    if (seatfinderFeed && (typeof movie_title !== "string" || !movie_title.trim() ||
+        movie_title.length > 160)) return json({ available: false });
     const requestedSeats = Number(preferences?.count);
     const count = Number.isInteger(requestedSeats) && requestedSeats >= 1 && requestedSeats <= 6 ? requestedSeats : 2;
     if (rankedFeed) {
       if (platform !== "bookmyshow" || typeof event_code !== "string" || !/^ET\d+$/.test(event_code) ||
-          typeof venue_code !== "string" || !/^[A-Z0-9]{1,16}$/i.test(venue_code) ||
-          typeof city !== "string" || !/^[a-z0-9-]{1,80}$/.test(city) ||
-          typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ available: false });
+          !/^[A-Z0-9]{1,16}$/i.test(venue_code)) return json({ available: false });
       url.pathname = url.pathname.replace(/\/$/, "") + "/" + event_code;
       url.searchParams.set("city", city);
       url.searchParams.set("date", date.replaceAll("-", ""));
@@ -49,21 +56,25 @@ Deno.serve(async (req) => {
       url.searchParams.set("notClose", preferences?.skipFront ? "1" : "0");
     }
     const response = await fetch(url, {
-      method: rankedFeed ? "GET" : "POST",
+      method: rankedFeed || layoutFeed ? "GET" : "POST",
       redirect: "error",
       signal: AbortSignal.timeout(5000),
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: rankedFeed ? undefined : JSON.stringify(districtDirect ? districtPayload : {
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", "Cache-Control": "no-cache" },
+      body: rankedFeed || layoutFeed ? undefined : JSON.stringify(districtDirect ? districtPayload : {
         platform, session_id, city, date, venue_code, event_code,
         ...(seatfinderFeed ? { movie_title, detail: "full" } : {}),
         ...(districtPayload ? { district_payload: districtPayload } : {}),
       }),
     });
-    if (!response.ok) return json({ available: false });
+    if (!response.ok) return unavailable("provider_unavailable");
     let data = await response.json();
+    if (layoutFeed) {
+      const layout = normalizeSeatsMovieLayout(data, show);
+      return layout ? json(layout) : unavailable("show_map_missing");
+    }
     if (seatfinderFeed) {
       data = seatfinderLayout(data, platform, venue_code, session_id, date);
-      if (!data) return json({ available: false });
+      if (!data) return unavailable("show_map_missing");
     }
     if (districtDirect) {
       const result = data?.data ?? data;
@@ -95,7 +106,15 @@ Deno.serve(async (req) => {
     }
     const sampledAt = Date.parse(data.snapshot_at);
     if (data.platform !== platform || data.session_id !== session_id ||
-        !Number.isFinite(sampledAt) || Math.abs(Date.now() - sampledAt) > 120_000) return json({ available: false });
+        (platform === "bookmyshow" && !seatfinderFeed &&
+          (data.city !== city || data.venue_code !== venue_code || data.event_code !== event_code || data.date !== date)) ||
+        (data.city != null && data.city !== city) ||
+        (data.venue_code != null && data.venue_code !== venue_code) ||
+        (data.event_code != null && data.event_code !== event_code) ||
+        (data.date != null && data.date !== date)) return unavailable("show_map_missing");
+    if (!Number.isFinite(sampledAt) || Math.abs(Date.now() - sampledAt) > 120_000) {
+      return unavailable("map_not_current");
+    }
     const sourceRows = Array.isArray(data.rows) ? data.rows : platform === "district"
       ? districtRows(data, Deno.env.get("DISTRICT_AVAILABLE_SEAT_STATUS") ?? "") : [];
     if (sourceRows.length > 100) return json({ available: false });
@@ -111,16 +130,20 @@ Deno.serve(async (req) => {
         return [{
           label: s.label.slice(0, 20), column: s.column, status: s.status,
           block: typeof s.block === "string" ? s.block.slice(0, 30) : null,
+          section: typeof s.section === "string" ? s.section.slice(0, 40) : null,
+          price: Number.isFinite(s.price) && s.price >= 0 ? s.price : null,
         }];
       });
-      return seats.length ? [{ label: row.label.slice(0, 20), seats }] : [];
+      return seats.length ? [{ label: row.label.slice(0, 20), gap_before: row.gap_before === true, seats }] : [];
     });
+    if (!rows.length) return unavailable("show_map_missing");
     return json({
-      available: rows.length > 0,
+      available: true,
       snapshot_at: new Date(sampledAt).toISOString(),
+      screen_side: data.screen_side === "bottom" ? "bottom" : "top",
       rows,
     });
   } catch {
-    return json({ available: false });
+    return unavailable("provider_unavailable");
   }
 });

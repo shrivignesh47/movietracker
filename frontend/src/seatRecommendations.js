@@ -1,9 +1,10 @@
-export function recommendSeats(rows, count, { centreOnly = false, skipFront = false } = {}) {
+export function recommendSeats(rows, count, { centreOnly = false, skipFront = false, screenSide = 'top' } = {}) {
   const maxColumn = Math.max(1, ...rows.flatMap((row) => row.seats.map((seat) => seat.column)));
   const centre = (maxColumn + 1) / 2;
   let best = null;
   for (const [rowIndex, row] of rows.entries()) {
-    const rowPosition = rowIndex / Math.max(1, rows.length - 1);
+    const depthIndex = screenSide === 'bottom' ? rows.length - 1 - rowIndex : rowIndex;
+    const rowPosition = depthIndex / Math.max(1, rows.length - 1);
     if (skipFront && rows.length > 1 && rowPosition < 0.25) continue;
     const seats = [...row.seats].sort((a, b) => a.column - b.column);
     for (let index = 0; index <= seats.length - count; index += 1) {

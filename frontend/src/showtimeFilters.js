@@ -22,11 +22,22 @@ export function showPrice(show) {
   return Number.isFinite(show.price) && show.price > 0 ? show.price : Infinity;
 }
 
+export function showtimeKey(show) {
+  return JSON.stringify([show.platform, show.city, show.date, show.venueCode, show.eventCode, show.sid]);
+}
+
+export function bookMyShowSeatUrl(show) {
+  if (show.platform !== 'bookmyshow' || !/^[a-z0-9-]+$/i.test(show.city ?? '') ||
+      !/^ET\d+$/i.test(show.eventCode ?? '') || !/^[a-z0-9]{1,16}$/i.test(show.venueCode ?? '') ||
+      !/^\d+$/.test(show.sid ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(show.date ?? '')) return null;
+  return `https://in.bookmyshow.com/movies/${show.city}/seat-layout/${show.eventCode}/${show.venueCode}/${show.sid}/${show.date.replaceAll('-', '')}`;
+}
+
 export function groupShowtimes(sessions) {
   const groups = new Map();
   const seen = new Set();
   for (const [index, session] of sessions.entries()) {
-    const listing = session.platform + ':' + session.sid;
+    const listing = showtimeKey(session);
     if (session.sid && seen.has(listing)) continue;
     if (session.sid) seen.add(listing);
     const minutes = showMinutes(session);

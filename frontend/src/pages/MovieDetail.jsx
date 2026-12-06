@@ -10,7 +10,7 @@ import TheaterSelect from '../components/TheaterSelect';
 import AlertModal from '../components/AlertModal';
 import SeatViewer from '../components/SeatViewer';
 import BestSeats from '../components/BestSeats';
-import { dayparts, groupShowtimes, showDaypart, showMinutes, showPrice } from '../showtimeFilters';
+import { dayparts, groupShowtimes, showDaypart, showMinutes, showPrice, showtimeKey } from '../showtimeFilters';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
 
@@ -111,7 +111,9 @@ function mergePlatformPayloads(entries, city) {
       const key = venueKey(t.name, city) || `${source}:${t.id}`;
       const taggedSessions = (t.sessions || []).map((s) => ({
         ...s, platform: source, bookingUrl: s.bookingUrl || data.movie?.bookable_url,
-        eventCode: s.eventCode || data.movie?.source_movie_id, venueCode: s.venueCode || t.id, date: s.date || data.date,
+        eventCode: s.eventCode || data.movie?.source_movie_id,
+        venueCode: s.venueCode ?? (String(t.id || '').startsWith('bms_') ? null : t.id),
+        date: s.date || data.date,
         movieTitle: data.movie?.title, city,
       }));
       const existing = theaterMap.get(key);
@@ -310,7 +312,7 @@ function MovieListings({ catalog, cityCode }) {
             ...data, languages: [variant.language],
             theaters: selectedDate && data.date && data.date !== selectedDate ? [] : (data.theaters || []).map((theatre) => ({
               ...theatre, sessions: theatre.sessions.map((session) => ({
-                ...session, language: variant.language, format: variant.format, eventCode: variant.id,
+                ...session, language: variant.language, format: variant.format, eventCode: session.eventCode || variant.id,
                 bookingUrl: doomsdayBooking(variant, selectedDate || data.date || today),
               })),
             })),
@@ -426,7 +428,7 @@ function MovieListings({ catalog, cityCode }) {
     const shows = venues.flatMap((theater) => theater.sessions.map((session) => showDetails(session, theater, bookingLinks))).sort(compare);
     const seen = new Set();
     const seatShows = shows.filter((show) => {
-      const key = show.platform + ':' + show.sid;
+      const key = showtimeKey(show);
       if (!show.sid || show.avail === 0 || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -866,7 +868,7 @@ function TheaterCard({ theater, bookingLinks }) {
                 Number.isFinite(price) ? <span className="text-accent-200">From ₹{price}</span> : <span className="text-white/65">View seats</span>}
             </span>
             <span className="mt-2 block w-full space-y-1 border-t border-white/10 pt-2 text-[11px]">
-              {options.map((session, index) => <span key={session.platform + ':' + (session.sid || index)}
+              {options.map((session, index) => <span key={session.sid ? showtimeKey(session) : index}
                 className="flex flex-wrap items-baseline justify-between gap-x-1">
                 <span className={session.platform === 'bookmyshow' ? 'text-blue-200' : 'text-purple-200'}>
                   {PLATFORM_SHORT[session.platform]}
@@ -880,7 +882,7 @@ function TheaterCard({ theater, bookingLinks }) {
         })}
       </div>
       {choice && <ShowtimePlatforms group={choice} theater={theater} onPick={viewSeats} onClose={() => setChoice(null)} />}
-      {show && <SeatViewer show={show} onClose={() => setShow(null)} />}
+      {show && <SeatViewer key={showtimeKey(show)} show={show} onClose={() => setShow(null)} />}
     </article>
   );
 }
@@ -899,7 +901,7 @@ function ShowtimePlatforms({ group, theater, onPick, onClose }) {
       <button type="button" aria-label="Close booking options" onClick={onClose} className="rounded-lg border border-white/15 p-2"><X size={16} /></button>
     </header>
     <div className="space-y-2">
-      {group.options.map((session, index) => <button key={session.platform + ':' + (session.sid || index)} type="button"
+      {group.options.map((session, index) => <button key={session.sid ? showtimeKey(session) : index} type="button"
         onClick={() => onPick(session)} className="w-full rounded-xl border border-white/15 bg-white/5 p-3 text-left hover:border-accent-400/65">
         <span className="flex items-center justify-between gap-2 font-semibold">{PLATFORM_LABEL[session.platform]} <ArrowUpRight size={16} /></span>
         <span className="mt-1 block text-xs leading-relaxed text-white/65">

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Armchair, ArrowUpRight, RefreshCw } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { showMinutes, showPrice } from '../showtimeFilters';
+import { showMinutes, showPrice, showtimeKey } from '../showtimeFilters';
 import SeatViewer from './SeatViewer';
 import SeatPreview from './SeatPreview';
 
@@ -47,7 +47,7 @@ export default function BestSeats({ shows }) {
       if (layout.summary.seats.length !== count) return [];
       return [{ session, layout, best: { score: (100 - layout.summary.score) / 100 } }];
     }
-    const best = recommendSeats(layout.rows, count, settings);
+    const best = recommendSeats(layout.rows, count, { ...settings, screenSide: layout.screen_side });
     return best ? [{ session, best, layout }] : [];
   }).sort((a, b) => a.best.score - b.best.score || showPrice(a.session) - showPrice(b.session));
   const times = new Set();
@@ -87,7 +87,7 @@ export default function BestSeats({ shows }) {
           const summary = layout.summary;
           const available = summary?.available ?? layout.rows.reduce((total, row) => total + row.seats.filter((seat) => seat.status === 'available').length, 0);
           const seatLabels = summary?.seats ?? best.seats.map((seat) => seat.label);
-          return <article key={session.platform + ':' + session.sid} className="glass-panel flex flex-col gap-3 border-accent-500/25 p-4">
+          return <article key={showtimeKey(session)} className="glass-panel flex flex-col gap-3 border-accent-500/25 p-4">
             <header className="flex items-start justify-between gap-2 border-b border-white/10 pb-3">
               <div><h3 className="font-bold leading-tight">{session.theatre}</h3>
                 <p className="mt-1 text-xs text-white/65">{[session.platformLabel, session.language, session.format].filter(Boolean).join(' · ')}</p></div>
@@ -105,7 +105,7 @@ export default function BestSeats({ shows }) {
       </div>}
       {scans.some(({ layout }) => layout?.summary && !layout.summary.seats.length) && <div className="grid gap-3 xl:grid-cols-2">
         {scans.filter(({ layout }) => layout?.summary && !layout.summary.seats.length).map(({ session, layout }) => <article
-          key={session.platform + ':' + session.sid} className="glass-panel flex items-center justify-between gap-3 p-4">
+          key={showtimeKey(session)} className="glass-panel flex items-center justify-between gap-3 p-4">
           <div><h3 className="font-bold">{session.theatre}</h3><p className="text-xs text-white/65">{session.time} · {session.platformLabel}</p>
             <p className="mt-2 text-sm">{layout.summary.available} of {layout.summary.total} seats available</p>
             <p className="text-xs text-white/65">No group matches your filters</p>
@@ -115,6 +115,6 @@ export default function BestSeats({ shows }) {
       </div>}
       {completed && scans.length === limit && limit < shows.length && <button type="button" className="btn-outline" onClick={() => setLimit((value) => value + batchSize)}>Check more showtimes</button>}
     </div>
-    {show && <SeatViewer show={show} onClose={() => setShow(null)} initialPartySize={count} preferences={settings} />}
+    {show && <SeatViewer key={showtimeKey(show)} show={show} onClose={() => setShow(null)} initialPartySize={count} preferences={settings} />}
   </div>;
 }

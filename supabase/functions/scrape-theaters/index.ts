@@ -739,6 +739,9 @@ function bmsTheatersOf(data: any, language: string | null) {
           if (ad.showDateCode) showCodes.add(String(ad.showDateCode));
           const sid = String(ad.sessionId ?? "");
           if (!sid) continue;
+          const eventCode = String(ad.eventCode ?? ad.eventId ?? "").toUpperCase();
+          const venueCode = String(ad.venueCode ?? id);
+          const dateCode = String(ad.showDateCode ?? "");
           const widgets = s?.customGestureCTA?.additionalData?.bottomSheetData?.widgets ?? [];
           const fmtStr = String(widgets.find((w: any) => w?.layoutId === "format-container")?.variableData?.format ?? "");
           const segs = fmtStr.split("|").map((x: string) => x.trim()).filter(Boolean);
@@ -755,6 +758,9 @@ function bmsTheatersOf(data: any, language: string | null) {
           const count = total !== null && available !== null && available > total ? null : available;
           sessions.push({
             sid,
+            eventCode: /^ET\d+$/.test(eventCode) ? eventCode : null,
+            venueCode: /^[a-z0-9]{1,16}$/i.test(venueCode) ? venueCode : null,
+            date: /^\d{8}$/.test(dateCode) ? codeToIso(dateCode) : null,
             time: ad.showTime || s.title || "",
             iso: null,
             language: lang || null,

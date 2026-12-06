@@ -335,7 +335,7 @@ export async function seatLayout(show, preferences) {
     venue_code: show.venueCode, event_code: show.eventCode, movie_title: show.movieTitle,
     district_context: show.districtContext, preferences,
   };
-  if (import.meta.env.DEV && show.platform === 'district') {
+  if (import.meta.env.DEV && ['district', 'bookmyshow'].includes(show.platform)) {
     try {
       const local = await axios.post('/local-seatfinder', request, { timeout: 23000 });
       if (local.data?.available) return local;
