@@ -1,14 +1,8 @@
 import { createServer } from 'node:http';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
-import { seatfinderLayout } from '../supabase/functions/seat-layout/seatfinder.ts';
+import { handleSeatLayout } from '../supabase/functions/seat-layout/index.ts';
+import { handleTheaters } from '../supabase/functions/scrape-theaters/index.ts';
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from '../supabase/functions/seat-layout/seats-movie.ts';
 
-const run = promisify(execFile);
-const runner = fileURLToPath(new URL(process.platform === 'win32'
-  ? '../.venv-seatfinder/Scripts/python.exe' : '../.venv-seatfinder/bin/python', import.meta.url));
-const script = fileURLToPath(new URL('./seatfinder-district.py', import.meta.url));
 const port = 5176;
 let pending = false;
 
@@ -29,44 +23,34 @@ createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health') {
     return reply(200, { running: true, platforms: ['district', 'bookmyshow'] });
   }
-  if (req.method !== 'POST' || req.url !== '/seat-layout') return reply(404, { available: false });
+  if (req.method !== 'POST' || !['/seat-layout', '/scrape-theaters'].includes(req.url)) return reply(404, { available: false });
   let input;
   try { input = await readRequest(req); } catch { return reply(400, { available: false }); }
-  const { platform, city, date, venue_code: venue, session_id: session, movie_title: movie, event_code: event } = input ?? {};
-  const bms = platform === 'bookmyshow';
-  if ((!bms && platform !== 'district') || typeof city !== 'string' || !/^[a-z][a-z0-9-]{0,79}$/.test(city) ||
-      typeof venue !== 'string' || !(bms ? /^[A-Z0-9]{1,16}$/ : /^\d{1,20}$/).test(venue) ||
+  if (input?.platform === 'district' || req.url === '/scrape-theaters') {
+    const request = new Request('http://127.0.0.1:' + port + req.url, { method: 'POST', body: JSON.stringify(input) });
+    const response = req.url === '/scrape-theaters'
+      ? await handleTheaters(request)
+      : await handleSeatLayout(request, (name) => process.env[name]);
+    return reply(response.status, await response.json());
+  }
+  const { platform, city, date, venue_code: venue, session_id: session, event_code: event } = input ?? {};
+  if (platform !== 'bookmyshow' || typeof city !== 'string' || !/^[a-z][a-z0-9-]{0,79}$/.test(city) ||
+      typeof venue !== 'string' || !/^[A-Z0-9]{1,16}$/.test(venue) ||
       typeof session !== 'string' || !/^\d{1,20}$/.test(session) ||
       typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      (!bms && (typeof movie !== 'string' || !movie.trim() || movie.length > 160)) ||
-      typeof event !== 'string' || !(bms ? /^ET\d{1,20}$/ : /^MV\d{1,20}$/i).test(event)) return reply(400, { available: false });
+      typeof event !== 'string' || !/^ET\d{1,20}$/.test(event)) return reply(400, { available: false });
   if (pending) return reply(429, { available: false, reason: 'busy' });
   pending = true;
   try {
-    if (bms) {
-      const show = { city, date, venue_code: venue, session_id: session, event_code: event };
-      const response = await fetch(layoutUrl(seatsMovieLayoutUrl, show), {
-        redirect: 'error', signal: AbortSignal.timeout(6000),
-      });
-      if (!response.ok) return reply(200, { available: false, reason: 'upstream_unavailable' });
-      return reply(200, normalizeSeatsMovieLayout(await response.json(), show) ??
-        { available: false, reason: 'show_map_missing' });
-    }
-    const env = { ...process.env };
-    delete env.SEATFINDER_DISTRICT_COOKIE;
-    const args = [script, city, date, movie, event.slice(2), venue, session];
-    const { stdout } = await run(runner, args,
-    { env, timeout: 22000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
-    const layout = seatfinderLayout(JSON.parse(stdout), platform, venue, session, date);
-    const sampled = Date.parse(layout?.snapshot_at);
-    if (!layout?.rows.length || !Number.isFinite(sampled) || Math.abs(Date.now() - sampled) > 120000) {
-      return reply(200, { available: false, reason: 'show_map_missing' });
-    }
-    return reply(200, { ...layout, available: true });
-  } catch (error) {
-    const reason = error.code === 6 ? 'upstream_auth_required' :
-      error.code === 'ENOENT' ? 'runner_missing' : 'upstream_unavailable';
-    return reply(200, { available: false, reason });
+    const show = { city, date, venue_code: venue, session_id: session, event_code: event };
+    const response = await fetch(layoutUrl(seatsMovieLayoutUrl, show), {
+      redirect: 'error', signal: AbortSignal.timeout(6000),
+    });
+    if (!response.ok) return reply(200, { available: false, reason: 'upstream_unavailable' });
+    return reply(200, normalizeSeatsMovieLayout(await response.json(), show) ??
+      { available: false, reason: 'show_map_missing' });
+  } catch {
+    return reply(200, { available: false, reason: 'upstream_unavailable' });
   } finally {
     pending = false;
   }

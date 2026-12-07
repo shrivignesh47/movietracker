@@ -1,4 +1,4 @@
-import { districtRequest, districtRows } from "./district.ts";
+import { districtAvailability, districtRequest, districtRows, districtSession } from "./district.ts";
 import { seatfinderLayout } from "./seatfinder.ts";
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from "./seats-movie.ts";
 
@@ -8,8 +8,20 @@ const cors = {
 };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
 const unavailable = (reason: string) => json({ available: false, reason });
+const districtLayoutUrl = "https://www.district.in/gw/consumer/movies/v1/select-seat?version=3&site_id=1&channel=web&child_site_id=1&platform=district";
 
-Deno.serve(async (req) => {
+// District accepts any guest token in this format on select-seat (verified live:
+// HTTP 200 with the same body as the real site). Same shape as scrape-theaters.
+function guestToken(): string {
+  let digits = "";
+  for (let i = 0; i < 18; i++) digits += Math.floor(Math.random() * 10);
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let suffix = "";
+  for (let i = 0; i < 11; i++) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return `${Date.now()}_${digits}_${suffix}`;
+}
+
+export async function handleSeatLayout(req: Request, getEnv: (name: string) => string | undefined) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   try {
@@ -22,19 +34,20 @@ Deno.serve(async (req) => {
         typeof event_code !== "string" || !/^[a-z0-9_-]{1,80}$/i.test(event_code) ||
         typeof city !== "string" || !/^[a-z0-9-]{1,80}$/i.test(city) ||
         typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return unavailable("incomplete_show");
-    const districtFeed = platform === "district" ? Deno.env.get("DISTRICT_SEAT_FEED_URL") : undefined;
-    const bmsFeed = platform === "bookmyshow" ? Deno.env.get("BOOKMYSHOW_SEAT_FEED_URL") : undefined;
+    const districtFeed = platform === "district" ? getEnv("DISTRICT_SEAT_FEED_URL") : undefined;
+    const bmsFeed = platform === "bookmyshow" ? getEnv("BOOKMYSHOW_SEAT_FEED_URL") : undefined;
     const prefix = districtFeed ? "DISTRICT_SEAT_FEED" : bmsFeed ? "BOOKMYSHOW_SEAT_FEED" : "LICENSED_SEAT_FEED";
     const publicLayout = platform === "bookmyshow" && !bmsFeed;
-    const configuredFeed = districtFeed || bmsFeed || (publicLayout ? undefined : Deno.env.get("LICENSED_SEAT_FEED_URL"));
-    const feed = configuredFeed || (publicLayout ? seatsMovieLayoutUrl : undefined);
-    const token = platform === "district" ? Deno.env.get(prefix + "_TOKEN") : undefined;
-    const format = publicLayout ? "layout" : Deno.env.get(prefix + "_FORMAT");
+    const configuredFeed = districtFeed || bmsFeed || (publicLayout ? undefined : getEnv("LICENSED_SEAT_FEED_URL"));
+    const publicDistrict = platform === "district" && !configuredFeed;
+    const feed = configuredFeed || (publicLayout ? seatsMovieLayoutUrl : publicDistrict ? districtLayoutUrl : undefined);
+    const token = platform === "district" && !publicDistrict ? getEnv(prefix + "_TOKEN") : undefined;
+    const format = publicLayout ? "layout" : getEnv(prefix + "_FORMAT");
     const layoutFeed = platform === "bookmyshow" && format === "layout";
-    if (!feed || (platform === "district" && !token)) return unavailable("feed_not_configured");
+    if (!feed || (platform === "district" && !publicDistrict && !token)) return unavailable("feed_not_configured");
     const districtPayload = platform === "district" ? districtRequest(district_context, session_id, event_code, city, date) : null;
-    if (districtFeed && !districtPayload) return json({ available: false });
-    const districtDirect = Boolean(districtFeed && format === "direct");
+    const districtDirect = publicDistrict || Boolean(districtFeed && format === "direct");
+    if ((districtFeed || districtDirect) && !districtPayload) return unavailable("incomplete_show");
     const show = { city, date, venue_code, session_id, event_code };
     const url = layoutFeed ? layoutUrl(feed, show) : new URL(feed);
     if (url.protocol !== "https:" || url.username || url.password) return json({ available: false });
@@ -59,13 +72,19 @@ Deno.serve(async (req) => {
       method: rankedFeed || layoutFeed ? "GET" : "POST",
       redirect: "error",
       signal: AbortSignal.timeout(5000),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", "Cache-Control": "no-cache" },
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        // select-seat answers 401 "Access token not found" without a guest token.
+        ...(publicDistrict ? { "x-guest-token": guestToken(), "x-app-type": "ed_mweb", "api_source": "district" } : {}),
+        "Content-Type": "application/json", "Cache-Control": "no-cache",
+      },
       body: rankedFeed || layoutFeed ? undefined : JSON.stringify(districtDirect ? districtPayload : {
         platform, session_id, city, date, venue_code, event_code,
         ...(seatfinderFeed ? { movie_title, detail: "full" } : {}),
         ...(districtPayload ? { district_payload: districtPayload } : {}),
       }),
     });
+    if (response.status === 401 || response.status === 403) return unavailable("provider_access_required");
     if (!response.ok) return unavailable("provider_unavailable");
     let data = await response.json();
     if (layoutFeed) {
@@ -78,10 +97,16 @@ Deno.serve(async (req) => {
     }
     if (districtDirect) {
       const result = data?.data ?? data;
-      if (!result?.seatLayout || String(result.cinemaInfo?.id) !== String(districtPayload!.cinemaId) ||
+      if (!result?.seatLayout || result.seatLayout.errorState || result.freeSeating === true ||
+          String(result.cinemaInfo?.id) !== String(districtPayload!.cinemaId) ||
+          String(result.cinemaInfo?.id) !== venue_code ||
           String(result.movieInfo?.content_id) !== districtPayload!.contentId ||
           (result.sessionId != null && String(result.sessionId) !== session_id)) return json({ available: false });
-      data = { platform, session_id, snapshot_at: new Date().toISOString(), seatLayout: result.seatLayout };
+      data = {
+        platform, session_id, snapshot_at: new Date().toISOString(),
+        screen_side: result.screenAtTopSeatLayout === false ? "bottom" : "top",
+        seatLayout: result.seatLayout, cinemaInfo: result.cinemaInfo,
+      };
     }
     if (rankedFeed) {
       const sampledAt = Date.parse(data.fetched_at);
@@ -115,8 +140,10 @@ Deno.serve(async (req) => {
     if (!Number.isFinite(sampledAt) || Math.abs(Date.now() - sampledAt) > 120_000) {
       return unavailable("map_not_current");
     }
+    const session = platform === "district" ? districtSession(data, session_id) : null;
+    const availability = districtAvailability(session);
     const sourceRows = Array.isArray(data.rows) ? data.rows : platform === "district"
-      ? districtRows(data, Deno.env.get("DISTRICT_AVAILABLE_SEAT_STATUS") ?? "") : [];
+      ? districtRows(data, session) : [];
     if (sourceRows.length > 100) return json({ available: false });
 
     const rows = sourceRows.flatMap((row: any) => {
@@ -125,7 +152,7 @@ Deno.serve(async (req) => {
       const seats = row.seats.flatMap((s: any) => {
         if (typeof s?.label !== "string" || !s.label.trim() || !Number.isInteger(s.column) ||
             s.column < 1 || s.column > 200 || seen.has(s.column) ||
-            !["available", "unavailable"].includes(s.status)) return [];
+            !["available", "unavailable", "unknown"].includes(s.status)) return [];
         seen.add(s.column);
         return [{
           label: s.label.slice(0, 20), column: s.column, status: s.status,
@@ -142,8 +169,11 @@ Deno.serve(async (req) => {
       snapshot_at: new Date(sampledAt).toISOString(),
       screen_side: data.screen_side === "bottom" ? "bottom" : "top",
       rows,
+      ...(platform === "district" ? { availability } : {}),
     });
   } catch {
     return unavailable("provider_unavailable");
   }
-});
+}
+
+if (typeof Deno !== "undefined") Deno.serve((req) => handleSeatLayout(req, (name) => Deno.env.get(name)));

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-export default function SeatPreview({ rows = [], best, summary, className = 'h-auto w-24 shrink-0 sm:w-28', label }) {
+export default function SeatPreview({ rows = [], best, summary, className = 'h-auto w-24 shrink-0 sm:w-28', label, screenSide }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -18,21 +18,31 @@ export default function SeatPreview({ rows = [], best, summary, className = 'h-a
       const free = ones + marked === summary.available ? '1' : zeros + marked === summary.available ? '0' : '';
       summary.preview.forEach((row, y) => [...row].forEach((cell, x) => {
         if (cell === ' ') return;
-        ctx.fillStyle = cell === '2' ? '#fb7185' : cell === free ? '#34d399' : '#555461';
+        ctx.fillStyle = cell === '2' ? '#ff5a4e' : cell === free ? '#43c085' : '#555555';
         ctx.fillRect(left + x * step, 4 + y * step, step * 0.72, step * 0.72);
       }));
       return;
     }
+    if (!rows.length) return;
     const columns = Math.max(1, ...rows.flatMap((row) => row.seats.map((seat) => seat.column)));
-    const step = Math.min(8, 210 / columns, 116 / rows.length);
+    // Screen line sits at the bottom: leave a strip for it under the rows, and
+    // flip the row order when the data puts the screen at the top so the front
+    // row stays next to the line.
+    const step = Math.min(8, 210 / columns, 114 / rows.length);
     const left = (canvas.width - columns * step) / 2;
+    const flip = screenSide === 'top';
+    const screenY = 4 + rows.length * step + 5;
     ctx.fillStyle = '#716e7f';
-    ctx.fillRect(56, 5, 112, 2);
-    rows.forEach((row, index) => row.seats.forEach((seat) => {
-      const selected = index === best?.rowIndex && best.seats.some((item) => item.column === seat.column);
-      ctx.fillStyle = selected ? '#fb7185' : seat.status === 'available' ? '#34d399' : '#555461';
-      ctx.fillRect(left + (seat.column - 1) * step, 13 + index * step, step * 0.72, step * 0.72);
-    }));
-  }, [rows, best, summary]);
+    ctx.fillRect(56, screenY, 112, 2);
+    rows.forEach((row, index) => {
+      const dataIndex = flip ? rows.length - 1 - index : index;
+      const source = rows[dataIndex];
+      source.seats.forEach((seat) => {
+        const selected = dataIndex === best?.rowIndex && best.seats.some((item) => item.column === seat.column);
+        ctx.fillStyle = selected ? '#ff5a4e' : seat.status === 'available' ? '#43c085' : seat.status === 'unavailable' ? '#1f1f1f' : '#555555';
+        ctx.fillRect(left + (seat.column - 1) * step, 4 + index * step, step * 0.72, step * 0.72);
+      });
+    });
+  }, [rows, best, summary, screenSide]);
   return <canvas ref={canvasRef} width={224} height={132} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} className={className} />;
 }

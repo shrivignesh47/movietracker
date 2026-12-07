@@ -8,7 +8,7 @@ export default defineConfig({
     proxy: {
       '/local-seatfinder': {
         target: 'http://127.0.0.1:5176',
-        rewrite: (path) => path.replace('/local-seatfinder', '/seat-layout'),
+        rewrite: (path) => path === '/local-seatfinder' ? '/seat-layout' : path.replace('/local-seatfinder', ''),
       },
       '/api': {
         target: 'https://nnctxsaqjrmpxswhxxbn.supabase.co/functions/v1',

@@ -49,6 +49,19 @@
     background-color: #1f2937;
     color: #ffffff;
   }
+  /* Reference-style filter pill: label text + chevron dropdown */
+  select.pill-select {
+    color-scheme: dark;
+    @apply cursor-pointer appearance-none border-0 bg-transparent pr-4 text-xs font-bold text-white/90 focus:outline-none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right center;
+    background-size: 11px;
+  }
+  select.pill-select option {
+    background-color: #0b0f1a;
+    color: #ffffff;
+  }
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 bg-gradient-to-r from-accent-500 to-cinema-600 hover:from-accent-400 hover:to-cinema-700 text-white font-bold rounded-2xl px-8 py-4 transition-all duration-300 shadow-neon active:scale-[0.96] disabled:opacity-50 disabled:cursor-not-allowed text-lg;
   }
@@ -63,4 +76,26 @@
   }  .nav-link {
     @apply flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-medium text-white/70 hover:text-white hover:bg-white/5 transition-all duration-200;
   }
+}
+
+@layer utilities {
+  /* Seat map pans by drag/pinch — the side scroller itself stays hidden */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+/* Indeterminate "checking more shows" sweep (reference-style progress line) */
+@keyframes progress-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(330%); }
+}
+.progress-sweep {
+  animation: progress-sweep 1.3s ease-in-out infinite;
 }

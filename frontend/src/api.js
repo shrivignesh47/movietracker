@@ -317,8 +317,8 @@ export const cities = (source, q) =>
 export const movies = (source, cityCode) =>
   EF.post('/scrape-movies', { source, city_code: cityCode });
 
-export const theaters = (source, movieId, cityCode, opts = {}) =>
-  EF.post('/scrape-theaters', {
+export async function theaters(source, movieId, cityCode, opts = {}) {
+  const request = {
     source,
     movie_id: movieId,
     city_code: cityCode,
@@ -327,21 +327,34 @@ export const theaters = (source, movieId, cityCode, opts = {}) =>
     language: opts.language || null,
     alt_id: opts.altId || null,
     alt_slug: opts.altSlug || null,
-  });
+  };
+  if (import.meta.env.DEV && source === 'district') {
+    try {
+      return await axios.post('/local-seatfinder/scrape-theaters', request, { timeout: 25000 });
+    } catch { /* Keep listings available from the hosted catalogue. */ }
+  }
+  return EF.post('/scrape-theaters', request);
+}
 
-export async function seatLayout(show, preferences) {
+export async function seatLayout(show, preferences, { signal } = {}) {
   const request = {
     platform: show.platform, session_id: show.sid, city: show.city, date: show.date,
     venue_code: show.venueCode, event_code: show.eventCode, movie_title: show.movieTitle,
     district_context: show.districtContext, preferences,
   };
-  if (import.meta.env.DEV && ['district', 'bookmyshow'].includes(show.platform)) {
-    try {
-      const local = await axios.post('/local-seatfinder', request, { timeout: 23000 });
-      if (local.data?.available) return local;
-    } catch { /* The hosted feed handles cases without a running local service. */ }
+  if (import.meta.env.DEV && show.platform === 'district') {
+    return axios.post('/local-seatfinder', request, { timeout: 7000, signal });
   }
-  return EF.post('/seat-layout', request, { timeout: 7000 });
+  if (import.meta.env.DEV && show.platform === 'bookmyshow') {
+    try {
+      const local = await axios.post('/local-seatfinder', request, { timeout: 23000, signal });
+      if (local.data?.available) return local;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      /* The hosted feed handles cases without a running local service. */
+    }
+  }
+  return EF.post('/seat-layout', request, { timeout: 7000, signal });
 }
 
 // ============================================

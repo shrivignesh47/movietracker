@@ -18,6 +18,23 @@ export function showDaypart(show) {
   return 'Evening';
 }
 
+/** Today's date in Asia/Kolkata as YYYY-MM-DD (the format sessions carry). */
+export function todayISO(now = new Date()) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' }).format(now);
+}
+
+/** A show that starts within the next two hours — the "Starting soon" pill. */
+export function startingSoon(show, now = new Date()) {
+  const minutes = showMinutes(show);
+  if (!Number.isFinite(minutes)) return false;
+  if (show.date && show.date !== todayISO(now)) return false;
+  const [hour, minute] = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(now).split(':');
+  const nowMinutes = (Number(hour) % 24) * 60 + Number(minute);
+  return minutes >= nowMinutes && minutes <= nowMinutes + 120;
+}
+
 export function showPrice(show) {
   return Number.isFinite(show.price) && show.price > 0 ? show.price : Infinity;
 }
@@ -26,11 +43,59 @@ export function showtimeKey(show) {
   return JSON.stringify([show.platform, show.city, show.date, show.venueCode, show.eventCode, show.sid]);
 }
 
+export function groupSeatTimings(sessions) {
+  const groups = new Map();
+  for (const session of sessions) {
+    const minutes = showMinutes(session);
+    const time = Number.isFinite(minutes) ? minutes : session.time;
+    const format = session.format?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
+    const language = session.language?.trim().toLowerCase() || '';
+    const slot = JSON.stringify([session.date, time, format]);
+    const key = JSON.stringify([slot, language]);
+    if (!groups.has(key)) groups.set(key, { slot, language, options: [] });
+    groups.get(key).options.push(session);
+  }
+
+  for (const [key, group] of groups) {
+    if (group.language) continue;
+    const matches = [...groups.values()].filter((other) => other.slot === group.slot && other.language);
+    if (matches.length !== 1) continue;
+    const [match] = matches;
+    // A provider that omits the language can match one unambiguous listing from the other provider.
+    if (group.options.length !== 1 || match.options.length !== 1 ||
+        group.options[0].platform === match.options[0].platform) continue;
+    match.options.push(group.options[0]);
+    groups.delete(key);
+  }
+  return new Map([...groups]
+    .sort(([, a], [, b]) => showMinutes(a.options[0]) - showMinutes(b.options[0]))
+    .map(([key, group]) => [key, group.options]));
+}
+
 export function bookMyShowSeatUrl(show) {
   if (show.platform !== 'bookmyshow' || !/^[a-z0-9-]+$/i.test(show.city ?? '') ||
       !/^ET\d+$/i.test(show.eventCode ?? '') || !/^[a-z0-9]{1,16}$/i.test(show.venueCode ?? '') ||
       !/^\d+$/.test(show.sid ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(show.date ?? '')) return null;
   return `https://in.bookmyshow.com/movies/${show.city}/seat-layout/${show.eventCode}/${show.venueCode}/${show.sid}/${show.date.replaceAll('-', '')}`;
+}
+
+/** Monogram for a theatre when no logo image is available (e.g. "PVR: Brookefields Mall" → "PB"). */
+export function theatreInitials(name) {
+  const words = String(name || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (!words.length) return 'TM';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+}
+
+/**
+ * One seat view for a showtime that both platforms list: pick the session most
+ * likely to carry a live seat map (available first, District as tie-break — its
+ * layout reports per-seat status), never the platform itself as a choice.
+ */
+export function pickSeatSession(options) {
+  const score = (option) =>
+    ((Number.isFinite(option.avail) && option.avail > 0) ? 2 : 0) + (option.platform === 'district' ? 1 : 0);
+  return [...options].sort((a, b) => score(b) - score(a))[0];
 }
 
 export function groupShowtimes(sessions) {

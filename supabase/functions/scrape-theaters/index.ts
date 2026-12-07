@@ -1,5 +1,3 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -158,10 +156,10 @@ function sessionsOf(cinema: any, langMap?: Map<string, string>) {
         color: s?.statusColor ?? null,
         mcd,
         districtContext: {
-          cinemaId: cinema?.id ?? null,
-          providerId: s?.providerId ?? cinema?.providerId ?? cinema?.cinemaInfo?.providerId ?? null,
-          moviecode: s?.moviecode ?? s?.movieCode ?? null,
-          movieFormatCode: s?.movieFormatCode ?? s?.mfc ?? null,
+          cinemaId: s?.cid ?? cinema?.id ?? null,
+          providerId: s?.providerId ?? s?.pid ?? cinema?.providerId ?? cinema?.cinemaInfo?.providerId ?? null,
+          moviecode: s?.moviecode ?? s?.movieCode ?? s?.mid ?? null,
+          movieFormatCode: s?.movieFormatCode ?? s?.mfc ?? (mcd || null),
           screenFormat: s?.scrnFmt ?? null,
           freeSeating: typeof s?.freeSeating === "boolean" ? s.freeSeating : null,
         },
@@ -1041,7 +1039,7 @@ function cacheSet(key: string, body: string) {
   responseCache.set(key, { at: Date.now(), body });
 }
 
-serve(async (req) => {
+export async function handleTheaters(req: Request) {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -1106,4 +1104,6 @@ serve(async (req) => {
       500
     );
   }
-});
+}
+
+if (typeof Deno !== "undefined") Deno.serve(handleTheaters);

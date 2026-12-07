@@ -1,22 +1,71 @@
-export function districtRows(payload: any, availableStatus: string) {
+function districtPrice(value: unknown) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const price = Number(value);
+  return Number.isFinite(price) && price >= 0 ? price : null;
+}
+
+function districtColumn(value: unknown) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const column = Number(value);
+  return Number.isInteger(column) && column >= 1 && column <= 200 ? column : null;
+}
+
+export function districtSession(payload: any, sessionId: string) {
+  const sessions = payload?.cinemaInfo?.sessions;
+  return Array.isArray(sessions)
+    ? sessions.find((entry: any) => String(entry?.sid) === sessionId)
+    : null;
+}
+
+export function districtAvailability(session: any) {
+  function counts(available: unknown, total: unknown) {
+    if (typeof available !== "number" || typeof total !== "number" ||
+        !Number.isSafeInteger(available) || !Number.isSafeInteger(total) ||
+        available < 0 || total < available) return null;
+    return { available, total };
+  }
+
+  const show = counts(session?.avail, session?.total);
+  if (!show) return null;
+  const sections = Array.isArray(session.areas) ? session.areas.slice(0, 30).flatMap((area: any) => {
+    const section = counts(area?.sAvail, area?.sTotal);
+    const label = typeof area?.label === "string" ? area.label.trim().slice(0, 40) : "";
+    return section && label ? [{ ...section, label, price: districtPrice(area.price) }] : [];
+  }) : [];
+  return { ...show, sections };
+}
+
+export function districtRows(payload: any, session: any) {
   const areas = (payload?.seatLayout ?? payload)?.colAreas?.objArea;
-  if (!Array.isArray(areas) || !areas.length || areas.length > 30 || !availableStatus) return [];
+  if (!Array.isArray(areas) || !areas.length || areas.length > 30) return [];
   return areas.flatMap((area: any, section: number) => {
     if (!Array.isArray(area?.objRow)) return [];
     const areaName = String(area.AreaDesc || area.AreaCode || '').trim().slice(0, 40);
-    const areaPrice = area.AreaPrice == null || area.AreaPrice === '' ? null : Number(area.AreaPrice);
-    return area.objRow.flatMap((row: any) => {
+    const sessionArea = area.AreaCode != null && Array.isArray(session?.areas)
+      ? session.areas.find((entry: any) => String(entry?.code) === String(area.AreaCode))
+      : null;
+    const areaPrice = districtPrice(sessionArea?.price) ?? districtPrice(area.AreaPrice);
+    let previousGridRow: number | undefined;
+    return [...area.objRow].sort((a, b) => Number(a?.GridRowId) - Number(b?.GridRowId)).flatMap((row: any) => {
       if (!row?.PhyRowId || !Array.isArray(row.objSeat) || row.objSeat.length > 150) return [];
       const seen = new Set<number>();
-      const seats = [...row.objSeat].sort((a, b) => Number(a?.GridSeatNum) - Number(b?.GridSeatNum)).flatMap((seat: any) => {
-        const column = Number(seat?.GridSeatNum);
-        const label = String(seat?.displaySeatNumber ?? seat?.seatNumber ?? '').trim();
-        if (!Number.isInteger(column) || column < 1 || column > 200 || !label || seat?.SeatStatus == null || seen.has(column)) return [];
+      const seats = row.objSeat.flatMap((seat: any) => {
+        const column = districtColumn(seat?.Xpos) ?? districtColumn(seat?.GridSeatNum);
+        const label = String(seat?.displaySeatNumber ?? seat?.StrSeatNumber ?? seat?.seatNumber ?? '').trim();
+        if (column === null || !label || seen.has(column)) return [];
         seen.add(column);
+        // SeatStatus is district's per-seat state: "0" = held/blocked (not bookable),
+        // "1" = free. Session-level counts (districtAvailability) stay the summary.
+        const status = seat?.SeatStatus === "0" ? "unavailable"
+          : seat?.SeatStatus === "1" ? "available" : "unknown";
         return [{ label: label.slice(0, 20), column, block: String(section), section: areaName, price: areaPrice,
-          status: String(seat.SeatStatus) === availableStatus ? 'available' : 'unavailable' }];
-      });
-      return seats.length ? [{ label: [areaName.slice(0, 12), String(row.PhyRowId)].filter(Boolean).join(' · ').slice(0, 20), seats }] : [];
+          status }];
+      }).sort((a: { column: number }, b: { column: number }) => a.column - b.column);
+      if (!seats.length) return [];
+      const gridRow = Number(row.GridRowId);
+      const gap_before = previousGridRow !== undefined && gridRow - previousGridRow > 1;
+      previousGridRow = Number.isInteger(gridRow) ? gridRow : undefined;
+      return [{ label: [areaName.slice(0, 12), String(row.PhyRowId)].filter(Boolean).join(' · ').slice(0, 20), gap_before, seats }];
     });
   });
 }
