@@ -144,3 +144,16 @@ Movie page and seat finder
 - Merge duplicate timing buttons when one provider omits a language and there is exactly one matching language from the other provider. Keep both provider sessions for seat map lookup.
 - Sort theatre cards with a loaded preview for their selected showtime before cards without one. Preserve the selected sort order within each group.
 - Merge duplicate theatre aliases and provider venue IDs, and deduplicate same-show timing buttons while preserving distinct or ambiguous language and format variants.
+- Display theatre cards and their loading placeholders in two columns on wider screens.
+- Show the seat info popup with a dark glass background as soon as it opens, without an opacity animation.
+- Make seat-map pinch zoom less sensitive, cap magnification at 140%, and keep the seats under the gesture in view while scaling.
+- Show progress lines while seat previews are being checked and animate theatre cards into preview-first order as results arrive.
+- Use native touch scrolling in the seat map, keep custom two-finger zoom, render the dark popup immediately on touch screens, and show a checked-theatre count above the animated loading line.
+- Hide unknown availability text on theatre cards, reuse a ready preview from either matching provider first, and shorten preview and card movement transitions.
+- Queue the initial seat preview for every listed theatre on page load, reveal the previews together, and preserve card position while a replacement showtime is being checked.
+- Show ticket price bands and per-price available counts on the selected showtime card, with the cheapest band labelled Budget.
+- Count free seats and per-price availability from the displayed map when it exists, instead of using conflicting showtime and section summary counts.
+- Anchor section prices to the displayed row order, honor explicitly sold-out District sections, and add a screen direction marker and clickable seat-state legend.
+- Use brighter green for available seats, orange outlines for best seats, and solid orange for selected seats. Match the preview palette.
+- Match the screen direction marker and label to the MovieTracker accent palette.
+- Open the seat viewer for the selected screening when its preview is clicked or activated from the keyboard.

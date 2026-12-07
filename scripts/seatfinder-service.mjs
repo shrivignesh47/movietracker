@@ -4,7 +4,7 @@ import { handleTheaters } from '../supabase/functions/scrape-theaters/index.ts';
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from '../supabase/functions/seat-layout/seats-movie.ts';
 
 const port = 5176;
-let pending = false;
+let activeBookMyShowChecks = 0;
 
 async function readRequest(req) {
   let body = '';
@@ -39,8 +39,8 @@ createServer(async (req, res) => {
       typeof session !== 'string' || !/^\d{1,20}$/.test(session) ||
       typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       typeof event !== 'string' || !/^ET\d{1,20}$/.test(event)) return reply(400, { available: false });
-  if (pending) return reply(429, { available: false, reason: 'busy' });
-  pending = true;
+  if (activeBookMyShowChecks >= 4) return reply(429, { available: false, reason: 'busy' });
+  activeBookMyShowChecks++;
   try {
     const show = { city, date, venue_code: venue, session_id: session, event_code: event };
     const response = await fetch(layoutUrl(seatsMovieLayoutUrl, show), {
@@ -52,6 +52,6 @@ createServer(async (req, res) => {
   } catch {
     return reply(200, { available: false, reason: 'upstream_unavailable' });
   } finally {
-    pending = false;
+    activeBookMyShowChecks--;
   }
 }).listen(port, '127.0.0.1', () => console.log('Seatfinder service listening on http://127.0.0.1:' + port));

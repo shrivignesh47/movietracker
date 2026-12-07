@@ -738,7 +738,7 @@ function MovieListings({ catalog, cityCode }) {
               initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, ease: 'easeOut' }}
               className="min-w-0 space-y-4">
-            {loading ? <div role="status" aria-label="Loading showtimes" className="grid gap-3 xl:grid-cols-2">
+            {loading ? <div role="status" aria-label="Loading showtimes" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton />
             </div> : theaterList.length === 0 ? (
               /* Missing your theatre? It hasn't opened yet — offer the alert flow. */

@@ -45,6 +45,7 @@ export function districtRows(payload: any, session: any) {
       ? session.areas.find((entry: any) => String(entry?.code) === String(area.AreaCode))
       : null;
     const areaPrice = districtPrice(sessionArea?.price) ?? districtPrice(area.AreaPrice);
+    const sectionSoldOut = sessionArea?.sAvail === 0 && sessionArea?.sTotal > 0;
     let previousGridRow: number | undefined;
     return [...area.objRow].sort((a, b) => Number(a?.GridRowId) - Number(b?.GridRowId)).flatMap((row: any) => {
       if (!row?.PhyRowId || !Array.isArray(row.objSeat) || row.objSeat.length > 150) return [];
@@ -56,8 +57,9 @@ export function districtRows(payload: any, session: any) {
         seen.add(column);
         // SeatStatus is district's per-seat state: "0" = held/blocked (not bookable),
         // "1" = free. Session-level counts (districtAvailability) stay the summary.
-        const status = seat?.SeatStatus === "0" ? "unavailable"
-          : seat?.SeatStatus === "1" ? "available" : "unknown";
+        const statusCode = String(seat?.SeatStatus ?? "");
+        const status = sectionSoldOut || statusCode === "0" ? "unavailable"
+          : statusCode === "1" ? "available" : "unknown";
         return [{ label: label.slice(0, 20), column, block: String(section), section: areaName, price: areaPrice,
           status }];
       }).sort((a: { column: number }, b: { column: number }) => a.column - b.column);

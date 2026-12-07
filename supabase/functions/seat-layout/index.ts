@@ -104,7 +104,7 @@ export async function handleSeatLayout(req: Request, getEnv: (name: string) => s
           (result.sessionId != null && String(result.sessionId) !== session_id)) return json({ available: false });
       data = {
         platform, session_id, snapshot_at: new Date().toISOString(),
-        screen_side: result.screenAtTopSeatLayout === false ? "bottom" : "top",
+        screen_side: result.screenAtTopSeatLayout === true ? "top" : "bottom",
         seatLayout: result.seatLayout, cinemaInfo: result.cinemaInfo,
       };
     }

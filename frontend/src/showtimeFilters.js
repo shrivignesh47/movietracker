@@ -39,6 +39,53 @@ export function showPrice(show) {
   return Number.isFinite(show.price) && show.price > 0 ? show.price : Infinity;
 }
 
+export function mappedSeatCounts(seats) {
+  let available = 0;
+  let unknown = 0;
+  for (const seat of seats) {
+    if (seat.status === 'available') available++;
+    else if (seat.status !== 'unavailable') unknown++;
+  }
+  return { available, unknown, total: seats.length };
+}
+
+export function ticketPriceBands(session, layout) {
+  const validPrice = (price) => Number.isFinite(price) && price > 0;
+  const sections = (layout?.availability?.sections ?? []).filter(({ price }) => validPrice(price));
+  const seats = (layout?.rows ?? []).flatMap((row) => row.seats).filter(({ price }) => validPrice(price));
+  const listed = [...new Set(String(session.tiers ?? '').split(' · '))].flatMap((tier) => {
+    const match = tier.match(/₹([\d,]+(?:\.\d+)?)(?:\s*\((\d+)\/(\d+)\))?\s*$/);
+    if (!match) return [];
+    const price = Number(match[1].replace(/,/g, ''));
+    const available = match[2] == null || Number(match[2]) > Number(match[3]) ? null : Number(match[2]);
+    return validPrice(price) ? [{ price, available }] : [];
+  });
+  if (layout?.rows?.length) {
+    const byPrice = new Map([...sections, ...listed].map(({ price }) => [price, []]));
+    // Listing prices may be rounded. Prefer the map's exact prices and layout section prices.
+    if (seats.length) {
+      byPrice.clear();
+      for (const { price } of sections) byPrice.set(price, []);
+    }
+    for (const seat of seats) {
+      if (!byPrice.has(seat.price)) byPrice.set(seat.price, []);
+      byPrice.get(seat.price).push(seat);
+    }
+    return [...byPrice].sort(([a], [b]) => a - b).map(([price, mapped]) => {
+      const { available, unknown, total } = mappedSeatCounts(mapped);
+      return { price, available: available || (total && !unknown ? 0 : null), partial: unknown > 0 };
+    });
+  }
+  const entries = sections.length ? sections : listed;
+  const counts = new Map();
+  for (const { price, available } of entries) {
+    const previous = counts.has(price) ? counts.get(price) : 0;
+    counts.set(price, previous === null || !Number.isSafeInteger(available) || available < 0
+      ? null : previous + available);
+  }
+  return [...counts].sort(([a], [b]) => a - b).map(([price, available]) => ({ price, available }));
+}
+
 export function showtimeKey(show) {
   return JSON.stringify([show.platform, show.city, show.date, show.venueCode, show.eventCode, show.sid]);
 }

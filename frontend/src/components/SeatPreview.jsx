@@ -18,7 +18,7 @@ export default function SeatPreview({ rows = [], best, summary, className = 'h-a
       const free = ones + marked === summary.available ? '1' : zeros + marked === summary.available ? '0' : '';
       summary.preview.forEach((row, y) => [...row].forEach((cell, x) => {
         if (cell === ' ') return;
-        ctx.fillStyle = cell === '2' ? '#ff5a4e' : cell === free ? '#43c085' : '#555555';
+        ctx.fillStyle = cell === '2' ? '#fb923c' : cell === free ? '#4ade80' : '#555555';
         ctx.fillRect(left + x * step, 4 + y * step, step * 0.72, step * 0.72);
       }));
       return;
@@ -39,7 +39,7 @@ export default function SeatPreview({ rows = [], best, summary, className = 'h-a
       const source = rows[dataIndex];
       source.seats.forEach((seat) => {
         const selected = dataIndex === best?.rowIndex && best.seats.some((item) => item.column === seat.column);
-        ctx.fillStyle = selected ? '#ff5a4e' : seat.status === 'available' ? '#43c085' : seat.status === 'unavailable' ? '#1f1f1f' : '#555555';
+        ctx.fillStyle = selected ? '#fb923c' : seat.status === 'available' ? '#4ade80' : seat.status === 'unavailable' ? '#1f1f1f' : '#555555';
         ctx.fillRect(left + (seat.column - 1) * step, 4 + index * step, step * 0.72, step * 0.72);
       });
     });

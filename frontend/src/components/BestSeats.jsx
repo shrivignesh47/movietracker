@@ -1,22 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Bell, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { bookMyShowSeatUrl, groupSeatTimings, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreInitials } from '../showtimeFilters';
+import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreInitials, ticketPriceBands } from '../showtimeFilters';
 import SeatViewer, { seatMetrics } from './SeatViewer';
 import SeatPreview from './SeatPreview';
 
 const count = 2;
+const ticketPrice = new Intl.NumberFormat('en-IN', {
+  style: 'currency', currency: 'INR', minimumFractionDigits: 0,
+});
 const layoutCache = new Map();
-let bookMyShowQueue = Promise.resolve();
+const previewQueue = [];
+let activeChecks = 0;
+
+function drainPreviews() {
+  while (activeChecks < 4 && previewQueue.length) {
+    const { session, signal, resolve, reject } = previewQueue.shift();
+    if (signal.aborted) {
+      resolve(null);
+      continue;
+    }
+    activeChecks++;
+    seatLayout(session, { count }, { signal }).then(resolve, reject).finally(() => {
+      activeChecks--;
+      drainPreviews();
+    });
+  }
+}
 
 function requestLayout(session, signal) {
-  const run = () => signal.aborted ? null : seatLayout(session, { count }, { signal });
-  if (session.platform !== 'bookmyshow') return Promise.resolve(run());
-  const request = bookMyShowQueue.then(run);
-  bookMyShowQueue = request.then(() => undefined, () => undefined);
-  return request;
+  return new Promise((resolve, reject) => {
+    previewQueue.push({ session, signal, resolve, reject });
+    drainPreviews();
+  });
 }
 
 /** Placeholder card while seat layouts stream in from the server. */
@@ -63,72 +81,108 @@ export function CardSkeleton() {
 }
 
 export default function BestSeats({ shows, onAlert }) {
-  const [previews, setPreviews] = useState(() => new Map());
+  const [checks, setChecks] = useState(() => new Map());
+  const [completedBatch, setCompletedBatch] = useState(null);
+  const reducedMotion = useReducedMotion();
   const theatres = useMemo(() => {
     const grouped = new Map();
     for (const session of shows) {
       if (!grouped.has(session.theatre)) grouped.set(session.theatre, []);
       grouped.get(session.theatre).push(session);
     }
-    return [...grouped].map(([theatre, sessions]) => [theatre, groupSeatTimings(sessions)]);
+    return [...grouped].map(([theatre, sessions]) => [
+      theatre, groupSeatTimings(sessions), sessions.some((session) => session.sid),
+    ]);
   }, [shows]);
-  const reportPreview = useCallback((theatre, timings, available) => {
-    setPreviews((previous) => {
-      if (!available && !previous.has(theatre)) return previous;
-      if (available && previous.get(theatre) === timings) return previous;
+  const reportCheck = useCallback((theatre, timings, status) => {
+    setChecks((previous) => {
+      const current = previous.get(theatre);
+      if (!status && !current) return previous;
+      if (current?.timings === timings && current.status === status) return previous;
       const next = new Map(previous);
-      if (available) next.set(theatre, timings);
+      if (status) next.set(theatre, {
+        timings, status,
+        hasPreview: status === 'preview' || (status === 'loading' && current?.timings === timings && current.hasPreview),
+      });
       else next.delete(theatre);
       return next;
     });
   }, []);
-  const hasPreview = ([theatre, timings]) => previews.get(theatre) === timings;
-  const ordered = [...theatres].sort((a, b) => Number(hasPreview(b)) - Number(hasPreview(a)));
+  const checkFor = ([theatre, timings, canCheck]) => {
+    const check = checks.get(theatre);
+    return check?.timings === timings ? check : { status: canCheck ? 'loading' : null };
+  };
+  const statuses = theatres.map((entry) => checkFor(entry).status);
+  const pending = statuses.filter((status) => status === 'loading').length;
+  const checked = statuses.filter((status) => status === 'preview' || status === 'checked').length;
+  const progress = pending ? checked / (checked + pending) * 100 : 0;
+  const revealPreviews = pending === 0 || completedBatch === theatres;
+  useLayoutEffect(() => {
+    if (pending === 0) setCompletedBatch(theatres);
+  }, [pending, theatres]);
+  const ordered = revealPreviews
+    ? [...theatres].sort((a, b) => Number(Boolean(checkFor(b).hasPreview)) - Number(Boolean(checkFor(a).hasPreview)))
+    : theatres;
 
-  return <div className="grid gap-4">
-    {ordered.map(([theatre, timings], index) => (
-      <ShowtimeCard key={theatre} theatre={theatre} timings={timings} index={index}
-        onAlert={onAlert} onPreview={reportPreview} />
-    ))}
+  return <div className="space-y-3">
+    <div className="space-y-2 text-xs text-white/65 empty:hidden" role="status">
+      {pending > 0 && <>
+        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+          <span>Checking seat maps…</span>
+          <span>{checked} of {checked + pending} checked</span>
+        </div>
+        <div aria-hidden="true" className="relative h-1 overflow-hidden rounded-full bg-white/10">
+          <div className="h-full rounded-full bg-accent-400 transition-[width] duration-300 motion-reduce:transition-none"
+            style={{ width: progress + '%' }} />
+          <div className="progress-sweep absolute inset-y-0 left-0 w-1/4 rounded-full bg-accent-400/55 motion-reduce:animate-none" />
+        </div>
+      </>}
+    </div>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {ordered.map(([theatre, timings]) => (
+        <ShowtimeCard key={theatre} theatre={theatre} timings={timings} reducedMotion={reducedMotion} revealPreviews={revealPreviews}
+          onAlert={onAlert} onCheck={reportCheck} />
+      ))}
+    </div>
   </div>;
 }
 
-function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
+function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert, onCheck }) {
   const [selection, setSelection] = useState(null);
   const [result, setResult] = useState(null);
   const [show, setShow] = useState(null);
-  const [visible, setVisible] = useState(false);
-  const card = useRef(null);
   const selectedKey = timings.has(selection) ? selection : timings.keys().next().value;
   const options = timings.get(selectedKey);
   const preferred = pickSeatSession(options);
   const identity = JSON.stringify(options.map(showtimeKey));
   const selectedResult = result?.identity === identity ? result : null;
   const session = selectedResult?.session ?? preferred;
-  const loading = visible && options.some((option) => option.sid) && !selectedResult;
-  const layout = selectedResult?.layout ?? null;
-  const hasPreview = Boolean(layout?.rows?.length || layout?.summary?.preview?.length);
+  const loading = options.some((option) => option.sid) && !selectedResult;
+  const readyLayout = selectedResult?.layout;
+  const previewReady = Boolean(readyLayout?.rows?.length || readyLayout?.summary?.preview?.length);
+  const layout = revealPreviews ? readyLayout : null;
+  const hasPreview = revealPreviews && previewReady;
+  const status = loading ? 'loading' : previewReady ? 'preview' : 'checked';
+
+  useLayoutEffect(() => {
+    onCheck(theatre, timings, status);
+  }, [theatre, timings, status, onCheck]);
 
   useEffect(() => {
-    onPreview(theatre, timings, hasPreview);
-  }, [theatre, timings, hasPreview, onPreview]);
-
-  useEffect(() => {
-    if (visible) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setVisible(true);
-    }, { rootMargin: '160px' });
-    observer.observe(card.current);
-    return () => observer.disconnect();
-  }, [visible]);
-
-  useEffect(() => {
-    if (!visible || !options.some((option) => option.sid)) return;
+    if (!options.some((option) => option.sid)) return;
     const controller = new AbortController();
     async function load() {
       // Try another provider only when its listing was grouped into this timing.
       const alternate = pickSeatSession(options.filter((option) => option.platform !== preferred.platform));
       const candidates = [preferred, alternate, ...options.filter((option) => option !== preferred && option !== alternate)];
+      for (const candidate of candidates) {
+        if (!candidate?.sid) continue;
+        const cached = layoutCache.get(showtimeKey(candidate));
+        if (cached?.expires > Date.now()) {
+          setResult({ identity, session: candidate, layout: cached.layout });
+          return;
+        }
+      }
       for (const candidate of candidates) {
         if (!candidate?.sid || controller.signal.aborted) continue;
         const key = showtimeKey(candidate);
@@ -153,25 +207,20 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
     }
     load();
     return () => { controller.abort(); };
-  }, [identity, options, preferred, visible]);
+  }, [identity, options, preferred]);
 
   const best = layout?.summary
     ? (layout.summary.seats?.length === count ? {} : null)
     : layout?.rows?.length ? recommendSeats(layout.rows, count, { screenSide: layout.screen_side }) : null;
 
   const meta = [session.language, session.format, session.audi].filter(Boolean).join(' · ');
-  const entrance = {
-    initial: { opacity: 0, y: 14 },
-    animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.32, delay: Math.min(index, 6) * 0.04, ease: 'easeOut' },
-  };
 
   const rows = layout?.rows ?? [];
   const summary = layout?.summary;
   const seats = rows.flatMap((row) => row.seats);
-  const total = summary?.total ?? (seats.length || session.total);
-  const available = summary?.available ?? (seats.length && !seats.some((seat) => seat.status === 'unknown')
-    ? seats.filter((seat) => seat.status === 'available').length : session.avail);
+  const mapped = mappedSeatCounts(seats);
+  const total = summary?.total ?? (mapped.total || session.total);
+  const available = summary?.available ?? (mapped.total ? mapped.available : session.avail);
   const seatLabels = best ? (summary?.seats ?? best.seats.map((seat) => seat.label)) : [];
   const columns = Math.max(1, ...seats.map((seat) => seat.column));
   const metrics = best?.seats
@@ -182,12 +231,14 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
   const price = summary?.price ?? best?.seats?.[0]?.price;
   const seatText = seatLabels.length > 1 && seatLabels.length <= 3 ? seatLabels.join('–') : seatLabels.join(' · ');
   const platformUrl = bookMyShowSeatUrl(session) || session.url;
-  const availability = available === 0 ? 'Sold out' : Number.isInteger(available) && available > 0
+  const availability = mapped.unknown && !summary ? (available > 0 ? available + ' confirmed free' : null)
+    : available === 0 ? 'Sold out' : Number.isInteger(available) && available > 0
     ? (Number.isInteger(total) && total >= available ? available + ' of ' + total + ' free' : available + ' seats free')
-    : 'Availability unverified';
+    : null;
   const listedPrice = showPrice(session);
+  const priceBands = ticketPriceBands(session, readyLayout);
 
-  return <motion.article ref={card} {...entrance}
+  return <article aria-busy={loading}
     className={'glass-panel flex flex-col gap-4 overflow-hidden p-4 sm:p-5 ' + (best ? 'border-[#ff5a4e]/45' : 'border-accent-500/25')}>
     <header className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-3">
@@ -202,7 +253,7 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
       </div>
       <div className="shrink-0 text-right">
         <p className="text-lg font-black leading-none tabular-nums">{session.time}</p>
-        <p className="mt-1 text-xs font-semibold text-[#43c085]">{availability}</p>
+        {availability && <p className="mt-1 text-xs font-semibold text-[#43c085]">{availability}</p>}
       </div>
     </header>
 
@@ -216,10 +267,35 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
         </p>
       </div>
       {hasPreview
-        ? <SeatPreview rows={rows} best={best} summary={summary} screenSide={layout?.screen_side}
-            className="h-auto w-28 shrink-0 sm:w-44" label={'Seat layout for ' + session.theatre} />
-        : loading && <div aria-hidden="true" className="aspect-[8/5] w-24 shrink-0 animate-pulse rounded-xl bg-white/5 sm:w-36" />}
+        ? <motion.button type="button" onClick={() => setShow(session)} aria-haspopup="dialog"
+            aria-label={`View seats for ${session.theatre} at ${session.time}`}
+            className="w-28 shrink-0 rounded-lg transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300 sm:w-44"
+            initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.14, ease: 'easeOut' }}>
+          <SeatPreview rows={rows} best={best} summary={summary} screenSide={layout?.screen_side}
+            className="block h-auto w-full" />
+        </motion.button>
+        : loading && <div aria-hidden="true" className="flex aspect-[8/5] w-24 shrink-0 items-center overflow-hidden rounded-xl bg-white/5 px-3 sm:w-36">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="progress-sweep h-full w-1/3 rounded-full bg-accent-400 motion-reduce:animate-none" />
+          </div>
+        </div>}
     </div>
+
+    {priceBands.length > 0 && <section aria-label="Ticket prices and availability"
+      className="space-y-2 border-t border-white/10 pt-3">
+      <h4 className="text-xs font-semibold text-white/65">Tickets by price</h4>
+      <ul className="flex flex-wrap gap-2">
+        {priceBands.map(({ price: bandPrice, available: remaining, partial }, index) => (
+          <li key={bandPrice} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs">
+            {index === 0 && <span className="font-semibold text-accent-200">Budget</span>}
+            <span className="font-bold tabular-nums text-white">{ticketPrice.format(bandPrice)}</span>
+            {remaining === 0 && <span className="text-white/50">Sold out</span>}
+            {remaining > 0 && <span className="tabular-nums text-emerald-300">{remaining} {partial ? 'confirmed' : 'left'}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>}
 
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -239,7 +315,7 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
     <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
       {[...timings].map(([key, options]) => (
         <button key={key} type="button" aria-pressed={key === selectedKey}
-          onClick={() => { setVisible(true); setSelection(key); }}
+          onClick={() => setSelection(key)}
           className={'rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums transition focus-visible:outline focus-visible:outline-accent-300 ' +
             (key === selectedKey ? 'border-accent-400/50 bg-accent-500/15 text-accent-200' : 'border-white/15 bg-white/5 text-white/75 hover:border-white/40')}>
           {options[0].time || 'Time pending'}
@@ -254,5 +330,5 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
       </button>
     </footer>
     {show && <SeatViewer key={showtimeKey(show)} show={show} onClose={() => setShow(null)} initialPartySize={count} />}
-  </motion.article>;
+  </article>;
 }
