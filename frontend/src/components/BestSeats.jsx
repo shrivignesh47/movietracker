@@ -128,7 +128,8 @@ function ShowtimeCard({ theatre, timings, index, onAlert, onPreview }) {
     async function load() {
       // Try another provider only when its listing was grouped into this timing.
       const alternate = pickSeatSession(options.filter((option) => option.platform !== preferred.platform));
-      for (const candidate of [preferred, alternate]) {
+      const candidates = [preferred, alternate, ...options.filter((option) => option !== preferred && option !== alternate)];
+      for (const candidate of candidates) {
         if (!candidate?.sid || controller.signal.aborted) continue;
         const key = showtimeKey(candidate);
         const cached = layoutCache.get(key);

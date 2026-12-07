@@ -45,24 +45,30 @@ export function showtimeKey(show) {
 
 export function groupSeatTimings(sessions) {
   const groups = new Map();
+  const seen = new Set();
   for (const session of sessions) {
+    const identity = showtimeKey(session);
+    if (session.sid && seen.has(identity)) continue;
+    if (session.sid) seen.add(identity);
     const minutes = showMinutes(session);
     const time = Number.isFinite(minutes) ? minutes : session.time;
-    const format = session.format?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
+    const format = session.format?.toLowerCase().replace(/\bvsn\b/g, 'vision').replace(/[^a-z0-9]/g, '') || '';
     const language = session.language?.trim().toLowerCase() || '';
-    const slot = JSON.stringify([session.date, time, format]);
-    const key = JSON.stringify([slot, language]);
-    if (!groups.has(key)) groups.set(key, { slot, language, options: [] });
+    const slot = JSON.stringify([session.date, time]);
+    const key = JSON.stringify([slot, language, format]);
+    if (!groups.has(key)) groups.set(key, { slot, language, format, options: [] });
     groups.get(key).options.push(session);
   }
 
   for (const [key, group] of groups) {
-    if (group.language) continue;
-    const matches = [...groups.values()].filter((other) => other.slot === group.slot && other.language);
-    if (matches.length !== 1) continue;
-    const [match] = matches;
-    // A provider that omits the language can match one unambiguous listing from the other provider.
-    if (group.options.length !== 1 || match.options.length !== 1 ||
+    if (group.language && group.format) continue;
+    const compatible = [...groups.values()].filter((other) => other !== group && other.slot === group.slot &&
+      (!group.language || !other.language || other.language === group.language) &&
+      (!group.format || !other.format || other.format === group.format));
+    if (compatible.length !== 1) continue;
+    const [match] = compatible;
+    // Merge partial metadata into one unambiguous listing from the other provider.
+    if (!match.language || !match.format || group.options.length !== 1 || match.options.length !== 1 ||
         group.options[0].platform === match.options[0].platform) continue;
     match.options.push(group.options[0]);
     groups.delete(key);

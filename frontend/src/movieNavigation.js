@@ -16,6 +16,8 @@ export function venueKey(name, city) {
   let key = clean(name);
   const suffix = clean(city);
   if (suffix && key.endsWith(' ' + suffix)) key = key.slice(0, -suffix.length - 1);
+  key = key.replace(/\b(?:a c|ac|[248]k|dolby(?: atmos| audio)?|rgb laser|laser projection|air conditioned)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
   if (suffix === 'coimbatore') {
     const aliases = {
       'inox prozone mall sathy road': 'inox prozone mall',
@@ -24,6 +26,5 @@ export function venueKey(name, city) {
     };
     key = aliases[key] || key;
   }
-  return key.replace(/\b(?:[248]k|dolby atmos|dolby audio|rgb laser|laser projection|air conditioned)\b/g, ' ')
-    .replace(/\s+/g, ' ').trim();
+  return key;
 }

@@ -95,6 +95,7 @@ function mergePlatformPayloads(entries, city) {
 
   // Merge theaters by normalized name
   const theaterMap = new Map();
+  const providerVenues = new Map();
   const mergedTheaters = [];
   for (const { source, data } of valid) {
     for (const t of data.theaters || []) {
@@ -106,8 +107,11 @@ function mergePlatformPayloads(entries, city) {
         date: s.date || data.date,
         movieTitle: data.movie?.title, city,
       }));
-      const existing = theaterMap.get(key);
+      const providerVenue = t.id == null || t.id === '' ? null : JSON.stringify([source, String(t.id)]);
+      const existing = (providerVenue && providerVenues.get(providerVenue)) || theaterMap.get(key);
       if (existing) {
+        theaterMap.set(key, existing);
+        if (providerVenue) providerVenues.set(providerVenue, existing);
         if (!existing.sources.includes(source)) existing.sources.push(source);
         existing.sessions.push(...taggedSessions);
         if (!existing.address && t.address) existing.address = t.address;
@@ -120,6 +124,7 @@ function mergePlatformPayloads(entries, city) {
           sessions: taggedSessions,
         };
         theaterMap.set(key, entry);
+        if (providerVenue) providerVenues.set(providerVenue, entry);
         mergedTheaters.push(entry);
       }
     }

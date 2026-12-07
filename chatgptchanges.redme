@@ -143,3 +143,4 @@ Movie page and seat finder
 - If the preferred listing has no preview, check the other booking provider only when it lists the same theatre, date, time, language and format. Keep successful previews attached to the provider session that returned them.
 - Merge duplicate timing buttons when one provider omits a language and there is exactly one matching language from the other provider. Keep both provider sessions for seat map lookup.
 - Sort theatre cards with a loaded preview for their selected showtime before cards without one. Preserve the selected sort order within each group.
+- Merge duplicate theatre aliases and provider venue IDs, and deduplicate same-show timing buttons while preserving distinct or ambiguous language and format variants.
