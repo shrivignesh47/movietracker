@@ -29,6 +29,7 @@ let blockConfig = null;
 let blockTimer = null;
 let cycleBusy = false;
 let blockStatus = { state: 'idle', note: 'No seat-block config armed', lastCheck: null, firedAt: null, link: null };
+let blockPendingMessage = null; // set after a fire when Telegram has no chat id yet
 
 async function loadEnvFile() {
   try {
@@ -83,26 +84,47 @@ async function seatBlockCycle() {
   cycleBusy = true;
   blockStatus.lastCheck = new Date().toISOString();
   try {
-    const resp = await fetch(`http://127.0.0.1:${port}/scrape-theaters`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        source: 'bookmyshow', movie_id: cfg.event_code, city_code: cfg.city_code,
-        date: cfg.date, slug: cfg.slug, language: cfg.language || null,
-      }),
-      signal: AbortSignal.timeout(45000),
-    });
-    const payload = await resp.json();
-    const theaters = Array.isArray(payload?.theaters) ? payload.theaters : [];
-    const candidates = [];
-    for (const t of theaters) {
-      const name = t.name || t.theater_name || t.title || '';
-      if (cfg.theater && !theaterMatches(name, cfg.theater)) continue;
-      for (const s of (Array.isArray(t.sessions) ? t.sessions : [])) {
-        if (s.date && s.date !== cfg.date) continue; // date-fallback can leak other dates
-        if (cfg.language && s.language && !String(s.language).toLowerCase().includes(cfg.language.toLowerCase())) continue;
-        candidates.push({ ...s, theater: name });
+    if (blockStatus.state === 'fired') {
+      // Already fired — only keep trying to deliver until a chat id exists.
+      if (blockPendingMessage) {
+        const err = await sendTelegram(cfg.chat_id, blockPendingMessage);
+        if (!err) {
+          blockPendingMessage = null;
+          blockStatus.note = 'FIRED — Telegram delivered with the payment link';
+          blockConfig = null;
+          if (blockTimer) { clearInterval(blockTimer); blockTimer = null; }
+          try { await writeFile(seatBlockFile, ''); } catch { /* ignore */ }
+        } else {
+          blockStatus.note = `FIRED — Telegram pending: ${err}`;
+        }
       }
+      return;
+    }
+    const events = (cfg.events && cfg.events.length ? cfg.events : [cfg.event_code || 'ET00439706']);
+    const candidates = [];
+    for (const evt of events) {
+      const resp = await fetch(`http://127.0.0.1:${port}/scrape-theaters`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: 'bookmyshow', movie_id: evt, city_code: cfg.city_code,
+          date: cfg.date, slug: cfg.slug, language: cfg.language || null,
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const payload = await resp.json();
+      const theaters = Array.isArray(payload?.theaters) ? payload.theaters : [];
+      for (const t of theaters) {
+        const name = t.name || t.theater_name || t.title || '';
+        if (cfg.theater && !theaterMatches(name, cfg.theater)) continue;
+        for (const s of (Array.isArray(t.sessions) ? t.sessions : [])) {
+          if (s.date && s.date !== cfg.date) continue; // date-fallback can leak other dates
+          if (cfg.language && s.language && !String(s.language).toLowerCase().includes(cfg.language.toLowerCase())) continue;
+          if (cfg.audi && s.audi && !String(s.audi).toUpperCase().includes(cfg.audi)) continue;
+          candidates.push({ ...s, theater: name, evt });
+        }
+      }
+      if (candidates.length) break; // one event variant with matches is enough
     }
     if (!candidates.length) {
       blockStatus.note = theaters.length
@@ -112,13 +134,14 @@ async function seatBlockCycle() {
     }
     candidates.sort((a, b) => timeMinutes(a.time) - timeMinutes(b.time));
     const first = candidates[0];
+    const evt = first.eventCode || first.evt || events[0];
     const layoutResp = await fetch(`http://127.0.0.1:${port}/seat-layout`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         platform: 'bookmyshow', session_id: String(first.sid), city: cfg.city_code,
         date: first.date || cfg.date, venue_code: first.venueCode,
-        event_code: first.eventCode || cfg.event_code,
+        event_code: evt,
       }),
       signal: AbortSignal.timeout(30000),
     });
@@ -145,7 +168,6 @@ async function seatBlockCycle() {
       return;
     }
     // ALL TARGET SEATS FREE -> fire the Telegram alert with the direct booking link.
-    const evt = first.eventCode || cfg.event_code;
     const link = `https://in.bookmyshow.com/movies/${cfg.city_code}/seat-layout/${evt}/${first.venueCode}/${first.sid}/${String(first.date || cfg.date).replaceAll('-', '')}`;
     const msg =
       `🚨 SEATS FREE — AUTO BLOCK! 🚨\n\n` +
@@ -159,10 +181,16 @@ async function seatBlockCycle() {
     blockStatus.state = 'fired';
     blockStatus.firedAt = new Date().toISOString();
     blockStatus.link = link;
-    blockStatus.note = sendError ? `FIRED — Telegram failed: ${sendError}` : 'FIRED — Telegram sent with the payment link';
-    blockConfig = null;
-    if (blockTimer) { clearInterval(blockTimer); blockTimer = null; }
-    try { await writeFile(seatBlockFile, ''); } catch { /* ignore */ }
+    if (sendError) {
+      // Keep watching for delivery: the alert flow later supplies the chat id.
+      blockPendingMessage = msg;
+      blockStatus.note = `FIRED — Telegram pending: ${sendError}`;
+    } else {
+      blockStatus.note = 'FIRED — Telegram sent with the payment link';
+      blockConfig = null;
+      if (blockTimer) { clearInterval(blockTimer); blockTimer = null; }
+      try { await writeFile(seatBlockFile, ''); } catch { /* ignore */ }
+    }
     console.log('[seat-block] ' + blockStatus.note);
   } catch (err) {
     blockStatus.note = `check error: ${err.message || err}`;
@@ -173,6 +201,7 @@ async function seatBlockCycle() {
 
 function armSeatBlock(cfg, immediate = true) {
   blockConfig = cfg;
+  blockPendingMessage = null;
   blockStatus = {
     state: 'armed',
     note: `Armed: Row ${cfg.row} · seats ${cfg.seats.join(',')} — first show on ${cfg.date}${cfg.theater ? ` @ ${cfg.theater}` : ''}`,
@@ -185,6 +214,7 @@ function armSeatBlock(cfg, immediate = true) {
 
 function disarmSeatBlock(note) {
   blockConfig = null;
+  blockPendingMessage = null;
   if (blockTimer) { clearInterval(blockTimer); blockTimer = null; }
   blockStatus = { state: 'idle', note, lastCheck: null, firedAt: null, link: null };
   return blockStatus;
@@ -215,7 +245,8 @@ createServer(async (req, res) => {
       theater: String(input.theater || '').trim().slice(0, 120),
       row: String(input.row || 'H').trim().slice(0, 10).toUpperCase(),
       seats: String(input.seats || '').split(/[,\s]+/).filter((x) => /^\d{1,3}$/.test(x)).slice(0, 10),
-      event_code: /^ET\d{1,20}$/.test(input.event_code || '') ? input.event_code : 'ET00439706',
+      events: String(input.event_code || 'ET00439706').split(',').map((x) => x.trim()).filter((x) => /^ET\d{1,20}$/.test(x)).slice(0, 5),
+      audi: String(input.audi || '').trim().slice(0, 40).toUpperCase() || null,
       slug: String(input.slug || 'avengers-doomsday').replace(/[^a-z0-9-]/gi, '').toLowerCase().slice(0, 80),
       language: input.language ? String(input.language).slice(0, 40) : null,
       chat_id: input.chat_id ? Number(input.chat_id) : null,

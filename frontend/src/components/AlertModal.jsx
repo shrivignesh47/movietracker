@@ -131,7 +131,7 @@ export default function AlertModal({
   const [loadingTheaters, setLoadingTheaters] = useState(false);
   const [loadingMovieTheaters, setLoadingMovieTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
-  const [seatBlock, setSeatBlock] = useState({ enabled: false, row: 'H', seats: '11,12,13,14,15' });
+  const [seatBlock, setSeatBlock] = useState({ enabled: false, row: 'H', seats: '11,12,13,14,15', audi: '' });
   const [saving, setSaving] = useState(false);
   const [emailNotifications, setEmailNotifications] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -161,7 +161,7 @@ export default function AlertModal({
     setCitySuggestions([]);
     setMovieSuggestions([]);
     setTargetDate(initial.targetDate || '');
-    setSeatBlock({ enabled: false, row: 'H', seats: '11,12,13,14,15' });
+    setSeatBlock({ enabled: false, row: 'H', seats: '11,12,13,14,15', audi: '' });
     setSaved(false);
     setOtp(null);
     setSaving(false);
@@ -580,6 +580,9 @@ export default function AlertModal({
     // config file and polls every 60s; localStorage keeps a copy for reference).
     if (seatBlock.enabled) {
       const isBms = payload.source === 'bookmyshow';
+      const primaryEt = (isBms ? payload.source_movie_id : payload.alt_source_movie_id) || payload.source_movie_id || 'ET00439706';
+      // Doomsday plays in Tamil AND English under different event codes — watch every variant.
+      const isDoomsday = /doomsday/i.test(`${payload.slug || ''} ${payload.movie_title || ''}`);
       const blockCfg = {
         enabled: true,
         movie_title: payload.movie_title,
@@ -588,9 +591,12 @@ export default function AlertModal({
         theater: payload.theater_name || '',
         row: seatBlock.row,
         seats: seatBlock.seats,
-        event_code: (isBms ? payload.source_movie_id : payload.alt_source_movie_id) || payload.source_movie_id || 'ET00439706',
+        audi: seatBlock.audi || null,
+        event_code: isDoomsday
+          ? [...new Set([primaryEt, 'ET00526312', 'ET00526306', 'ET00439706'])].join(',')
+          : primaryEt,
         slug: (isBms ? payload.slug : payload.alt_slug) || payload.slug || 'avengers-doomsday',
-        language: payload.language,
+        language: null, // seat blocking watches Tamil + English (any language)
         chat_id: tgStatus?.link?.telegram_chat_id || null,
       };
       try { localStorage.setItem('mt_seat_block', JSON.stringify(blockCfg)); } catch { /* private mode */ }
@@ -1008,7 +1014,7 @@ export default function AlertModal({
                       </span>
                     </label>
                     {seatBlock.enabled && (
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-3 gap-3">
                         <div>
                           <label className="block text-[11px] uppercase tracking-wide text-white/40 mb-1">Row</label>
                           <input value={seatBlock.row} maxLength={4} placeholder="H"
@@ -1021,8 +1027,15 @@ export default function AlertModal({
                             onChange={(event) => setSeatBlock((s) => ({ ...s, seats: event.target.value }))}
                             className="glass-input text-sm py-2.5" />
                         </div>
-                        <p className="col-span-2 text-[11px] text-white/40">
-                          First show of {targetDate || 'the opening date'} · the moment Row {seatBlock.row || 'H'} ·
+                        <div>
+                          <label className="block text-[11px] uppercase tracking-wide text-white/40 mb-1">Screen (any)</label>
+                          <input value={seatBlock.audi} placeholder="LUXON"
+                            onChange={(event) => setSeatBlock((s) => ({ ...s, audi: event.target.value }))}
+                            className="glass-input text-sm py-2.5" />
+                        </div>
+                        <p className="col-span-3 text-[11px] text-white/40">
+                          First show of {targetDate || 'the opening date'} · any language (Tamil &amp; English) ·
+                          {seatBlock.audi ? ` ${seatBlock.audi} screen ·` : ''} the moment Row {seatBlock.row || 'H'} ·
                           {' '}{seatBlock.seats || '…'} are all free we Telegram you the direct BookMyShow
                           seat-selection link — open it and pay to lock them in.
                         </p>
