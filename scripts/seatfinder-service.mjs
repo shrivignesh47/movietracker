@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { handleSeatLayout } from '../supabase/functions/seat-layout/index.ts';
 import { handleTheaters } from '../supabase/functions/scrape-theaters/index.ts';
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from '../supabase/functions/seat-layout/seats-movie.ts';
+import { bmsDoTransLayout } from '../supabase/functions/seat-layout/do-trans.ts';
 
 const port = 5176;
 let activeBookMyShowChecks = 0;
@@ -43,12 +44,20 @@ createServer(async (req, res) => {
   activeBookMyShowChecks++;
   try {
     const show = { city, date, venue_code: venue, session_id: session, event_code: event };
-    const response = await fetch(layoutUrl(seatsMovieLayoutUrl, show), {
-      redirect: 'error', signal: AbortSignal.timeout(6000),
-    });
-    if (!response.ok) return reply(200, { available: false, reason: 'upstream_unavailable' });
-    return reply(200, normalizeSeatsMovieLayout(await response.json(), show) ??
-      { available: false, reason: 'show_map_missing' });
+    let feedReason = 'upstream_unavailable';
+    try {
+      const response = await fetch(layoutUrl(seatsMovieLayoutUrl, show), {
+        redirect: 'error', signal: AbortSignal.timeout(6000),
+      });
+      if (response.ok) {
+        const normalized = normalizeSeatsMovieLayout(await response.json(), show);
+        if (normalized) return reply(200, normalized);
+        feedReason = 'show_map_missing';
+      }
+    } catch { /* seats.movie unreachable — the doTrans layout below still works */ }
+    // seats.movie has no map for this show: read the layout from BookMyShow directly.
+    const direct = await bmsDoTransLayout(show, (name) => process.env[name]);
+    return reply(200, direct ?? { available: false, reason: feedReason });
   } catch {
     return reply(200, { available: false, reason: 'upstream_unavailable' });
   } finally {

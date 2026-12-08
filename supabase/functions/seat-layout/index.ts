@@ -1,6 +1,7 @@
 import { districtAvailability, districtRequest, districtRows, districtSession } from "./district.ts";
 import { seatfinderLayout } from "./seatfinder.ts";
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from "./seats-movie.ts";
+import { bmsDoTransLayout } from "./do-trans.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -51,6 +52,22 @@ export async function handleSeatLayout(req: Request, getEnv: (name: string) => s
     const show = { city, date, venue_code, session_id, event_code };
     const url = layoutFeed ? layoutUrl(feed, show) : new URL(feed);
     if (url.protocol !== "https:" || url.username || url.password) return json({ available: false });
+    if (layoutFeed) {
+      // seats.movie first — unchanged. When it has no (fresh) map for this
+      // show, read the layout from BookMyShow's doTrans directly so the
+      // existing SeatViewer still opens. District flow is not touched here.
+      try {
+        const layoutResponse = await fetch(url, {
+          method: "GET", redirect: "error", signal: AbortSignal.timeout(5000),
+        });
+        if (layoutResponse.ok) {
+          const layout = normalizeSeatsMovieLayout(await layoutResponse.json(), show);
+          if (layout) return json(layout);
+        }
+      } catch { /* fall through to the doTrans layout */ }
+      const direct = await bmsDoTransLayout(show, getEnv);
+      return direct ? json(direct) : unavailable("show_map_missing");
+    }
     const rankedFeed = !districtFeed && format === "ranked";
     const seatfinderFeed = !districtFeed && format === "seatfinder";
     if (seatfinderFeed && (typeof movie_title !== "string" || !movie_title.trim() ||
