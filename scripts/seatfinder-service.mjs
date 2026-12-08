@@ -102,6 +102,7 @@ async function seatBlockCycle() {
     }
     const events = (cfg.events && cfg.events.length ? cfg.events : [cfg.event_code || 'ET00439706']);
     const candidates = [];
+    let theaters = [];
     for (const evt of events) {
       const resp = await fetch(`http://127.0.0.1:${port}/scrape-theaters`, {
         method: 'POST',
@@ -113,7 +114,7 @@ async function seatBlockCycle() {
         signal: AbortSignal.timeout(45000),
       });
       const payload = await resp.json();
-      const theaters = Array.isArray(payload?.theaters) ? payload.theaters : [];
+      theaters = Array.isArray(payload?.theaters) ? payload.theaters : [];
       for (const t of theaters) {
         const name = t.name || t.theater_name || t.title || '';
         if (cfg.theater && !theaterMatches(name, cfg.theater)) continue;
