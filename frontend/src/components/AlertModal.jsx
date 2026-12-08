@@ -131,6 +131,7 @@ export default function AlertModal({
   const [loadingTheaters, setLoadingTheaters] = useState(false);
   const [loadingMovieTheaters, setLoadingMovieTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
+  const [seatBlock, setSeatBlock] = useState({ enabled: false, row: 'H', seats: '11,12,13,14,15' });
   const [saving, setSaving] = useState(false);
   const [emailNotifications, setEmailNotifications] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -160,6 +161,7 @@ export default function AlertModal({
     setCitySuggestions([]);
     setMovieSuggestions([]);
     setTargetDate(initial.targetDate || '');
+    setSeatBlock({ enabled: false, row: 'H', seats: '11,12,13,14,15' });
     setSaved(false);
     setOtp(null);
     setSaving(false);
@@ -573,6 +575,30 @@ export default function AlertModal({
     }
 
     const payload = buildAlertPayload();
+
+    // Seat blocking: arm the local watcher (best effort — the service holds the
+    // config file and polls every 60s; localStorage keeps a copy for reference).
+    if (seatBlock.enabled) {
+      const isBms = payload.source === 'bookmyshow';
+      const blockCfg = {
+        enabled: true,
+        movie_title: payload.movie_title,
+        city_code: payload.city_code,
+        date: payload.target_date || '2026-12-17',
+        theater: payload.theater_name || '',
+        row: seatBlock.row,
+        seats: seatBlock.seats,
+        event_code: (isBms ? payload.source_movie_id : payload.alt_source_movie_id) || payload.source_movie_id || 'ET00439706',
+        slug: (isBms ? payload.slug : payload.alt_slug) || payload.slug || 'avengers-doomsday',
+        language: payload.language,
+        chat_id: tgStatus?.link?.telegram_chat_id || null,
+      };
+      try { localStorage.setItem('mt_seat_block', JSON.stringify(blockCfg)); } catch { /* private mode */ }
+      fetch('/local-seatfinder/seat-block/config', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(blockCfg),
+      }).catch(() => { /* service not running — armed on next start from localStorage is not needed; alert still works */ });
+    }
+
     const coupon = couponCode.trim() || undefined;
     setSaving(true);
     try {
@@ -963,6 +989,46 @@ export default function AlertModal({
                       ? `Watching ${targetDate} specifically.`
                       : 'Blank = we alert you the moment ANY date opens.'}
                   </p>
+
+                  {/* Seat blocking — auto-grab a specific row + seat numbers */}
+                  <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+                    <label className="flex items-center justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-semibold">Seat blocking</span>
+                        <span className="mt-1 block text-xs text-white/65">
+                          Watch the FIRST show and ping Telegram the instant your exact seats are free.
+                        </span>
+                      </span>
+                      <span className="shrink-0">
+                        <input type="checkbox" role="switch" aria-label="Seat blocking"
+                          checked={seatBlock.enabled} disabled={saving}
+                          onChange={(event) => setSeatBlock((s) => ({ ...s, enabled: event.target.checked }))}
+                          className="peer sr-only" />
+                        <span aria-hidden="true" className="relative block h-6 w-11 rounded-full bg-white/20 transition-colors after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-accent-500 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-300 peer-disabled:opacity-40" />
+                      </span>
+                    </label>
+                    {seatBlock.enabled && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] uppercase tracking-wide text-white/40 mb-1">Row</label>
+                          <input value={seatBlock.row} maxLength={4} placeholder="H"
+                            onChange={(event) => setSeatBlock((s) => ({ ...s, row: event.target.value }))}
+                            className="glass-input text-sm py-2.5" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] uppercase tracking-wide text-white/40 mb-1">Seats (numbers)</label>
+                          <input value={seatBlock.seats} placeholder="11,12,13,14,15"
+                            onChange={(event) => setSeatBlock((s) => ({ ...s, seats: event.target.value }))}
+                            className="glass-input text-sm py-2.5" />
+                        </div>
+                        <p className="col-span-2 text-[11px] text-white/40">
+                          First show of {targetDate || 'the opening date'} · the moment Row {seatBlock.row || 'H'} ·
+                          {' '}{seatBlock.seats || '…'} are all free we Telegram you the direct BookMyShow
+                          seat-selection link — open it and pay to lock them in.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Telegram gate */}
