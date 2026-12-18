@@ -161,3 +161,4 @@ Movie page and seat finder
 - Add featured-movie visibility, posters and release times, with a homepage slideshow and release animation. Add dedicated superadmin views and customer plan details.
 - Add opt-in email campaign targeting, audience previews, SMTP delivery batches and outcome counts. Apply the tracker-package and email-campaign migrations, publish the checkout and email-campaigns Edge Functions, and update the configured booking SMTP relay before enabling the changes in production.
 - Restore the missing plan cancellation column and function in production so Superadmin Plans, customer plan details, and existing tracker allowances can load.
+- End dated trackers after the selected date in India Standard Time. Synchronize tracker status, booking platform and confirmed Telegram or email details from delivery receipts, and preserve unverified delivery history without sending old alerts again.

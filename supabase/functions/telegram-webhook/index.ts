@@ -25,9 +25,14 @@ async function sendTelegram(botToken: string, chatId: number | string, text: str
   }
 }
 
-function trackerState(alert: { status?: string; is_active?: boolean; tracking_expires_at?: string }) {
-  if (alert.status === "triggered") return "triggered";
-  if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return "expired";
+function trackerState(alert: {
+  status?: string; is_active?: boolean; tracking_expires_at?: string;
+  last_notified_at?: string; last_check_note?: string; telegram_delivery?: string; email_delivery?: string;
+}) {
+  if (alert.status === "triggered" || alert.last_notified_at || alert.telegram_delivery === "sent" ||
+      alert.email_delivery === "accepted") return "triggered";
+  if (alert.status === "expired" || (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now())) return "expired";
+  if (alert.is_active && alert.last_check_note === "Booking open. Telegram delivery queued.") return "queued";
   return alert.is_active ? "watching" : "paused";
 }
 
@@ -344,7 +349,7 @@ serve(async (req) => {
       const { filter, userIds } = await chatScopeFilter();
       const { data: tracked, error: statusError } = await supabaseAdmin
         .from("alerts")
-        .select("status,is_active,tracking_expires_at")
+        .select("status,is_active,tracking_expires_at,last_notified_at,last_check_note,telegram_delivery,email_delivery")
         .or(filter);
 
       if (!link && userIds.length === 0) {
@@ -355,14 +360,14 @@ serve(async (req) => {
         );
       } else {
         const email = (link?.profiles as any)?.email || "Linked user";
-        const counts = { watching: 0, triggered: 0, paused: 0, expired: 0 };
+        const counts = { watching: 0, triggered: 0, paused: 0, expired: 0, queued: 0 };
         for (const alert of tracked ?? []) counts[trackerState(alert)]++;
         await sendTelegram(
           botToken,
           chatId,
           `✅ Account connected\n\nUser: ${email}\n` +
           (statusError ? "Tracker status is temporarily unavailable." :
-            `Watching: ${counts.watching}\nTriggered: ${counts.triggered}\nPaused: ${counts.paused}\nExpired: ${counts.expired}`) +
+            `Watching: ${counts.watching}\nTriggered: ${counts.triggered}\nQueued: ${counts.queued}\nPaused: ${counts.paused}\nExpired: ${counts.expired}`) +
           "\n\nSend /alerts for individual tracker details.",
           { parse_mode: undefined },
         );
@@ -394,14 +399,22 @@ serve(async (req) => {
         let msgText = `🔔 Your Tracked Movie Alerts (${userAlerts.length})\n\n`;
         userAlerts.forEach((a) => {
           const state = trackerState(a);
-          const status = { triggered: "🚨 Triggered", expired: "Expired", paused: "⏸️ Paused", watching: "🟢 Watching" }[state];
+          const status = { triggered: "🚨 Triggered", expired: "Tracking ended", paused: "⏸️ Paused", watching: "🟢 Watching", queued: "Notification queued" }[state];
           msgText += `#${a.id} ${a.movie_title}\n`;
           msgText += `   📍 City: ${a.city_name || a.city_code} | Checks: BookMyShow + District\n`;
           if (a.theater_name) msgText += `   🎭 Theater: ${a.theater_name}\n`;
           msgText += `   ⚡ Status: ${status}\n`;
-          if (state === "triggered" && a.last_notified_at) {
-            const label = a.telegram_delivery === "sent" ? "Telegram sent" : "Scanner recorded notification";
-            msgText += `   ${label}: ${notificationTime.format(new Date(a.last_notified_at))} IST\n`;
+          if (state === "triggered") {
+            if (a.triggered_platform) msgText += `   Bookings opened on ${a.triggered_platform}\n`;
+            if (a.last_notified_at) {
+              const label = a.telegram_delivery === "sent" ? "Telegram sent" : "Notification recorded";
+              msgText += `   ${label}: ${notificationTime.format(new Date(a.last_notified_at))} IST\n`;
+            }
+            if (a.delivery_acknowledged_at) msgText += `   Receipt confirmed: ${notificationTime.format(new Date(a.delivery_acknowledged_at))} IST\n`;
+            if (a.email_delivery === "accepted") msgText += "   Email accepted\n";
+            if (!a.last_notified_at && !a.delivery_acknowledged_at && a.email_delivery !== "accepted") {
+              msgText += a.telegram_delivery === "failed" ? "   Telegram delivery failed\n" : "   Delivery unverified\n";
+            }
           }
           msgText += "\n";
         });
@@ -437,12 +450,13 @@ serve(async (req) => {
       if (!arg) {
         const { data: active } = await supabaseAdmin
           .from("alerts")
-          .select("id, movie_title, city_name, city_code, theater_name")
+          .select("id, movie_title, city_name, city_code, theater_name, status, is_active, tracking_expires_at")
           .or(filter)
           .eq("is_active", true)
           .order("created_at", { ascending: false });
 
-        if (!active || active.length === 0) {
+        const cancellable = (active ?? []).filter((a) => trackerState(a) === "watching");
+        if (cancellable.length === 0) {
           await sendTelegram(
             botToken,
             chatId,
@@ -450,7 +464,7 @@ serve(async (req) => {
           );
         } else {
           let t = `🛑 *Cancel an alert*\n\nReply with the number to stop watching it:\n\n`;
-          active.forEach((a) => {
+          cancellable.forEach((a) => {
             t += `\`/cancel #${a.id}\` → *${a.movie_title}*\n`;
             t += `   📍 ${a.city_name || a.city_code}`;
             if (a.theater_name) t += ` | 🎭 ${a.theater_name}`;
@@ -471,6 +485,7 @@ serve(async (req) => {
           .update({ is_active: false })
           .or(filter)
           .eq("is_active", true)
+          .not("status", "in", "(triggered,expired)")
           .select("id, movie_title");
 
         const n = cancelled?.length ?? 0;
@@ -503,7 +518,7 @@ serve(async (req) => {
 
       const { data: target } = await supabaseAdmin
         .from("alerts")
-        .select("id, movie_title, is_active")
+        .select("id, movie_title, is_active, status, tracking_expires_at")
         .eq("id", alertId)
         .or(filter)
         .maybeSingle();
@@ -519,11 +534,11 @@ serve(async (req) => {
         });
       }
 
-      if (!target.is_active) {
+      if (trackerState(target) !== "watching") {
         await sendTelegram(
           botToken,
           chatId,
-          `ℹ️ *Already paused*\n\n*${target.movie_title}* (#${target.id}) is not being watched.`
+          `ℹ️ *Tracker is not watching*\n\n*${target.movie_title}* (#${target.id}) is ${trackerState(target)}.`
         );
         return new Response(JSON.stringify({ ok: true }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },

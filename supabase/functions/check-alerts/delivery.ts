@@ -56,10 +56,15 @@ export async function drainTelegramQueue(
           // An interrupted request can have reached Telegram.
         }
       }
-      const { error: saveError } = await admin.rpc("scanner_complete_delivery", {
+      const result = {
         p_id: job.id, p_outcome: outcome, p_message_id: messageId,
         p_sent_at: sentAt, p_error_code: errorCode, p_retry_after: retryAfter,
-      });
+      };
+      let { error: saveError } = await admin.rpc("scanner_complete_delivery", result);
+      if (saveError && outcome === "sent" && Date.now() + 300 < stopAt) {
+        await sleep(200);
+        ({ error: saveError } = await admin.rpc("scanner_complete_delivery", result));
+      }
       if (saveError) console.error("Could not record Telegram delivery", job.id, saveError.code);
       return { sent: !saveError && outcome === "sent", throttled: errorCode === 429 };
     }));

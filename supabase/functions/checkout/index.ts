@@ -11,6 +11,9 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: cors });
 const movieKey = (title: string) => title.toLowerCase().replace(/[^a-z0-9]/g, "");
 const safeField = (value: string) => value.replace(/[|\r\n]/g, " ");
+const indiaDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+});
 
 function readAlert(raw: any) {
   if (!raw || typeof raw !== "object") return null;
@@ -51,6 +54,9 @@ Deno.serve(async (req) => {
     const title = subscription ? "" : action === "quote" ? String(body.movie_title || "").trim() : alert?.movie_title;
     if (!subscription && (!title || title.length > 256)) {
       return json({ error: "Valid movie and alert details required" }, 400);
+    }
+    if (alert?.target_date && alert.target_date < indiaDate.format(new Date())) {
+      return json({ error: "That show date has ended. Choose another date." }, 409);
     }
     const formatSupport = !subscription && (action === "quote" || alert?.screening_format)
       ? !((await admin.from("alerts").select("screening_format").limit(0)).error)

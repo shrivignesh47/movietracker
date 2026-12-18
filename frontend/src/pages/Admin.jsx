@@ -18,6 +18,7 @@ import DeliveryReportButton from '../components/DeliveryReportButton';
 import SitePresence from '../components/SitePresence';
 import { supabase, admin } from '../api';
 import { toast } from 'react-hot-toast';
+import { trackerDeliveryDetails, trackerPhase } from '../trackerStatus';
 import './admin-dashboard.css';
 
 export default function AdminPage() {
@@ -110,8 +111,8 @@ export default function AdminPage() {
       const { data, error } = await admin.toggleAlert(id, !current);
       if (error) throw error;
       latestTrackerRequest.current += 1;
-      setAllAlerts((list) => list.map((a) => a.id === id ? { ...a, is_active: data.is_active } : a));
-      toast.success(data.is_active ? 'Tracker resumed' : 'Tracker paused');
+      setAllAlerts((list) => list.map((a) => a.id === id ? { ...a, is_active: data.is_active, status: data.status } : a));
+      toast.success(data.status === 'expired' ? 'Tracking ended' : data.is_active ? 'Tracker resumed' : 'Tracker paused');
     } catch (err) {
       toast.error('Could not update this tracker.');
     } finally {
@@ -171,7 +172,7 @@ export default function AdminPage() {
   const currentSection = sections.some(([key]) => hash === '#admin-' + key) ? hash : '#admin-overview';
   const trackerSummary = superadmin && trackersLoaded && !alertError ? allAlerts.reduce((summary, tracker) => {
     const status = trackerStatus(tracker);
-    if (tracker.status === 'triggered') summary.triggered += 1;
+    if (trackerPhase(tracker) === 'triggered') summary.triggered += 1;
     else if (status === 'Watching') summary.watching += 1;
     else if (status === 'Paused') summary.paused += 1;
     else if (status === 'Expired') summary.expired += 1;
@@ -234,7 +235,7 @@ export default function AdminPage() {
               <div className="flex flex-wrap gap-3 items-end">
                 <label className="text-sm">Tracking status
                   <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
-                    {['All', 'Watching', 'Pushed', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered', 'Paused', 'Expired'].map((value) =>
+                    {['All', 'Watching', 'Notification queued', 'Pushed', 'Email accepted', 'Push failed', 'No Telegram link', 'Bot not configured', 'Triggered', 'Paused', 'Expired'].map((value) =>
                       <option key={value}>{value}</option>
                     )}
                   </select>
@@ -345,12 +346,13 @@ function UserList({ users, operatorId, onSetRole }) {
 }
 
 function trackerStatus(alert) {
-  if (alert.status === 'triggered') {
+  const phase = trackerPhase(alert);
+  if (phase === 'triggered') {
+    if (alert.telegram_delivery !== 'sent' && alert.email_delivery === 'accepted') return 'Email accepted';
     return { sent: 'Pushed', failed: 'Push failed', not_linked: 'No Telegram link',
       not_configured: 'Bot not configured' }[alert.telegram_delivery] || 'Triggered';
   }
-  if (alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now()) return 'Expired';
-  return alert.is_active ? 'Watching' : 'Paused';
+  return { expired: 'Expired', watching: 'Watching', paused: 'Paused', queued: 'Notification queued' }[phase];
 }
 
 function AlertList({ alerts, busy, onToggle, onRemove }) {
@@ -388,7 +390,7 @@ function AlertList({ alerts, busy, onToggle, onRemove }) {
                 </td>
                 <td className="px-6 py-4">
                   <span className={`inline-flex whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${
-                    active || status === 'Pushed'
+                    active || status === 'Pushed' || status === 'Email accepted'
                       ? 'bg-green-500/15 text-green-400 border-green-500/30'
                       : status === 'Push failed'
                         ? 'bg-red-500/15 text-red-400 border-red-500/30'
@@ -396,10 +398,9 @@ function AlertList({ alerts, busy, onToggle, onRemove }) {
                   }`}>
                     {status}
                   </span>
-                  {status === 'Pushed' && <p className="mt-1 text-xs text-white/50">{adminDate(a.last_notified_at)} IST</p>}
-                  {status === 'Triggered' && a.last_notified_at && (
-                    <p className="mt-1 text-xs text-white/55">Scanner recorded {adminDate(a.last_notified_at)} IST</p>
-                  )}
+                  {trackerPhase(a) === 'triggered' && trackerDeliveryDetails(a).map((detail) => (
+                    <p key={detail} className="mt-1 text-xs text-white/55">{detail}</p>
+                  ))}
                   {active && a.last_check_note && <p className="mt-1 text-xs text-white/50">{a.last_check_note}</p>}
                 </td>
                 <td className="px-6 py-4 text-xs text-white/70">{adminDate(a.last_checked_at)}</td>

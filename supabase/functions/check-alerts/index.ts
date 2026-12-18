@@ -632,6 +632,10 @@ serve(async (req) => {
     }
 
     const scanStarted = new Date(Date.now() - (scheduled ? 0 : 60000)).toISOString();
+    const { error: expiryError } = await supabaseAdmin.rpc("scanner_expire_trackers", {
+      p_user_id: manualUserId,
+    });
+    if (expiryError) throw expiryError;
     const deadline = AbortSignal.timeout(scheduled ? 39000 : 6000);
     const metricsBefore = providerCache.metrics();
     const results: any[] = [];

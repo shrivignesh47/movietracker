@@ -412,20 +412,20 @@ export const alerts = {
       saveLsAlerts(lsAlerts().map((a) =>
         String(a.id) === String(id) ? { ...a, is_active: isActive } : a
       ));
-      return { error: null };
+      return { data: { is_active: isActive }, error: null };
     }
     const user = await currentUser();
     if (user) {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('alerts')
         .update({ is_active: isActive })
-        .eq('id', id);
-      return { error };
+        .eq('id', id).select('is_active,status').single();
+      return { data, error };
     }
     saveLsAlerts(lsAlerts().map((a) =>
       String(a.id) === String(id) ? { ...a, is_active: isActive } : a
     ));
-    return { error: null };
+    return { data: { is_active: isActive }, error: null };
   },
 
   check: () => EF.post('/check-alerts'),
@@ -485,7 +485,7 @@ export const admin = {
   paidCustomers: (after, limit) => supabase.rpc('admin_paid_customers', { p_after: after, p_limit: limit }),
   deliveryReport,
   toggleAlert: (id, isActive) =>
-    supabase.from('alerts').update({ is_active: isActive }).eq('id', id).select('id, is_active').single(),
+    supabase.from('alerts').update({ is_active: isActive }).eq('id', id).select('id,is_active,status').single(),
   removeAlert: (id) =>
     supabase.from('alerts').delete().eq('id', id).select('id').single(),
 };

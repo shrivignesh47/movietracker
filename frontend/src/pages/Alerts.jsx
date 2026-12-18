@@ -8,6 +8,7 @@ import { alerts, telegram } from '../api';
 import AlertModal from '../components/AlertModal';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
+import { trackerDeliveryDetails, trackerPhase } from '../trackerStatus';
 
 export default function AlertsPage() {
   const [alertList, setAlertList] = useState([]);
@@ -63,12 +64,12 @@ export default function AlertsPage() {
 
   const handleToggle = async (id, current) => {
     try {
-      const { error } = await alerts.toggle(id, !current);
+      const { data, error } = await alerts.toggle(id, !current);
       if (error) throw error;
       setAlertList((list) =>
-        list.map((a) => (a.id === id ? { ...a, is_active: !current ? 1 : 0 } : a))
+        list.map((a) => (a.id === id ? { ...a, ...data } : a))
       );
-      toast.success(`Alert ${!current ? 'activated' : 'paused'}`);
+      toast.success(data.status === 'expired' ? 'Tracking ended' : data.is_active ? 'Alert activated' : 'Alert paused');
     } catch (err) {
       toast.error('Failed to toggle alert');
     }
@@ -260,9 +261,13 @@ export default function AlertsPage() {
 }
 
 function AlertCard({ alert, onToggle, onDelete }) {
-  const expired = !!alert.tracking_expires_at && Date.parse(alert.tracking_expires_at) <= Date.now();
-  const active = !expired && !!alert.is_active;
-  const isTriggered = alert.status === 'triggered';
+  const phase = trackerPhase(alert);
+  const active = phase === 'watching';
+  const isTriggered = phase === 'triggered';
+  const label = {
+    triggered: 'Triggered', watching: 'Watching', queued: 'Notification queued',
+    paused: 'Paused', expired: 'Tracking ended',
+  }[phase];
 
   return (
     <motion.div
@@ -281,7 +286,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
               ? 'bg-accent-500/20 text-accent-400 border-accent-500/40'
               : 'bg-white/10 text-white/50 border-white/10'
           }`}>
-            {isTriggered ? '🚨 Tickets Open!' : active ? '🟢 Watching' : '⏸️ Paused'}
+            {label}
           </span>
           <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-white/5 text-white/50 border border-white/10">
             BookMyShow + District
@@ -318,23 +323,19 @@ function AlertCard({ alert, onToggle, onDelete }) {
           )}
         </div>
 
-        {active && !isTriggered && alert.last_check_note && (
+        {active && alert.last_check_note && (
           <p className="mt-1.5 text-[11px] text-amber-300/85 flex items-start gap-1.5" title="The scanner ran and reported this">
             <Search size={12} className="mt-0.5 shrink-0" />
             <span>{friendlyNote(alert.last_check_note)}</span>
           </p>
         )}
-        {isTriggered && alert.last_notified_at && (
-          <p className="mt-1.5 text-xs text-white/60">
-            {alert.telegram_delivery === 'sent' ? 'Telegram sent' : 'Scanner recorded notification'}{' '}
-            {new Date(alert.last_notified_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
-          </p>
-        )}
+        {isTriggered && trackerDeliveryDetails(alert).map((detail) => (
+          <p key={detail} className="mt-1.5 text-xs text-white/60">{detail}</p>
+        ))}
       </div>
 
       <div className="flex items-center gap-2 self-end sm:self-center">
-        <button
-          disabled={expired}
+        {(active || phase === 'paused') && <button
           onClick={() => onToggle(alert.id, active)}
           className={`p-2.5 rounded-2xl transition-all ${
             active
@@ -344,7 +345,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
           title={active ? 'Pause monitoring' : 'Resume monitoring'}
         >
           {active ? <Pause size={18} /> : <Play size={18} />}
-        </button>
+        </button>}
         <button
           onClick={() => onDelete(alert.id)}
           className="p-2.5 rounded-2xl text-white/40 hover:text-red-400 hover:bg-red-500/10 transition-colors"
