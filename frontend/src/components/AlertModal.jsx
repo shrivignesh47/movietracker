@@ -609,7 +609,7 @@ export default function AlertModal({
     setSaving(true);
     try {
       // 1) Active plan with a free slot → alert created immediately, no payment.
-      if (quote.mode === 'plan_slot') {
+      if (['plan_slot', 'free'].includes(quote.mode)) {
         const { data, error } = await checkout.useSlot(payload);
         if (error) throw new Error(error.message || error.error || 'Could not use your plan slot');
         setSaved(true);
@@ -626,6 +626,8 @@ export default function AlertModal({
         expected_amount_paise: quote.amount_paise,
         expected_plan_trackers: quote.plan_trackers,
         expected_plan_days: quote.plan_days,
+        expected_offer_kind: quote.offer_kind,
+        package_id: quote.package_id,
       };
       if (coupon) params.coupon_code = coupon;
 
@@ -634,7 +636,7 @@ export default function AlertModal({
       const payment = await submitPayment(data, phone, (message) => toast.error(message));
       if (payment) {
         setSaving(false);
-        toast.success('Payment confirmed. Your alert is active.');
+        toast.success(data.free_checkout ? 'Your alert is active.' : 'Payment confirmed. Your alert is active.');
         onClose();
         navigate('/alerts');
       }
@@ -1146,6 +1148,8 @@ export default function AlertModal({
                     <div className="flex items-center gap-2 text-xs text-white/50 py-2">
                       <RefreshCw size={14} className="animate-spin" /> Checking the price…
                     </div>
+                  ) : quote?.mode === 'free' ? (
+                    <p className="rounded-xl bg-green-500/10 p-4 text-sm text-green-300">Tracking is free for everyone.</p>
                   ) : quote?.mode === 'plan_slot' ? (
                     <div className="bg-green-500/10 border border-green-500/25 rounded-2xl p-4">
                       <p className="text-sm font-bold text-white flex items-center gap-2">
@@ -1179,16 +1183,18 @@ export default function AlertModal({
                     <div className="bg-black/30 border border-white/10 rounded-2xl p-4 space-y-3">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm text-white/60">
-                          MovieTracker Plan · {quote.plan_trackers} trackers / {quote.plan_days} days
+                          {quote.offer_name || 'MovieTracker package'} · {quote.plan_days} days
                         </span>
                         <span className="text-2xl font-black font-display text-white">
                           ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}
                         </span>
                       </div>
                       <p className="text-[11px] text-white/40">
-                        One-time payment, no auto-renew. This movie runs on the plan — the plan
-                        covers {quote.plan_trackers} trackers, and active plan slots make every
-                        alert free.
+                        {quote.offer_kind === 'booster'
+                          ? 'You have used all tracker slots for this movie. Delete an existing tracker to reuse its slot or add one extra tracker.'
+                          : quote.offer_kind === 'extra_movie'
+                            ? 'You have used all movie slots in your package. Add this movie with three trackers, or choose another package in My Plans.'
+                            : `${quote.plan_trackers} movies with ${quote.trackers_per_movie || 3} trackers per movie. Need more movies? Choose another package in My Plans.`}
                       </p>
 
                     </div>
@@ -1199,7 +1205,7 @@ export default function AlertModal({
                   )}
                 </div>
 
-                {quote?.mode !== 'plan_slot' && (
+                {quote && !['plan_slot', 'free'].includes(quote.mode) && (
                   <div className="grid sm:grid-cols-2 gap-3">
                     <label className="text-sm text-white/70">
                       Offer code (optional)
@@ -1207,14 +1213,14 @@ export default function AlertModal({
                         onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                         className="glass-input mt-1" autoComplete="off" />
                     </label>
-                    <label className="text-sm text-white/70">
+                    {quote.amount_paise > 0 && <label className="text-sm text-white/70">
                       Mobile number
                       <input type="tel" inputMode="numeric" autoComplete="tel-national"
                         value={phone} onChange={(e) => setPhone(e.target.value)}
                         pattern="[0-9]{10}" required className="glass-input mt-1" />
-                    </label>
+                    </label>}
                     {quote?.discount_paise > 0 && !quoteLoading && !quoteError && (
-                      <p className="text-sm text-green-400">Offer applied ? ?{(quote.discount_paise / 100).toFixed(2)} saved</p>
+                      <p className="text-sm text-green-400">Offer applied · ₹{(quote.discount_paise / 100).toFixed(2)} saved</p>
                     )}
                   </div>
                 )}
@@ -1233,12 +1239,14 @@ export default function AlertModal({
                       <><Bot size={18} /> Connect Telegram to continue</>
                     ) : quoteLoading || !quote ? (
                       <><RefreshCw size={18} className="animate-spin" /> Checking price…</>
+                    ) : quote.mode === 'free' || quote.amount_paise === 0 ? (
+                      <><CheckCircle size={18} /> Set alert for free</>
                     ) : quote.mode === 'plan_slot' ? (
                       <><CheckCircle size={18} /> Use plan slot — free</>
                     ) : quote.mode === 'pay_per_alert' ? (
                       <><IndianRupee size={18} /> Pay ₹{(quote.amount_paise / 100).toLocaleString('en-IN')}</>
                     ) : (
-                      <><IndianRupee size={18} /> Get plan — ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}</>
+                      <><IndianRupee size={18} /> {quote.offer_kind === 'booster' ? 'Add tracker' : quote.offer_kind === 'extra_movie' ? 'Add movie' : 'Get package'} — ₹{(quote.plan_price_paise / 100).toLocaleString('en-IN')}</>
                     )}
                   </button>
                   <p className="text-[11px] text-white/40 text-center flex items-center justify-center gap-1.5">

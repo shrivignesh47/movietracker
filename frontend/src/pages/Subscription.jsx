@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Bell, CheckCircle2, CreditCard, ShieldCheck, X } from 'lucide-react';
 import { checkout, plans as planApi, supabase } from '../api';
 import submitPayment from '../submitPayment';
 import { toast } from 'react-hot-toast';
 import usePublicPricing from '../usePublicPricing';
+import { availablePackages } from '../trackerOffers';
+import CampaignPreferences from '../components/CampaignPreferences';
 
 const amount = (paise) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR',
@@ -15,8 +17,11 @@ const date = (value) => new Intl.DateTimeFormat('en-IN', {
 
 export default function Subscription() {
   const [searchParams] = useSearchParams();
-  const { plan, planTrackers, planDays, planVisible } = usePublicPricing();
+  const { hash } = useLocation();
+  const { packages = availablePackages(), planVisible, freeAccess } = usePublicPricing();
   const [selected, setSelected] = useState(searchParams.get('checkout') === '1');
+  const [packageId, setPackageId] = useState(searchParams.get('package') || '');
+  const selectedPackage = packages.find((item) => item.id === packageId) ?? packages[0];
   const [legacyCheckout, setLegacyCheckout] = useState(false);
   const [account, setAccount] = useState(undefined);
   const [planResult, setPlanResult] = useState(null);
@@ -52,13 +57,13 @@ export default function Subscription() {
       .eq('user_id', accountId).order('expires_at', { ascending: false }).limit(50);
     const fields = 'id,trackers_total,trackers_used,expires_at';
     async function loadPlans() {
-      let result = await base(fields + ',cancelled_at');
-      const canCancel = !['42703', 'PGRST204'].includes(result.error?.code);
+      let result = await base(fields + ',cancelled_at,trackers_per_movie,offer_name,booster_movie_key,plan_movies(movie_title,movie_key),alerts(movie_title)');
+      const canCancel = !['42703', 'PGRST200', 'PGRST204', 'PGRST205'].includes(result.error?.code);
       if (!canCancel) result = await base(fields);
       const { data, error } = result;
-        if (!alive) return;
-        if (error) setPlanError(true);
-        else setPlanResult({ accountId, rows: data, canCancel });
+      if (!alive) return;
+      if (error) setPlanError(true);
+      else setPlanResult({ accountId, rows: data, canCancel });
     }
     loadPlans();
     return () => { alive = false; };
@@ -66,13 +71,13 @@ export default function Subscription() {
 
   const code = coupon.trim().toUpperCase();
   useEffect(() => {
-    if (!accountId || !selected || !planVisible) return;
+    if (!accountId || !selected || !planVisible || !selectedPackage) return;
     setOffer(null);
     setQuoteError('');
     setLegacyCheckout(false);
     let alive = true;
     const timer = setTimeout(async () => {
-      const { data, error } = await checkout.quotePlan(code);
+      const { data, error } = await checkout.quotePlan(code, selectedPackage.id);
       if (!alive) return;
       const problem = error?.message || error?.error || '';
       if (/movie_title required|valid movie and alert details required/i.test(problem)) {
@@ -85,11 +90,17 @@ export default function Subscription() {
       }
     }, 300);
     return () => { alive = false; clearTimeout(timer); };
-  }, [accountId, code, refresh, selected, planVisible]);
+  }, [accountId, code, refresh, selected, planVisible, selectedPackage?.id]);
 
-  const ready = offer?.accountId === accountId && offer?.code === code && offer?.mode === 'plan_required';
+  const ready = offer?.accountId === accountId && offer?.code === code && offer?.mode === 'plan_required' && (!offer.package_id || offer.package_id === selectedPackage?.id);
   const plans = planResult?.accountId === accountId ? planResult?.rows : null;
-  const checkoutOpen = Boolean(accountId && selected && planVisible);
+  const checkoutOpen = Boolean(accountId && selected && planVisible && selectedPackage);
+
+  useEffect(() => {
+    if (hash === '#email-preferences' && account !== undefined) {
+      document.getElementById('email-preferences')?.scrollIntoView({ block: 'center' });
+    }
+  }, [account, hash]);
 
   useEffect(() => {
     if (!checkoutOpen || providerOpen) return;
@@ -129,6 +140,8 @@ export default function Subscription() {
       const { data, error } = await checkout.pay({
         subscription: true,
         product_type: 'plan',
+        package_id: selectedPackage.id,
+        expected_offer_kind: offer.offer_kind || 'plan',
         coupon_code: code,
         phone: phone.trim(),
         expected_amount_paise: offer.amount_paise,
@@ -149,7 +162,7 @@ export default function Subscription() {
         setSelected(false);
         setPaymentError('');
         setRefresh((previous) => previous + 1);
-        toast.success('Payment confirmed. Your plan is active.');
+        toast.success('Your package is active.');
       }
     } catch (error) {
       const message = error.message || '';
@@ -171,23 +184,26 @@ export default function Subscription() {
       <div className={`mt-7 grid items-start gap-6 ${account ? 'md:grid-cols-2' : 'max-w-lg'}`}>
         <section aria-labelledby="available-plans-heading">
           <h2 id="available-plans-heading" className="mb-3 text-lg font-bold">Available plans</h2>
-          {planVisible ? <article className="glass-panel space-y-4 border-accent-500/25 p-5 sm:p-6">
+          {freeAccess ? <p className="text-sm text-emerald-300">Tracking is currently free for everyone.</p> : planVisible && packages.length ? <div className="space-y-3">{packages.map((item) => <article key={item.id} className="glass-panel space-y-4 border-accent-500/25 p-5 sm:p-6">
             <div className="flex items-center gap-3">
               <span className="rounded-xl bg-accent-500/15 p-2.5 text-accent-300"><Bell size={20} /></span>
-              <div><h3 className="font-bold">MovieTracker Plan</h3><p className="text-xs text-white/60">One-time payment for {planDays} days</p></div>
+              <div><h3 className="font-bold">{item.name}</h3><p className="text-xs text-white/60">One-time payment for {item.days} days</p></div>
             </div>
-            <p className="text-3xl font-black">{plan}</p>
+            <p className="text-3xl font-black">{amount(item.price_paise)}</p>
             <ul className="space-y-2 text-sm text-white/75">
-              <li className="flex gap-2"><CheckCircle2 size={16} className="text-emerald-300" /> {planTrackers} movie trackers</li>
+              <li className="flex gap-2"><CheckCircle2 size={16} className="text-emerald-300" /> {item.movies} movies · 3 trackers per movie</li>
               <li className="flex gap-2"><CheckCircle2 size={16} className="text-emerald-300" /> BookMyShow and District monitoring</li>
               <li className="flex gap-2"><CheckCircle2 size={16} className="text-emerald-300" /> Telegram alerts for your theatre</li>
             </ul>
-            {account ? <button type="button" className="btn-primary px-4 py-2.5 text-sm" aria-haspopup="dialog" onClick={() => setSelected(true)} disabled={saving}>
+            {item.movie_titles?.trim() && <p className="text-sm text-white/70">
+              Eligible movies · {item.movie_titles.trim().split(/\r?\n/).filter((title) => title.trim()).join(', ')}
+            </p>}
+            {account ? <button type="button" className="btn-primary px-4 py-2.5 text-sm" aria-haspopup="dialog" onClick={() => { setPackageId(item.id); setSelected(true); }} disabled={saving}>
               Continue to checkout <ArrowRight size={16} />
-            </button> : account === null ? <Link to="/login?from=%2Fsubscription%3Fcheckout%3D1" className="btn-primary px-4 py-2.5 text-sm">
+            </button> : account === null ? <Link to={'/login?from=' + encodeURIComponent('/subscription?checkout=1&package=' + item.id)} className="btn-primary px-4 py-2.5 text-sm">
               Sign in to select <ArrowRight size={16} />
             </Link> : null}
-          </article> : <p className="text-sm text-white/60">There are no plans available to purchase right now.</p>}
+          </article>)}</div> : <p className="text-sm text-white/60">There are no plans available to purchase right now.</p>}
         </section>
 
         {account && <section aria-labelledby="your-plans-heading">
@@ -204,10 +220,22 @@ export default function Subscription() {
               const remaining = plan.trackers_total - plan.trackers_used;
               return <div key={plan.id} className="rounded-xl border border-white/10 bg-white/5 p-3">
                 <div className="flex items-center justify-between gap-3 text-sm font-semibold">
-                  <span>MovieTracker Plan</span>
+                  <span>{plan.offer_name || 'MovieTracker Plan'}</span>
                   <span className={active ? 'text-emerald-300' : 'text-white/50'}>{plan.cancelled_at ? 'Cancelled' : active ? 'Active' : 'Expired'}</span>
                 </div>
-                <p className="mt-2 text-sm text-white/65">{plan.trackers_used} of {plan.trackers_total} slots used{active ? ' · ' + remaining + ' remaining' : ''}</p>
+                <p className="mt-2 text-sm text-white/65">{plan.booster_movie_key
+                  ? `${plan.trackers_per_movie} ${plan.trackers_per_movie === 1 ? 'extra tracker' : 'trackers'} for the selected movie`
+                  : <>{plan.trackers_used} of {plan.trackers_total} {plan.trackers_per_movie ? 'movies used' : 'slots used'}{active ? ' · ' + remaining + ' remaining' : ''}</>}</p>
+                {plan.plan_movies?.length > 0 && <ul className="mt-2 space-y-1 text-xs text-white/70">
+                  {plan.plan_movies.map((movie) => {
+                    const used = plan.alerts?.filter((alert) =>
+                      alert.movie_title.toLowerCase().replace(/[^a-z0-9]/g, '') === movie.movie_key).length ?? 0;
+                    return <li key={movie.movie_key} className="flex justify-between gap-2">
+                      <span>{movie.movie_title}</span>
+                      <span>{used} / {plan.trackers_per_movie} trackers</span>
+                    </li>;
+                  })}
+                </ul>}
                 <p className="mt-1 text-xs text-white/55">{plan.cancelled_at ? 'Cancelled' : active ? 'Expires' : 'Expired'} {date(plan.cancelled_at || plan.expires_at)} IST</p>
                 {active && planResult.canCancel && <button type="button" className="mt-3 text-xs font-semibold text-red-300 hover:text-red-200 disabled:opacity-50"
                   disabled={cancelling !== null} onClick={() => cancelPlan(plan.id)}>
@@ -220,6 +248,13 @@ export default function Subscription() {
         </section>}
       </div>
 
+      {account && <CampaignPreferences key={account.id} account={account} />}
+      {account === null && hash === '#email-preferences' && <section id="email-preferences" className="glass-panel mt-6 space-y-3 p-5">
+        <h2 className="font-bold">Offer and announcement emails</h2>
+        <Link to={'/login?from=' + encodeURIComponent('/subscription#email-preferences')} className="btn-outline">
+          Sign in to manage email preferences <ArrowRight size={16} />
+        </Link>
+      </section>}
       {checkoutOpen && <dialog ref={checkoutDialog} aria-labelledby="plan-checkout-heading"
         onCancel={(event) => { event.preventDefault(); closeCheckout(); }}
         className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#17171c] p-0 text-white shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm">
@@ -239,23 +274,23 @@ export default function Subscription() {
         </p> : <form onSubmit={pay} className="space-y-4">
           <div aria-live="polite" className="rounded-xl border border-white/10 bg-white/5 p-4">
             <p className="text-2xl font-bold">{ready ? amount(offer.amount_paise) : quoteError ? 'Total unavailable' : 'Checking price…'}</p>
-            {ready && <p className="mt-1 text-sm text-white/65">{offer.plan_trackers} trackers for {offer.plan_days} days</p>}
+            {ready && <p className="mt-1 text-sm text-white/65">{offer.plan_trackers} movies · {offer.trackers_per_movie || 3} trackers per movie · {offer.plan_days} days</p>}
             <p className="mt-1 text-xs text-white/55">Secure one-time payment.</p>
             {ready && offer.discount_paise > 0 && <p className="mt-1 text-xs text-emerald-300">{amount(offer.discount_paise)} discount applied</p>}
           </div>
           <label className="block text-sm">Offer code (optional)
             <input className="glass-input mt-1" value={coupon} maxLength={32} autoComplete="off" onChange={(event) => setCoupon(event.target.value)} />
           </label>
-          <label className="block text-sm">Mobile number
+          {(!ready || offer.amount_paise > 0) && <label className="block text-sm">Mobile number
             <input className="glass-input mt-1" value={phone} type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" required
               onChange={(event) => setPhone(event.target.value)} />
-          </label>
+          </label>}
           {quoteError && <p role="alert" className="text-sm text-amber-300">{quoteError}
             <button type="button" className="ml-2 underline" onClick={() => setRefresh((previous) => previous + 1)}>Retry</button>
           </p>}
           {paymentError && <p role="alert" className="text-sm text-amber-300">{paymentError}</p>}
           <button type="submit" className="btn-primary w-full" disabled={!ready || saving}>
-            {saving ? 'Opening checkout...' : ready ? 'Pay ' + amount(offer.amount_paise) : 'Continue to payment'}
+            {saving ? 'Opening checkout...' : ready ? (offer.amount_paise === 0 ? 'Activate free package' : 'Pay ' + amount(offer.amount_paise)) : 'Continue to payment'}
           </button>
         </form>}
         </div>

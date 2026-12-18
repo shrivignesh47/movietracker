@@ -17,7 +17,7 @@ const views = {
     sort: 'updated_at',
     headings: ['Customer', 'Transaction', 'Purchase', 'Amount', 'Status', 'Updated'],
     cells: (row) => [
-      row.profiles?.email, row.txnid, row.product_type === 'plan' ? 'Subscription' : 'Movie alert',
+      row.profiles?.email, row.txnid, row.amount_paise === 0 ? 'Coupon redemption' : row.product_type === 'plan' ? 'Subscription' : 'Movie alert',
       (row.amount_paise / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' }),
       row.status + (row.payu_mode === 'test' ? ' (test)' : ''), formatDate(row.updated_at),
     ],

@@ -12,6 +12,7 @@ export default function Login({ onAdminSignIn } = {}) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
+  const [offersByEmail, setOffersByEmail] = useState(false);
   const [loading, setLoading] = useState(false);
   const [pendingEmail, setPendingEmail] = useState('');
   const [resending, setResending] = useState(false);
@@ -47,7 +48,7 @@ export default function Login({ onAdminSignIn } = {}) {
           navigate(returnTo, { replace: true });
         }
       } else {
-        const { error, data } = await auth.signup(email, password, name);
+        const { error, data } = await auth.signup(email, password, name, offersByEmail);
         if (error) throw error;
         if (data?.session) {
           navigate(returnTo, { replace: true });
@@ -150,6 +151,10 @@ export default function Login({ onAdminSignIn } = {}) {
               </div>
             </div>
 
+            {!onAdminSignIn && mode === 'signup' && <label className="flex items-center gap-2 text-sm text-white/75">
+              <input type="checkbox" checked={offersByEmail} onChange={(event) => setOffersByEmail(event.target.checked)} />
+              Email me MovieTracker offers and announcements
+            </label>}
             <button type="submit" disabled={loading} className="btn-primary w-full">
               {loading ? (
                 <ArrowRight size={20} className="animate-spin" />

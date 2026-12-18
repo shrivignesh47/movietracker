@@ -28,8 +28,8 @@ EF.interceptors.request.use(async (config) => {
 const emailRedirectTo = 'https://movietracker.webuildin.tech/login';
 
 export const auth = {
-  signup: (email, password, name) =>
-    supabase.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo } }),
+  signup: (email, password, name, offersByEmail = false) =>
+    supabase.auth.signUp({ email, password, options: { data: { name, offers_by_email: offersByEmail }, emailRedirectTo } }),
   resendConfirmation: (email) =>
     supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo } }),
   login: (email, password) =>
@@ -533,7 +533,7 @@ export const hype = {
 // ============================================
 export const checkout = {
   quote: (movieTitle, couponCode) => ef('/checkout', { action: 'quote', movie_title: movieTitle, coupon_code: couponCode }),
-  quotePlan: (couponCode) => ef('/checkout', { action: 'quote', subscription: true, coupon_code: couponCode }),
+  quotePlan: (couponCode, packageId) => ef('/checkout', { action: 'quote', subscription: true, coupon_code: couponCode, package_id: packageId }),
   // params: { product_type, movie_title?, alert?, coupon_code? }
   pay: (params) => ef('/checkout', { action: 'pay', gateway: 'razorpay', ...params }),
   useSlot: (alert) => ef('/checkout', { action: 'use_slot', alert }),
@@ -545,6 +545,8 @@ export const payments = {
   createRazorpayTest: () => ef('/razorpay-test', { action: 'create' }),
   verifyRazorpayTest: (proof) => ef('/razorpay-test', { action: 'verify', ...proof }),
 };
+
+export const emailCampaigns = (payload) => ef('/email-campaigns', payload);
 
 export const plans = {
   cancel: (id) => supabase.rpc('cancel_tracker_plan', { p_id: id }),

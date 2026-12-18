@@ -51,7 +51,7 @@ export default function AdminOffers() {
     const price = Math.round(Number(values.get('price')) * 100);
     const reference = values.get('reference') ? Math.round(Number(values.get('reference')) * 100) : null;
     if (reference !== null && reference <= price) return toast.error('The original price must be higher than the offer price.');
-    const valuesToSave = { movie_title: title, price_paise: price, reference_price_paise: reference };
+    const valuesToSave = { movie_title: title, price_paise: price, reference_price_paise: reference, included_in_plans: values.has('included') };
     const operation = editingPrice
       ? supabase.from('movie_pricing').update(valuesToSave).eq('movie_key', editingPrice.movie_key).is('archived_at', null)
       : supabase.from('movie_pricing').upsert({ ...valuesToSave, movie_key: key, is_active: true, archived_at: null });
@@ -70,6 +70,7 @@ export default function AdminOffers() {
       code, discount_type: discountType,
       value: discountType === 'percent' ? amount : Math.round(amount * 100),
       movie_key: values.get('movie') || null,
+      applies_to: values.get('scope'),
       valid_until: values.get('expires')
         ? new Date(values.get('expires') + 'T23:59:59.999+05:30').toISOString() : null,
     }), 'Coupon created')) {
@@ -94,6 +95,9 @@ export default function AdminOffers() {
           <label className="block text-sm">Original price in rupees (optional)
             <input className="glass-input mt-1" name="reference" type="number" min="1" max="100000" step="0.01"
               defaultValue={editingPrice?.reference_price_paise ? editingPrice.reference_price_paise / 100 : ''} />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input name="included" type="checkbox" defaultChecked={editingPrice?.included_in_plans !== false} /> Include this paid movie in packages
           </label>
           <div className="flex flex-wrap gap-2">
             <button disabled={busy} className="btn-primary">{editingPrice ? 'Update movie price' : 'Save movie price'}</button>
@@ -138,7 +142,7 @@ export default function AdminOffers() {
           </label>
           <label className="block text-sm">Discount value
             <input className="glass-input mt-1" name="value" type="number" min={discountType === 'percent' ? '1' : '0.01'}
-              max={discountType === 'percent' ? '99' : '100000'} step={discountType === 'percent' ? '1' : '0.01'} required />
+              max={discountType === 'percent' ? '100' : '100000'} step={discountType === 'percent' ? '1' : '0.01'} required />
           </label>
           <label className="block text-sm">Eligible purchase
             <select className="glass-input mt-1" name="movie">
@@ -148,6 +152,13 @@ export default function AdminOffers() {
           </label>
           <label className="block text-sm">Expires at end of day IST (optional)
             <input className="glass-input mt-1" name="expires" type="date" />
+          </label>
+          <label className="block text-sm">Applies to
+            <select name="scope" className="glass-input mt-1">
+              <option value="all">All offers</option><option value="alert">Paid alerts</option>
+              <option value="plan">Packages</option><option value="booster">Boosters</option>
+              <option value="extra_movie">Extra movies</option>
+            </select>
           </label>
           <button disabled={busy} className="btn-primary">Create coupon</button>
         </form>

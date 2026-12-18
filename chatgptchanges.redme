@@ -157,3 +157,6 @@ Movie page and seat finder
 - Use brighter green for available seats, orange outlines for best seats, and solid orange for selected seats. Match the preview palette.
 - Match the screen direction marker and label to the MovieTracker accent palette.
 - Open the seat viewer for the selected screening when its preview is clicked or activated from the keyboard.
+- Add superadmin controls for free tracking, custom movie packages, per-movie eligibility, 100% coupons, extra movies, and single-tracker boosters. Packages allow three saved trackers per movie, with deletion freeing a tracker slot.
+- Add featured-movie visibility, posters and release times, with a homepage slideshow and release animation. Add dedicated superadmin views and customer plan details.
+- Add opt-in email campaign targeting, audience previews, SMTP delivery batches and outcome counts. Apply the tracker-package and email-campaign migrations, publish the checkout and email-campaigns Edge Functions, and update the configured booking SMTP relay before enabling the changes in production.

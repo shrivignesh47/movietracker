@@ -14,12 +14,13 @@ export async function bookingEmail(request, env, createTransport) {
     return reply(401, { outcome: 'unauthorized' });
   }
   if (request.method !== 'POST' && request.method !== 'GET') return reply(405, { outcome: 'invalid' });
-  const { id, recipient, message } = request.method === 'POST'
+  const { id, recipient, message, subject } = request.method === 'POST'
     ? (await request.json().catch(() => null) ?? {}) : {};
   if (request.method === 'POST' &&
       (typeof id !== 'string' || !uuidPattern.test(id) ||
       typeof recipient !== 'string' || recipient.length > 254 || !emailPattern.test(recipient) ||
-      typeof message !== 'string' || !message.trim() || message.length > 4000)) {
+      typeof message !== 'string' || !message.trim() || message.length > 4000 ||
+      (subject != null && (typeof subject !== 'string' || !subject.trim() || subject.length > 120 || /[\r\n]/.test(subject))))) {
     return reply(400, { outcome: 'invalid' });
   }
   const transport = createTransport({
@@ -35,7 +36,7 @@ export async function bookingEmail(request, env, createTransport) {
     const result = await transport.sendMail({
       from: { name: 'MovieTracker', address: user }, to: { address: recipient, name: '' },
       messageId: `<${id}@movietracker.webuildin.tech>`,
-      subject: 'MovieTracker booking alert', text: message,
+      subject: subject ?? 'MovieTracker booking alert', text: message,
     });
     return reply(200, { outcome: 'accepted', message_id: result.messageId });
   } catch (error) {

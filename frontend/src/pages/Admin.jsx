@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, ArrowUpRight, Bell, CreditCard, Gauge, LayoutDashboard, LogOut, Megaphone,
+  Activity, ArrowUpRight, Bell, CreditCard, Gauge, LayoutDashboard, LogOut, Mail, Film, Megaphone,
   Pause, Play, RefreshCw, Tags, Ticket, Trash2, Users, Wallet,
 } from 'lucide-react';
 import AdminBilling from '../components/AdminBilling';
@@ -13,6 +13,7 @@ import AdminPaidCustomers from '../components/AdminPaidCustomers';
 import AdminOffers from '../components/AdminOffers';
 import AdminSubscription from '../components/AdminSubscription';
 import AdminPromotions from '../components/AdminPromotions';
+import AdminCampaigns from '../components/AdminCampaigns';
 import DeliveryReportButton from '../components/DeliveryReportButton';
 import SitePresence from '../components/SitePresence';
 import { supabase, admin } from '../api';
@@ -163,10 +164,11 @@ export default function AdminPage() {
     ...(superadmin ? [
       ['alerts', 'Trackers', Bell], ['users', 'Accounts', Users], ['paid', 'Paid customers', Wallet],
       ['plans', 'Subscriptions', Activity], ['payments', 'Transactions', CreditCard], ['offers', 'Prices and coupons', Tags],
-      ['promotions', 'Announcements', Megaphone],
+      ['promotions', 'Announcements', Megaphone], ['featured', 'Featured movies', Film],
+      ['campaigns', 'Email campaigns', Mail],
     ] : []),
   ];
-  const currentSection = hash || '#admin-overview';
+  const currentSection = sections.some(([key]) => hash === '#admin-' + key) ? hash : '#admin-overview';
   const trackerSummary = superadmin && trackersLoaded && !alertError ? allAlerts.reduce((summary, tracker) => {
     const status = trackerStatus(tracker);
     if (tracker.status === 'triggered') summary.triggered += 1;
@@ -214,15 +216,21 @@ export default function AdminPage() {
         </nav>
 
         <main className="admin-content">
-          <div id="admin-overview" className="admin-anchor">
+          {currentSection === '#admin-overview' && <div id="admin-overview" className="admin-anchor">
             <div className="admin-title">
               <span className="admin-title-icon"><Gauge size={24} aria-hidden="true" /></span>
               <h1>{superadmin ? 'Operations dashboard' : 'Subadmin analytics'}</h1>
             </div>
             <AdminOverview trackerSummary={trackerSummary} />
-          </div>
+            {superadmin && <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {sections.slice(1).map(([key, label, Icon]) => <a key={key} href={'#admin-' + key}
+                className="admin-card flex items-center gap-3 p-4 font-semibold hover:border-accent-400/50">
+                <Icon size={18} className="text-accent-300" /> {label}<ArrowUpRight size={15} className="ml-auto" />
+              </a>)}
+            </div>}
+          </div>}
           {superadmin && <>
-            <DashboardSection id="alerts" title="Trackers">
+            {currentSection === '#admin-alerts' && <DashboardSection id="alerts" title="Trackers">
               <div className="flex flex-wrap gap-3 items-end">
                 <label className="text-sm">Tracking status
                   <select className="glass-input mt-1" value={trackerFilter} onChange={(event) => setTrackerFilter(event.target.value)}>
@@ -240,27 +248,33 @@ export default function AdminPage() {
                   onToggle={handleToggleAdminAlert}
                   onRemove={handleRemoveAdminAlert}
                 />}
-            </DashboardSection>
-            <DashboardSection id="users" title="Accounts">
+            </DashboardSection>}
+            {currentSection === '#admin-users' && <DashboardSection id="users" title="Accounts">
               <UserList users={users} operatorId={operator.id} onSetRole={handleSetRole} />
-            </DashboardSection>
-            <div id="admin-paid" className="admin-section admin-anchor">
+            </DashboardSection>}
+            {currentSection === '#admin-paid' && <div id="admin-paid" className="admin-section admin-anchor">
               <AdminPaidCustomers />
-            </div>
-            <DashboardSection id="plans" title="Subscriptions">
+            </div>}
+            {currentSection === '#admin-plans' && <DashboardSection id="plans" title="Packages and subscriptions">
               <AdminSubscription />
               <AdminBilling kind="plans" />
-            </DashboardSection>
-            <DashboardSection id="payments" title="Transactions">
+            </DashboardSection>}
+            {currentSection === '#admin-payments' && <DashboardSection id="payments" title="Transactions">
               <AdminRazorpayTest />
               <AdminBilling kind="payments" />
-            </DashboardSection>
-            <DashboardSection id="offers" title="Prices and coupons">
+            </DashboardSection>}
+            {currentSection === '#admin-offers' && <DashboardSection id="offers" title="Prices and coupons">
               <AdminOffers />
-            </DashboardSection>
-            <DashboardSection id="promotions" title="Announcements and promotions">
+            </DashboardSection>}
+            {currentSection === '#admin-promotions' && <DashboardSection id="promotions" title="Announcements and promotions">
               <AdminPromotions />
-            </DashboardSection>
+            </DashboardSection>}
+            {currentSection === '#admin-featured' && <DashboardSection id="featured" title="Featured movies">
+              <AdminSubscription featured />
+            </DashboardSection>}
+            {currentSection === '#admin-campaigns' && <DashboardSection id="campaigns" title="Email campaigns">
+              <AdminCampaigns />
+            </DashboardSection>}
           </>}
         </main>
       </div>

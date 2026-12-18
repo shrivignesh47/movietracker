@@ -74,34 +74,65 @@ Deno.serve(async (req) => {
     }
 
     const key = title ? movieKey(title) : null;
-    const [plans, price, settings] = await Promise.all([
-      admin.from("plans").select("trackers_used, trackers_total, expires_at")
-        .eq("user_id", user.id).gt("expires_at", new Date().toISOString()).order("expires_at"),
-      key ? admin.from("movie_pricing").select("movie_title, price_paise")
+    const [capacity, price, settings] = await Promise.all([
+      key ? admin.rpc("tracker_plan_quote", { p_user: user.id, p_key: key }) : { data: null, error: null },
+      key ? admin.from("movie_pricing").select("movie_title, price_paise, included_in_plans")
         .eq("movie_key", key).eq("is_active", true).maybeSingle() : { data: null, error: null },
-      admin.from("settings").select("key, value").in("key", ["plan_price_paise", "plan_trackers", "plan_days", "plan_visible"]),
+      admin.from("settings").select("key, value").in("key", [
+        "plan_price_paise", "plan_trackers", "plan_days", "plan_visible",
+        "tracker_packages", "tracker_free_access", "tracker_booster_paise", "tracker_extra_movie_paise",
+      ]),
     ]);
-    if (plans.error || price.error || settings.error) throw plans.error || price.error || settings.error;
-    const plan = plans.data.find((p) => p.trackers_used < p.trackers_total);
-    if (plan) {
-      if (action === "pay") return json({ error: "Your current plan has tracker slots available. Use them before buying another plan." }, 409);
-      return json({ mode: "plan_slot", email_alerts_available: emailAlertsAvailable, screening_format_supported: formatSupport, plan: { used: plan.trackers_used, total: plan.trackers_total, expires_at: plan.expires_at } });
+    if (capacity.error || price.error || settings.error) throw capacity.error || price.error || settings.error;
+    const config = Object.fromEntries(settings.data.map(({ key, value }) => [key, value]));
+    const features = { email_alerts_available: emailAlertsAvailable, screening_format_supported: formatSupport };
+    if (!subscription && config.tracker_free_access === true) {
+      return action === "quote" ? json({ ...features, mode: "free", amount_paise: 0 })
+        : json({ error: "Tracking is free. Reopen the alert to continue." }, 409);
+    }
+    const eligible = price.data?.included_in_plans !== false;
+    const plan = eligible ? capacity.data?.plan : null;
+    if (!subscription && plan) {
+      return action === "quote" ? json({ ...features, mode: "plan_slot", plan })
+        : json({ error: "Your plan has a tracker slot. Reopen this alert to use it." }, 409);
+    }
+    if (subscription && config.tracker_free_access === true) {
+      return json({ error: "Tracking is free for everyone at the moment." }, 409);
     }
 
-    const config = Object.fromEntries(settings.data.map(({ key, value }) => [key, Number(value)]));
-    const planPrice = config.plan_price_paise ?? 9900;
-    const trackers = config.plan_trackers ?? 3;
-    const days = config.plan_days ?? 30;
-    if (![planPrice, trackers, days].every(Number.isSafeInteger) ||
-        planPrice < 100 || planPrice > 10000000 || trackers < 1 || trackers > 100 || days < 1 || days > 365) {
-      throw new Error("Invalid plan settings");
+    const defaultPackages = [
+      { id: "standard", name: "3-movie package", movies: Number(config.plan_trackers ?? 3), price_paise: Number(config.plan_price_paise ?? 9900), days: Number(config.plan_days ?? 30), active: true },
+      { id: "duo", name: "2-movie package", movies: 2, price_paise: 2200, days: 30, active: true },
+    ];
+    const packages = (Array.isArray(config.tracker_packages) ? config.tracker_packages : defaultPackages)
+      .filter((p: any) => p && p.active === true && typeof p.id === "string" &&
+        typeof p.name === "string" && p.name.length <= 90 &&
+        Number.isSafeInteger(p.movies) && p.movies >= 1 && p.movies <= 100 &&
+        Number.isSafeInteger(p.days) && p.days >= 1 && p.days <= 365 &&
+        Number.isSafeInteger(p.price_paise) && p.price_paise >= 100 && p.price_paise <= 10000000 &&
+        (!p.movie_titles || (typeof p.movie_titles === "string" && p.movie_titles.split(/\r?\n/)
+          .every((value: string) => !value.trim() || Boolean(movieKey(value))))))
+      .map((p: any) => ({
+        ...p,
+        movieKeys: typeof p.movie_titles === "string"
+          ? [...new Set(p.movie_titles.split(/\r?\n/).map(movieKey).filter(Boolean))]
+          : [],
+      }));
+    const booster = !subscription && eligible && capacity.data?.movie_limit_reached === true;
+    const extraMovie = !subscription && eligible && capacity.data?.movie_package_exhausted === true;
+    const product = !subscription && !booster && !extraMovie && price.data ? "alert" : "plan";
+    const offerKind = booster ? "booster" : extraMovie ? "extra_movie" : product;
+    const pkg = packages.find((p: any) =>
+      (!body.package_id || p.id === body.package_id) && (!key || !p.movieKeys.length || p.movieKeys.includes(key)));
+    if (offerKind === "plan" && (config.plan_visible === false || !pkg)) {
+      return json({ error: "New package purchases are currently unavailable." }, 409);
     }
-
-    const product = price.data ? "alert" : "plan";
-    if (product === "plan" && settings.data.some(({ key, value }) => key === "plan_visible" && value === false)) {
-      return json({ error: "New subscription purchases are currently unavailable." }, 409);
-    }
-    const amount = price.data?.price_paise ?? planPrice;
+    const trackers = booster || extraMovie ? 1 : pkg?.movies;
+    const days = booster || extraMovie ? 30 : pkg?.days;
+    const amount = booster ? Number(config.tracker_booster_paise ?? 1000)
+      : extraMovie ? Number(config.tracker_extra_movie_paise ?? 1000)
+        : product === "alert" ? price.data.price_paise : pkg.price_paise;
+    if (!Number.isSafeInteger(amount) || amount < 100 || amount > 10000000) throw new Error("Invalid price");
     const code = String(body.coupon_code || "").trim().toUpperCase();
     let discount = 0;
     let couponId = null;
@@ -111,32 +142,52 @@ Deno.serve(async (req) => {
       if (error) throw error;
       if (!coupon || Date.parse(coupon.valid_from) > Date.now() ||
           (coupon.valid_until && Date.parse(coupon.valid_until) <= Date.now()) ||
+          (coupon.applies_to !== "all" && coupon.applies_to !== offerKind) ||
           (coupon.movie_key && (product !== "alert" || coupon.movie_key !== key))) {
         return json({ error: "This coupon is unavailable for this purchase." }, 409);
       }
-      discount = Math.min(amount - 100, coupon.discount_type === "percent"
-        ? Math.floor(amount * coupon.value / 100)
-        : coupon.value);
+      const requested = coupon.discount_type === "percent" ? Math.floor(amount * coupon.value / 100) : coupon.value;
+      discount = requested >= amount ? amount : Math.min(amount - 100, requested);
       couponId = coupon.id;
     }
 
     const finalAmount = amount - discount;
+    const offer = product === "plan" ? {
+      kind: offerKind, name: booster ? "1-tracker booster" : extraMovie ? "Extra movie" : pkg.name,
+      trackers_per_movie: booster ? 1 : 3,
+      movie_keys: offerKind === "plan" ? pkg.movieKeys : [],
+    } : null;
     if (action === "quote") {
       return json({
-        mode: price.data ? "pay_per_alert" : "plan_required",
-        screening_format_supported: formatSupport,
-        email_alerts_available: emailAlertsAvailable,
+        ...features, mode: product === "alert" ? "pay_per_alert" : "plan_required",
+        offer_kind: offerKind, offer_name: offer?.name, package_id: offerKind === "plan" ? pkg.id : null,
         movie_title: price.data?.movie_title,
         amount_paise: finalAmount, discount_paise: discount,
         plan_price_paise: finalAmount, plan_trackers: trackers, plan_days: days,
+        trackers_per_movie: offer?.trackers_per_movie,
       });
     }
-
-    const hasPlanTerms = subscription || body.expected_plan_trackers != null || body.expected_plan_days != null;
-    const changedPlan = product === "plan" && hasPlanTerms &&
-      (body.expected_plan_trackers !== trackers || body.expected_plan_days !== days);
+    const changedPlan = product === "plan" &&
+      (body.expected_plan_trackers !== trackers || body.expected_plan_days !== days || body.expected_offer_kind !== offerKind);
     if (body.product_type !== product || body.expected_amount_paise !== finalAmount || changedPlan) {
       return json({ error: "The checkout price or plan changed. Review the updated offer before paying." }, 409);
+    }
+    const paymentFields = {
+      user_id: user.id, amount_paise: finalAmount, discount_paise: discount,
+      product_type: product, movie_key: key, coupon_id: couponId, alert_payload: alert ?? {},
+      plan_trackers: product === "plan" ? trackers : null, plan_days: product === "plan" ? days : null,
+      tracker_offer: offer,
+    };
+    if (finalAmount === 0) {
+      const { data, error } = await admin.from("payments").insert({
+        ...paymentFields, txnid: "FREE" + crypto.randomUUID().replaceAll("-", "").slice(0, 22),
+        payu_mode: "live",
+      }).select("id").single();
+      if (error) throw error;
+      const redeemed = await admin.rpc("redeem_free_tracker_payment", { p_user: user.id, p_id: data.id });
+      if (redeemed.error?.code === "P0001") return json({ error: redeemed.error.message }, 409);
+      if (redeemed.error) throw redeemed.error;
+      return json({ ok: true, free_checkout: true, alert_id: redeemed.data });
     }
     const phone = String(body.phone || "").trim();
     if (!/^\d{10}$/.test(phone)) return json({ error: "Enter a 10-digit mobile number." }, 400);
@@ -144,6 +195,7 @@ Deno.serve(async (req) => {
     const useRazorpay = razorpayReady && body.gateway === "razorpay" &&
       (razorpayMode === "live" || !Deno.env.get("SB_REGION"));
     if (body.gateway === "razorpay" && !useRazorpay) return json({ error: "Secure checkout is currently unavailable." }, 503);
+    if (!useRazorpay && offer) return json({ error: "Secure package checkout is currently unavailable." }, 503);
     if (!useRazorpay && !payuReady()) return json({ error: "Secure checkout is currently unavailable." }, 503);
 
     const txnid = (useRazorpay ? "RZ" : "MT") + crypto.randomUUID().replaceAll("-", "").slice(0, 22).toUpperCase();
@@ -151,9 +203,7 @@ Deno.serve(async (req) => {
     if (useRazorpay && (!/^order_[a-zA-Z0-9]+$/.test(order?.id) || order.amount !== finalAmount ||
         order.currency !== "INR" || order.receipt !== txnid)) throw new Error("Razorpay order could not be validated");
     const { data: payment, error } = await admin.from("payments").insert({
-      user_id: user.id, txnid, amount_paise: finalAmount, discount_paise: discount,
-      product_type: product, movie_key: key, coupon_id: couponId, alert_payload: alert ?? {},
-      plan_trackers: product === "plan" ? trackers : null, plan_days: product === "plan" ? days : null,
+      ...paymentFields, txnid,
       payu_mode: useRazorpay ? razorpayMode : payuMode,
       ...(order ? { gateway: "razorpay", razorpay_order_id: order.id } : {}),
     }).select("id").single();

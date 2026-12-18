@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from 'react';
 import { settings, supabase } from './api';
+import { availablePackages, featuredMovies } from './trackerOffers';
 
 const format = (paise) => '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
@@ -20,10 +21,14 @@ export default function usePublicPricing() {
           doomsday: movie.data ? format(movie.data.price_paise) : null,
           doomsdayOriginal: movie.data?.reference_price_paise > movie.data?.price_paise
             ? format(movie.data.reference_price_paise) : null,
-          plan: format(config.data?.plan_price_paise ?? 9900),
-          planTrackers: config.data?.plan_trackers ?? 3,
-          planDays: config.data?.plan_days ?? 30,
-          planVisible: config.data?.plan_visible !== false,
+          plan: format(availablePackages(config.data ?? {}).find((item) => item.active)?.price_paise ?? 9900),
+          planTrackers: availablePackages(config.data ?? {}).find((item) => item.active)?.movies ?? 3,
+          planDays: availablePackages(config.data ?? {}).find((item) => item.active)?.days ?? 30,
+          planVisible: config.data?.plan_visible !== false && config.data?.tracker_free_access !== true &&
+            availablePackages(config.data ?? {}).some((item) => item.active),
+          freeAccess: config.data?.tracker_free_access === true,
+          packages: availablePackages(config.data ?? {}).filter((item) => item.active),
+          featured: (config.data?.featured_movies ?? featuredMovies).filter((item) => item.active),
         });
       }).catch(() => {});
     }

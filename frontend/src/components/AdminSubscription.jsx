@@ -1,80 +1,152 @@
 import { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { settings, supabase } from '../api';
+import { availablePackages, featuredMovies } from '../trackerOffers';
 
-export default function AdminSubscription() {
-  const [plan, setPlan] = useState(null);
-  const [loadError, setLoadError] = useState(false);
+function releaseInput(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time + 19800000).toISOString().slice(0, 16) : '';
+}
+
+export default function AdminSubscription({ featured = false }) {
+  const [config, setConfig] = useState(null);
+  const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
-
   useEffect(() => {
     let current = true;
     settings.get().then(({ data, error }) => {
       if (!current) return;
-      if (error) setLoadError(true);
-      else setPlan({
-        price: (data.plan_price_paise ?? 9900) / 100,
-        trackers: data.plan_trackers ?? 3,
-        days: data.plan_days ?? 30,
+      if (error) setError(true);
+      else setConfig({
+        entries: featured ? (data.featured_movies ?? featuredMovies).map((movie) => ({
+          ...movie, release_at: releaseInput(movie.release_at),
+        })) : availablePackages(data),
+        free: data.tracker_free_access === true,
         visible: data.plan_visible !== false,
+        booster: (data.tracker_booster_paise ?? 1000) / 100,
+        extraMovie: (data.tracker_extra_movie_paise ?? 1000) / 100,
       });
     });
     return () => { current = false; };
-  }, []);
+  }, [featured]);
+
+  function edit(id, patch) {
+    setConfig((previous) => ({ ...previous, entries: previous.entries.map((entry) => entry.id === id ? { ...entry, ...patch } : entry) }));
+  }
 
   async function save(event) {
     event.preventDefault();
     setSaving(true);
-    const values = {
-      plan_price_paise: Math.round(Number(plan.price) * 100),
-      plan_trackers: Number(plan.trackers),
-      plan_days: Number(plan.days),
-      plan_visible: plan.visible,
-    };
     try {
-      const updated_at = new Date().toISOString();
-      const { error } = await supabase.from('settings').upsert(
-        Object.entries(values).map(([key, value]) => ({ key, value, updated_at })),
-        { onConflict: 'key' },
-      );
-      if (error) throw error;
-      toast.success('Subscription offer updated');
-    } catch {
-      toast.error('Could not save the subscription offer.');
+      const now = new Date().toISOString();
+      if (featured) {
+        const entries = config.entries.map((movie) => ({
+          ...movie, title: movie.title.trim(), poster_url: movie.poster_url.trim(),
+          release_at: new Date(movie.release_at.slice(0, 16) + ':00+05:30').toISOString(),
+        }));
+        if (entries.some(({ poster_url }) => poster_url && new URL(poster_url).protocol !== 'https:')) {
+          throw new Error('Use HTTPS poster URLs.');
+        }
+        const { error } = await settings.set('featured_movies', entries);
+        if (error) throw error;
+      } else {
+        if (config.entries.some((entry) => entry.movie_titles?.split(/\r?\n/)
+          .some((title) => title.trim() && !/[a-z0-9]/i.test(title)))) {
+          throw new Error('Use the catalogue title with at least one English letter or number.');
+        }
+        const values = {
+          tracker_packages: config.entries.map((item) => ({ ...item, name: item.name.trim() })),
+          tracker_free_access: config.free,
+          tracker_booster_paise: Math.round(Number(config.booster) * 100),
+          tracker_extra_movie_paise: Math.round(Number(config.extraMovie) * 100),
+          plan_visible: config.visible,
+        };
+        const { error } = await supabase.from('settings').upsert(
+          Object.entries(values).map(([key, value]) => ({ key, value, updated_at: now })), { onConflict: 'key' },
+        );
+        if (error) throw error;
+      }
+      toast.success(featured ? 'Featured movies saved' : 'Package settings saved');
+    } catch (error) {
+      toast.error(error.message || 'Could not save settings.');
     } finally {
       setSaving(false);
     }
   }
 
-  return (
-    <section className="admin-card space-y-4 p-4">
-      <div>
-        <h3 className="font-bold">Subscription offer</h3>
-        <p className="mt-1 text-xs text-white/60">Updates apply to future purchases. Renewals are manual.</p>
+  if (!config) return <p role={error ? 'alert' : 'status'}>{error ? 'Could not load settings.' : 'Loading settings…'}</p>;
+  return <form className="space-y-4" onSubmit={save}>
+    {!featured && <section className="admin-card grid gap-4 p-5 sm:grid-cols-3">
+      <div className="space-y-3">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={config.free} onChange={(event) => setConfig({ ...config, free: event.target.checked })} />
+          Allow free tracking for everyone
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={config.visible} onChange={(event) => setConfig({ ...config, visible: event.target.checked })} />
+          Offer new packages
+        </label>
       </div>
-      {loadError && <p role="alert">Could not load subscription settings.</p>}
-      {!plan && !loadError && <p role="status">Loading subscription settings...</p>}
-      {plan && <form onSubmit={save} className="grid gap-3 sm:grid-cols-3">
-        {[
-          ['price', 'Price in INR', 100000, '0.01'],
-          ['trackers', 'Trackers per plan', 100, '1'],
-          ['days', 'Access period in days', 365, '1'],
-        ].map(([key, label, max, step]) => (
-          <label key={key} className="block text-sm">{label}
-            <input className="glass-input mt-1" type="number" required min="1" max={max} step={step}
-              value={plan[key]} onChange={(event) => setPlan({ ...plan, [key]: event.target.value })} />
-          </label>
-        ))}
-        <div className="sm:col-span-3">
-          <label className="mb-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={plan.visible}
-              onChange={(event) => setPlan({ ...plan, visible: event.target.checked })} />
-            Show the subscription offer and accept new purchases
-          </label>
-          <button type="submit" className="btn-primary" disabled={saving}><Save size={15} /> Save subscription</button>
-        </div>
-      </form>}
-    </section>
-  );
+      <label className="text-sm">One extra tracker, price in ₹
+        <input className="glass-input mt-1" type="number" min="1" max="100000" step="0.01" required
+          value={config.booster} onChange={(event) => setConfig({ ...config, booster: event.target.value })} />
+      </label>
+      <label className="text-sm">One extra movie, price in ₹
+        <input className="glass-input mt-1" type="number" min="1" max="100000" step="0.01" required
+          value={config.extraMovie} onChange={(event) => setConfig({ ...config, extraMovie: event.target.value })} />
+      </label>
+    </section>}
+    {featured && <p className="text-sm text-white/65">Visible movies appear in this order. Release times use India Standard Time.</p>}
+    {config.entries.map((entry, index) => <section key={entry.id} className="admin-card space-y-3 p-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex min-w-48 flex-1 items-center gap-3 text-sm">{featured ? 'Movie' : 'Package'}
+          <input className="glass-input" required maxLength={90} value={featured ? entry.title : entry.name}
+            onChange={(event) => edit(entry.id, { [featured ? 'title' : 'name']: event.target.value })} />
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={entry.active} onChange={(event) => edit(entry.id, { active: event.target.checked })} /> Visible
+        </label>
+        {featured && index > 0 && <button type="button" className="btn-outline" onClick={() =>
+          setConfig({ ...config, entries: [entry, ...config.entries.filter((item) => item.id !== entry.id)] })}>Move first</button>}
+        <button type="button" className="btn-outline" aria-label="Remove entry" onClick={() =>
+          setConfig({ ...config, entries: config.entries.filter((item) => item.id !== entry.id) })}><Trash2 size={15} /></button>
+      </div>
+      {featured ? <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">Poster URL
+          <input type="url" className="glass-input mt-1" value={entry.poster_url} onChange={(event) => edit(entry.id, { poster_url: event.target.value })} />
+        </label>
+        <label className="text-sm">Release time (IST)
+          <input type="datetime-local" required className="glass-input mt-1" value={entry.release_at}
+            onChange={(event) => edit(entry.id, { release_at: event.target.value })} />
+        </label>
+      </div> : <div className="grid gap-3 sm:grid-cols-3">
+        <label className="text-sm">Movies
+          <input className="glass-input mt-1" type="number" min="1" max="100" required value={entry.movies}
+            onChange={(event) => edit(entry.id, { movies: Number(event.target.value) })} />
+        </label>
+        <label className="text-sm">Price in ₹
+          <input className="glass-input mt-1" type="number" min="1" max="100000" step="0.01" required value={entry.price_paise / 100}
+            onChange={(event) => edit(entry.id, { price_paise: Math.round(Number(event.target.value) * 100) })} />
+        </label>
+        <label className="text-sm">Access days
+          <input className="glass-input mt-1" type="number" min="1" max="365" required value={entry.days}
+            onChange={(event) => edit(entry.id, { days: Number(event.target.value) })} />
+        </label>
+      </div>}
+      {!featured && <label className="block text-sm">Eligible movie titles (optional)
+        <textarea className="glass-input mt-1" rows={2} maxLength={1500} value={entry.movie_titles ?? ''}
+          onChange={(event) => edit(entry.id, { movie_titles: event.target.value })} />
+        <span className="mt-1 block text-xs text-white/55">Enter one exact catalogue title per line. Leave blank to include all eligible movies.</span>
+      </label>}
+    </section>)}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="btn-outline" onClick={() => setConfig({ ...config, entries: [
+        ...config.entries, featured
+          ? { id: crypto.randomUUID(), title: '', release_at: '', poster_url: '', active: true }
+          : { id: crypto.randomUUID(), name: '', movies: 3, price_paise: 9900, days: 30, active: true },
+      ] })}><Plus size={15} /> {featured ? 'Add movie' : 'Add package'}</button>
+      <button type="submit" className="btn-primary" disabled={saving}><Save size={15} /> Save changes</button>
+    </div>
+  </form>;
 }

@@ -12,23 +12,23 @@ import AlertModal from '../components/AlertModal';
 import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
 
-const DOOMSDAY_POSTER = 'https://assets-in.bmscdn.com/discovery-catalog/events/tr:w-400,h-600,bg-CCCCCC,e-usm-2-2-0.5-0.008/et00439706-zlqtzyrupz-portrait.jpg';
-const INDIA_RELEASE = '2026-12-17T00:00:00+05:30';
+import { featuredMovies } from '../trackerOffers';
 
-function ReleaseCountdown() {
+function ReleaseCountdown({ releaseAt }) {
   const [now, setNow] = useState(Date.now);
-  const seconds = Math.max(0, Math.ceil((Date.parse(INDIA_RELEASE) - now) / 1000));
+  const seconds = Math.max(0, Math.ceil((Date.parse(releaseAt) - now) / 1000));
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       const current = Date.now();
       setNow(current);
-      if (current >= Date.parse(INDIA_RELEASE)) window.clearInterval(timer);
+      if (current >= Date.parse(releaseAt)) window.clearInterval(timer);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [releaseAt]);
 
-  if (!seconds) return null;
+  if (!seconds) return <motion.p initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }}
+    className="inline-flex items-center gap-2 rounded-xl bg-rose-500/15 px-4 py-3 font-bold text-rose-200"><Film size={18} /> Now released</motion.p>;
   const units = [
     ['Days', Math.floor(seconds / 86400)],
     ['Hours', Math.floor(seconds / 3600) % 24],
@@ -72,12 +72,20 @@ const FEATURES = [
 
 export default function Home() {
   const navigate = useNavigate();
-  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible, featured = featuredMovies, freeAccess } = usePublicPricing();
   const [params, setParams] = useSearchParams();
-  const promoOpen = params.get('alert') === 'doomsday';
+  const [slide, setSlide] = useState(0);
+  const feature = featured[slide % featured.length];
+  const promoMovie = featured.find((movie) => movie.id === params.get('alert'));
+  const promoOpen = Boolean(promoMovie);
+  useEffect(() => {
+    if (featured.length < 2 || promoOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => setSlide((value) => value + 1), 7000);
+    return () => window.clearInterval(timer);
+  }, [featured.length, promoOpen]);
   const setPromoOpen = (open) => setParams((prev) => {
     const next = new URLSearchParams(prev);
-    if (open) next.set('alert', 'doomsday');
+    if (open && feature) next.set('alert', feature.id);
     else next.delete('alert');
     return next;
   }, { replace: true });
@@ -102,27 +110,27 @@ export default function Home() {
         <div className="absolute -top-20 right-0 w-[420px] h-[420px] bg-cinema-600/20 blur-[130px] rounded-full pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 relative">
-          <article aria-labelledby="doomsday-feature" className="grid items-center gap-7 rounded-3xl border border-rose-400/20 bg-gradient-to-br from-[#261119] via-[#131016] to-[#101217] p-5 sm:p-8 md:grid-cols-[minmax(0,320px)_1fr] md:gap-12 lg:p-10">
+          {feature && <article key={feature.id} aria-labelledby="movie-feature" className="grid items-center gap-7 rounded-3xl border border-rose-400/20 bg-gradient-to-br from-[#261119] via-[#131016] to-[#101217] p-5 sm:p-8 md:grid-cols-[minmax(0,320px)_1fr] md:gap-12 lg:p-10">
             <div className="relative mx-auto flex aspect-[2/3] w-full max-w-[240px] items-center justify-center overflow-hidden rounded-2xl bg-black/40 shadow-2xl md:max-w-none">
               <Film aria-hidden="true" className="text-white/30" size={38} />
-              <img src={DOOMSDAY_POSTER} alt="Avengers: Doomsday theatrical poster" width="400" height="600"
+              {feature.poster_url && <img src={feature.poster_url} alt={feature.title + ' theatrical poster'} width="400" height="600"
                 fetchPriority="high" className="absolute inset-0 h-full w-full object-contain"
-                onError={(event) => { event.currentTarget.hidden = true; }} />
+                onError={(event) => { event.currentTarget.hidden = true; }} />}
             </div>
             <div className="min-w-0">
               <p className="mb-3 text-xs font-bold uppercase tracking-widest text-rose-300">First-day booking alerts</p>
-              <h1 id="doomsday-feature" className="font-display text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-7xl">
-                Avengers: <span className="text-rose-300">Doomsday</span>
+              <h1 id="movie-feature" className="font-display text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-7xl">
+                {feature.title}
               </h1>
               <p className="mb-3 mt-5 flex items-center gap-2 text-sm font-semibold text-white/85">
                 <CalendarDays className="shrink-0 text-rose-300" size={17} aria-hidden="true" />
-                India release <time dateTime="2026-12-17">17 December 2026</time>
+                India release <time dateTime={feature.release_at}>{new Date(feature.release_at).toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' })}</time>
               </p>
-              <ReleaseCountdown />
+              <ReleaseCountdown key={feature.id + feature.release_at} releaseAt={feature.release_at} />
               <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/70 sm:text-base">
                 Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.
               </p>
-              {doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
+              {!freeAccess && feature.id === 'doomsday' && doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
                 {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
                 <span className="text-2xl font-black text-white">{doomsday}</span>
                 <span className="text-xs text-white/65">one-time alert</span>
@@ -136,7 +144,11 @@ export default function Home() {
                 </button>
               </div>
             </div>
-          </article>
+          </article>}
+          {featured.length > 1 && <nav aria-label="Featured movies" className="mt-4 flex flex-wrap gap-2">
+            {featured.map((movie, index) => <button key={movie.id} type="button" aria-pressed={movie.id === feature?.id}
+              className="btn-outline px-3 py-1.5 text-xs" onClick={() => setSlide(index)}>{movie.title}</button>)}
+          </nav>}
           {/* stats strip */}
           <motion.div
             initial={{ opacity: 0, y: 24 }}
@@ -259,8 +271,8 @@ export default function Home() {
               <p className="text-xs text-white/40 mt-6 flex items-center justify-center gap-1.5">
                 <CheckCircle2 size={14} className="text-green-400" />{' '}
                 <Link to="/pricing" className="hover:text-white/60 transition-colors">
-                  {doomsday && `${doomsday} Doomsday alert · `}
-                  {planVisible && `${plan} for ${planTrackers} trackers over ${planDays} days · `}
+                  {freeAccess ? 'Free booking alerts' : doomsday && `${doomsday} Doomsday alert · `}
+                  {planVisible && `${plan} for ${planTrackers} movies over ${planDays} days · `}
                   Missed-alert refunds available
                 </Link>
               </p>
@@ -273,7 +285,7 @@ export default function Home() {
       <AlertModal
         open={promoOpen}
         onClose={() => setPromoOpen(false)}
-        initial={{ movieTitle: 'Avengers: Doomsday', cityCode: getBrowseCity().code, cityName: getBrowseCity().name }}
+        initial={{ movieTitle: promoMovie?.title || '', cityCode: getBrowseCity().code, cityName: getBrowseCity().name }}
         showCity
         prebooking
         tgStatus={tgStatus}

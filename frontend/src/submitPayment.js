@@ -37,6 +37,7 @@ async function confirmPayment(response, verify) {
 }
 
 export default async function submitPayment(order, phone, onFailure, verify = payments.verifyRazorpay) {
+  if (order.free_checkout && order.ok) return order;
   if (order.gateway !== 'razorpay') {
     submitToPayu(order.action, order.fields);
     return null;
