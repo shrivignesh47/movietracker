@@ -13,6 +13,7 @@ import TheaterSelect from './TheaterSelect';
 import CitySearch from './CitySearch';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
+import { dayparts, todayISO } from '../showtimeFilters';
 
 const cityMoviesCache = new Map();
 const cityTheatersCache = new Map();
@@ -56,6 +57,7 @@ const normTitle = (t) => String(t ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' 
 const doomsday = {
   title: 'Avengers: Doomsday', source: 'bookmyshow', source_movie_id: 'ET00439706',
   slug: 'avengers-doomsday', alt_movie_id: 'MV176735', alt_slug: 'avengers-doomsday',
+  languages: ['English', 'Tamil'],
 };
 
 const normTheater = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -131,6 +133,10 @@ export default function AlertModal({
   const [loadingTheaters, setLoadingTheaters] = useState(false);
   const [loadingMovieTheaters, setLoadingMovieTheaters] = useState(false);
   const [targetDate, setTargetDate] = useState('');
+  const [language, setLanguage] = useState('');
+  const [timeWindow, setTimeWindow] = useState('');
+  const [providerLanguages, setProviderLanguages] = useState([]);
+  const [bmsLanguageEvents, setBmsLanguageEvents] = useState({});
   const [seatBlock, setSeatBlock] = useState({ enabled: false, row: 'H', seats: '11,12,13,14,15', audi: '' });
   const [saving, setSaving] = useState(false);
   const [emailNotifications, setEmailNotifications] = useState(false);
@@ -161,6 +167,10 @@ export default function AlertModal({
     setCitySuggestions([]);
     setMovieSuggestions([]);
     setTargetDate(initial.targetDate || '');
+    setLanguage(initial.language || '');
+    setTimeWindow(initial.timeWindow || '');
+    setProviderLanguages([]);
+    setBmsLanguageEvents({});
     setSeatBlock({ enabled: false, row: 'H', seats: '11,12,13,14,15', audi: '' });
     setSaved(false);
     setOtp(null);
@@ -232,6 +242,7 @@ export default function AlertModal({
   // platform the merged entry is PRIMARY on (for the alert row) — both
   // platforms are always watched regardless.
   const pickMovieFromList = (m) => {
+    if (normTitle(movieTitle) !== normTitle(m.title)) setLanguage('');
     setMovieTitle(m.title);
     setSelectedMovieMeta(m);
     setMovieOpen(false);
@@ -412,14 +423,29 @@ export default function AlertModal({
   // merged IN FRONT of the city-wide union, never replace the union, so
   // theatres that haven't started listing it stay listed.
   const listedMovie = prebooking && cityMovies.find((movie) => normTitle(movie.title) === normTitle(movieTitle));
-  const movieForTheaters = selectedMovieMeta || listedMovie ||
-    (prebooking && normTitle(movieTitle) === normTitle(doomsday.title) ? doomsday : null);
+  const isDoomsday = normTitle(movieTitle) === normTitle(doomsday.title);
+  const movieForTheaters = selectedMovieMeta || listedMovie || (prebooking && isDoomsday ? doomsday : null);
+  const sameInitialTitle = normTitle(movieTitle) === normTitle(initial.movieTitle || '');
+  const languageOptions = [...new Map([
+    ...(sameInitialTitle ? initial.languages || [] : []),
+    ...(isDoomsday ? doomsday.languages : []),
+    ...providerLanguages,
+    movieForTheaters?.language,
+    language,
+  ].filter(Boolean).flatMap((value) => String(value).split(/\s*(?:,|\||\band\b)\s*/i))
+    .map((value) => value.trim()).filter((value) => /^[a-z][a-z -]{1,28}$/i.test(value))
+    .map((value) => [value.toLowerCase(), value])).values()];
   useEffect(() => {
-    if (!open || prebooking || !movieForTheaters || !cityCode) {
+    const m = movieForTheaters || (sameInitialTitle && initial.sourceMovieId ? {
+      source: initial.source, source_movie_id: initial.sourceMovieId, slug: initial.slug,
+      alt_movie_id: initial.altSourceMovieId, alt_slug: initial.altSlug,
+    } : null);
+    setProviderLanguages([]);
+    setBmsLanguageEvents({});
+    if (!open || !m || !cityCode) {
       setLoadingMovieTheaters(false);
       return;
     }
-    const m = movieForTheaters;
     const metaIsBms = m.source === 'bookmyshow';
     // ids to hit one platform with: primary ids when it IS that platform,
     // the folded alt ids when it's the other one.
@@ -452,13 +478,25 @@ export default function AlertModal({
     };
 
     let cancelled = false;
-    setLoadingMovieTheaters(true);
+    setLoadingMovieTheaters(!prebooking);
     (async () => {
       try {
         const feeds = await Promise.all([fetchOne('bookmyshow'), fetchOne('district')]);
         if (cancelled) return;
-        setMovieSuggestions(mergeSuggestions(...feeds.filter(Boolean).flatMap((feed) =>
+        if (!prebooking) setMovieSuggestions(mergeSuggestions(...feeds.filter(Boolean).flatMap((feed) =>
           [feed.suggestions || [], feed.theaters || []])));
+        setProviderLanguages(feeds.flatMap((feed) => feed?.languages || []));
+        const codes = new Map();
+        for (const theatre of feeds[0]?.theaters || []) {
+          for (const session of theatre.sessions || []) {
+            const name = session.language?.trim().toLowerCase();
+            if (!name || !/^ET\d+$/.test(session.eventCode)) continue;
+            if (!codes.has(name)) codes.set(name, new Set());
+            codes.get(name).add(session.eventCode);
+          }
+        }
+        setBmsLanguageEvents(Object.fromEntries([...codes].filter(([, values]) => values.size === 1)
+          .map(([name, values]) => [name, [...values][0]])));
       } catch {
         if (!cancelled) setMovieSuggestions([]);
       } finally {
@@ -467,7 +505,7 @@ export default function AlertModal({
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, movieForTheaters, cityCode, prebooking]);
+  }, [open, movieForTheaters, cityCode, prebooking, sameInitialTitle, initial.sourceMovieId]);
 
   // While an OTP is on screen, listen for the bot linking the account.
   useEffect(() => {
@@ -548,8 +586,10 @@ export default function AlertModal({
       city_code: cityCode,
       city_name: cityName || initial.cityName || null,
       theater_name: theater.trim() || null,
-      language: selectedMovieMeta?.language || (sameAsInitial ? initial.language : null) || null,
+      language: language || null,
+      bms_language_event_code: bmsLanguageEvents[language.trim().toLowerCase()] || null,
       target_date: targetDate || null,
+      time_window: timeWindow || null,
       email_notifications: emailNotifications,
     };
   };
@@ -562,6 +602,10 @@ export default function AlertModal({
     }
     if (!cityCode) {
       toast.error('Choose a city for your alert.');
+      return;
+    }
+    if (targetDate && targetDate < todayISO()) {
+      toast.error('That show date has ended. Choose another date.');
       return;
     }
     if (!user) return; // sign-in panel is showing instead
@@ -703,10 +747,10 @@ export default function AlertModal({
                       {theater || `All theatres in ${cityLabel}`}
                     </span>
                   </div>
-                  {initial.language && (
+                  {language && (
                     <div className="flex justify-between gap-3">
                       <span className="text-white/40">Language</span>
-                      <span className="text-white font-semibold">{initial.language}</span>
+                      <span className="text-white font-semibold">{language}</span>
                     </div>
                   )}
                   <div className="flex justify-between gap-3">
@@ -818,8 +862,10 @@ export default function AlertModal({
                     value={movieTitle}
                     onChange={(e) => {
                       setMovieTitle(e.target.value);
+                      setLanguage('');
                       if (selectedMovieMeta) {
                         setSelectedMovieMeta(null);
+                        setLanguage('');
                         // back to the city-wide theatre list (movie's own drop out of the merge)
                         setMovieSuggestions([]);
                       }
@@ -926,9 +972,28 @@ export default function AlertModal({
                   </div>
                 )}
 
+                <div>
+                  {stepLabel(showCity ? 3 : 2, 'Show preferences')}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-sm text-white/75">Language
+                      <select className="glass-input mt-1" value={language} onChange={(event) => setLanguage(event.target.value)}>
+                        <option value="">Any language</option>
+                        {languageOptions.map((item) => <option key={item.toLowerCase()} value={item}>{item}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-sm text-white/75">Time window (IST)
+                      <select className="glass-input mt-1" value={timeWindow} onChange={(event) => setTimeWindow(event.target.value)}>
+                        <option value="">Any time</option>
+                        {dayparts.map((part) => <option key={part} value={part.toLowerCase()}>{part}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-white/50">Choose a time window even if exact showtimes are still unlisted.</p>
+                </div>
+
                 {/* Theatre */}
                 <div>
-                  {stepLabel(showCity ? 3 : 2, 'Your theatre')}
+                  {stepLabel(showCity ? 4 : 3, 'Your theatre')}
                   <TheaterSelect
                     options={suggestions}
                     value={theater}
@@ -948,7 +1013,7 @@ export default function AlertModal({
 
                 {/* Date */}
                 <div>
-                  {stepLabel(showCity ? 4 : 3, 'Show date')}
+                  {stepLabel(showCity ? 5 : 4, 'Show date')}
                   {showDates.length > 0 ? (
                     <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
                       <button
@@ -987,6 +1052,7 @@ export default function AlertModal({
                     <Calendar size={16} className="text-white/40 shrink-0" />
                     <input
                       type="date"
+                      min={todayISO()}
                       value={targetDate}
                       onChange={(e) => setTargetDate(e.target.value)}
                       className="glass-input text-sm py-3 flex-1"
@@ -998,11 +1064,10 @@ export default function AlertModal({
                       : 'Blank = we alert you the moment ANY date opens.'}
                   </p>
 
-                  {/* Seat blocking — auto-grab a specific row + seat numbers */}
-                  <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+                  {import.meta.env.DEV && <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
                     <label className="flex items-center justify-between gap-4">
                       <span>
-                        <span className="block text-sm font-semibold">Seat blocking</span>
+                        <span className="block text-sm font-semibold">Local seat watcher</span>
                         <span className="mt-1 block text-xs text-white/65">
                           Watch the FIRST show and ping Telegram the instant your exact seats are free.
                         </span>
@@ -1043,12 +1108,12 @@ export default function AlertModal({
                         </p>
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Telegram gate */}
                 <div>
-                  {stepLabel(showCity ? 5 : 4, 'Notifications')}
+                  {stepLabel(showCity ? 6 : 5, 'Notifications')}
                   <label className="mb-3 flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/5 p-4">
                     <span>
                       <span className="block text-sm font-semibold">Telegram + email</span>
@@ -1143,7 +1208,7 @@ export default function AlertModal({
 
                 {/* Payment (server-quoted: plan slot → ₹50 per-movie → ₹99 plan) */}
                 <div>
-                  {stepLabel(showCity ? 6 : 5, 'Payment')}
+                  {stepLabel(showCity ? 7 : 6, 'Payment')}
                   {quoteLoading ? (
                     <div className="flex items-center gap-2 text-xs text-white/50 py-2">
                       <RefreshCw size={14} className="animate-spin" /> Checking the price…

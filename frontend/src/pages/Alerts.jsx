@@ -305,6 +305,7 @@ function AlertCard({ alert, onToggle, onDelete }) {
               </span>
             </>
           )}
+          {alert.time_window && <span className="capitalize">• {alert.time_window} shows</span>}
           {alert.target_date && (
             <>
               <span>•</span>

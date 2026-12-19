@@ -45,7 +45,7 @@ function showDetails(session, theater, bookingLinks) {
   };
 }
 
-function mergePlatformPayloads(entries, city) {
+function mergePlatformPayloads(entries, city, selectedDate) {
   const valid = entries.filter((e) => e.data && (e.data.movie || (e.data.theaters || []).length));
   if (!valid.length) {
     const first = entries[0]?.data || {};
@@ -100,13 +100,19 @@ function mergePlatformPayloads(entries, city) {
   for (const { source, data } of valid) {
     for (const t of data.theaters || []) {
       const key = venueKey(t.name, city) || `${source}:${t.id}`;
-      const taggedSessions = (t.sessions || []).map((s) => ({
-        ...s, platform: source, bookingUrl: s.bookingUrl || data.movie?.bookable_url,
-        eventCode: s.eventCode || data.movie?.source_movie_id,
-        venueCode: s.venueCode ?? (String(t.id || '').startsWith('bms_') ? null : t.id),
-        date: s.date || data.date,
-        movieTitle: data.movie?.title, city,
-      }));
+      const taggedSessions = (t.sessions || []).map((s) => {
+        const raw = source === 'district' && typeof s.iso === 'string' ? s.iso : '';
+        const utc = raw && new Date(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + 'Z');
+        const reportedDate = s.date || (utc && Number.isFinite(utc.getTime()) ? todayISO(utc) : null);
+        return {
+          ...s, platform: source, bookingUrl: s.bookingUrl || data.movie?.bookable_url,
+          eventCode: s.eventCode || data.movie?.source_movie_id,
+          venueCode: s.venueCode ?? (String(t.id || '').startsWith('bms_') ? null : t.id),
+          date: reportedDate || (selectedDate ? null : data.date),
+          movieTitle: data.movie?.title, city,
+        };
+      }).filter((s) => !selectedDate || s.date === selectedDate);
+      if (!taggedSessions.length) continue;
       const providerVenue = t.id == null || t.id === '' ? null : JSON.stringify([source, String(t.id)]);
       const existing = (providerVenue && providerVenues.get(providerVenue)) || theaterMap.get(key);
       if (existing) {
@@ -178,6 +184,10 @@ export default function MovieDetail() {
   const legacy = ['bookmyshow', 'district'].includes(market);
   const cityCode = legacy ? searchParams.get('city_code') || '' : market;
   const slug = legacy ? searchParams.get('slug') || '' : listing;
+  const requestedDate = searchParams.get('date') || '';
+  const listingDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : '';
+  const listingLanguage = searchParams.get('language') || '';
+  const listingWindow = dayparts.find((part) => part.toLowerCase() === searchParams.get('time_window')) || '';
   const routeKey = market + '/' + listing + '?' + searchParams.toString();
   const [result, setResult] = useState(null);
 
@@ -196,7 +206,7 @@ export default function MovieDetail() {
         } catch { /* retain the existing listing when lookup is temporarily unavailable */ }
       }
       if (!active) return;
-      if (legacy && movie?.slug && cityCode) {
+      if (legacy && movie?.slug && cityCode && !listingDate) {
         openMovie(navigate, cityCode, movie, { replace: true });
         return;
       }
@@ -204,17 +214,18 @@ export default function MovieDetail() {
     }
     resolve();
     return () => { active = false; };
-  }, [routeKey, legacy, cityCode, market, listing, slug, state, navigate, searchParams]);
+  }, [routeKey, legacy, cityCode, market, listing, slug, state, navigate, searchParams, listingDate]);
 
   if (result?.key !== routeKey) return <p className="py-20 text-center" role="status">Finding the movie on both platforms...</p>;
   if (!result.movie?.source_movie_id) return <div className="py-16 text-center">
     <p>Could not find this movie in {prettyCity(cityCode)}.</p>
     <Link to="/#tracker" className="btn-outline mt-4">Browse movies</Link>
   </div>;
-  return <MovieListings key={routeKey} catalog={result.movie} cityCode={cityCode} />;
+  return <MovieListings key={routeKey} catalog={result.movie} cityCode={cityCode}
+    listingDate={listingDate} listingLanguage={listingLanguage} listingWindow={listingWindow} />;
 }
 
-function MovieListings({ catalog, cityCode }) {
+function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listingWindow }) {
   const navigate = useNavigate();
   const { source, source_movie_id: movieId, slug, alt_movie_id: altId, alt_slug: altSlug } = catalog;
 
@@ -223,7 +234,7 @@ function MovieListings({ catalog, cityCode }) {
   const [suggestions, setSuggestions] = useState([]);
   const [languages, setLanguages] = useState([]);
   const [showDates, setShowDates] = useState([]);
-  const [activeDate, setActiveDate] = useState('');
+  const [activeDate, setActiveDate] = useState(listingDate);
   const [blocked, setBlocked] = useState(false);
   const [notListed, setNotListed] = useState(false);
   const [note, setNote] = useState('');
@@ -231,14 +242,14 @@ function MovieListings({ catalog, cityCode }) {
   const [bookingLinks, setBookingLinks] = useState([]);
   const [selectedTheater, setSelectedTheater] = useState('');
   const [theaterQuery, setTheaterQuery] = useState('');
-  const [language, setLanguage] = useState('');
+  const [language, setLanguage] = useState(listingLanguage);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const hasAsked = useRef(false);
+  const hasAsked = useRef(Boolean(listingLanguage));
   const [loading, setLoading] = useState(true);
   const [tgStatus, setTgStatus] = useState(null);
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [alertTheater, setAlertTheater] = useState('');
-  const [daypart, setDaypart] = useState('');
+  const [daypart, setDaypart] = useState(listingWindow);
   const [platform, setPlatform] = useState('');
   const [format, setFormat] = useState('');
   const [budget, setBudget] = useState('');
@@ -254,7 +265,7 @@ function MovieListings({ catalog, cityCode }) {
 
   // Language lives in a ref so changing it never re-creates loadMovie
   // (which would otherwise loop through the effect below).
-  const langRef = useRef('');
+  const langRef = useRef(listingLanguage);
   // Cache per-platform responses so switching languages never re-fetches BMS
   // (avoids BMS Cloudflare rate-limits wiping out already-loaded shows).
   const bmsCacheRef = useRef(new Map());
@@ -314,7 +325,7 @@ function MovieListings({ catalog, cityCode }) {
           }};
         } catch { return { source: attempt.source, data: null }; }
       }));
-      const merged = mergePlatformPayloads(settled, cityCode);
+      const merged = mergePlatformPayloads(settled, cityCode, selectedDate);
 
       setMovie(merged.movie || doomsday ? {
         ...catalog,
@@ -341,7 +352,7 @@ function MovieListings({ catalog, cityCode }) {
   }, [source, movieId, cityCode, slug, altId, altSlug, catalog, fallbackTitle, portrait, doomsday]);
 
   useEffect(() => {
-    loadMovie();
+    loadMovie(listingDate || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadMovie]);
 
@@ -811,6 +822,9 @@ function MovieListings({ catalog, cityCode }) {
           altSourceMovieId: alertAltId,
           altSlug: altSlug || null,
           language: language || null,
+          languages,
+          timeWindow: dayparts.includes(daypart) ? daypart.toLowerCase() : '',
+          targetDate: activeDate,
           showDates,
           suggestions,
           theater: alertTheater || selectedTheater,

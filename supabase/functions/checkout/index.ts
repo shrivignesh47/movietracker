@@ -18,7 +18,8 @@ const indiaDate = new Intl.DateTimeFormat("en-CA", {
 function readAlert(raw: any) {
   if (!raw || typeof raw !== "object") return null;
   const fields = ["movie_title", "source", "city_code", "city_name", "source_movie_id",
-    "slug", "alt_source_movie_id", "alt_slug", "theater_name", "language", "target_date", "screening_format"];
+    "slug", "alt_source_movie_id", "alt_slug", "theater_name", "language", "target_date", "screening_format",
+    "time_window", "bms_language_event_code"];
   const alert: Record<string, string | null> = {};
   for (const field of fields) {
     const value = raw[field];
@@ -27,6 +28,8 @@ function readAlert(raw: any) {
   }
   if (!alert.movie_title || !alert.city_code ||
       !["district", "bookmyshow"].includes(alert.source || "") ||
+      (alert.time_window && !["morning", "afternoon", "evening", "night"].includes(alert.time_window)) ||
+      (alert.bms_language_event_code && (!alert.language || !/^ET\d+$/.test(alert.bms_language_event_code))) ||
       (alert.screening_format && !["2D", "3D"].includes(alert.screening_format))) return null;
   if (raw.email_notifications != null && typeof raw.email_notifications !== "boolean") return null;
   return { ...alert, movie_title: alert.movie_title, screening_format: alert.screening_format,

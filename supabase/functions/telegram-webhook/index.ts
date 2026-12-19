@@ -403,6 +403,9 @@ serve(async (req) => {
           msgText += `#${a.id} ${a.movie_title}\n`;
           msgText += `   📍 City: ${a.city_name || a.city_code} | Checks: BookMyShow + District\n`;
           if (a.theater_name) msgText += `   🎭 Theater: ${a.theater_name}\n`;
+          if (a.target_date) msgText += `   📅 Show date: ${a.target_date}\n`;
+          if (a.language) msgText += `   🗣️ Language: ${a.language}\n`;
+          if (a.time_window) msgText += `   🕒 Time window: ${a.time_window} (IST)\n`;
           msgText += `   ⚡ Status: ${status}\n`;
           if (state === "triggered") {
             if (a.triggered_platform) msgText += `   Bookings opened on ${a.triggered_platform}\n`;
