@@ -415,6 +415,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
     // "Starting soon" only means something while looking at today's date.
     const showToday = !activeDate || activeDate === todayISO();
     let soonCount = 0;
+    let visibleShowCount = 0;
     const venues = [];
     for (const theater of theaterList) {
       if (selectedTheater && venueKey(theater.name, cityCode) !== venueKey(selectedTheater, cityCode)) continue;
@@ -435,7 +436,10 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
       }
       const visible = sessions.filter((session) => !daypart ||
         (daypart === 'soon' ? showToday && startingSoon(session) : showDaypart(session) === daypart));
-      if (visible.length) venues.push({ ...theater, sessions: visible });
+      if (visible.length) {
+        venues.push({ ...theater, sessions: visible });
+        visibleShowCount += daypart ? groupShowtimes(visible).length : groups.length;
+      }
     }
     const compare = sort === 'price' ? (a, b) => showPrice(a) - showPrice(b) || showMinutes(a) - showMinutes(b)
       : (a, b) => showMinutes(a) - showMinutes(b);
@@ -450,7 +454,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
       seen.add(key);
       return true;
     });
-    return { venues, seatShows, counts, soonCount };
+    return { venues, seatShows, counts, soonCount, visibleShowCount };
   }, [theaterList, theaterQuery, selectedTheater, cityCode, language, platform, format, budget, daypart, sort, bookingLinks, activeDate]);
 
   // Format choices for the "Special formats" pill — every format this movie lists.
@@ -696,6 +700,11 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
                         (daypart === 'soon' ? 'bg-accent-500 text-white' : 'bg-white/10 text-white/60')}>{filters.soonCount}</span>
                     </button>
                   )}
+                  <button type="button" aria-pressed={!daypart} onClick={() => setDaypart('')}
+                    className={'rounded-full border px-3 py-1.5 text-xs font-semibold transition ' +
+                      (!daypart ? 'border-accent-400/70 bg-accent-500/25 text-white' : 'border-white/15 bg-white/5 text-white/70 hover:border-white/30 hover:text-white')}>
+                    All times
+                  </button>
                   {dayparts.map((part) => (
                     <button key={part} type="button" aria-pressed={daypart === part}
                       onClick={() => setDaypart(daypart === part ? '' : part)}
@@ -744,6 +753,10 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
               </div>}
             </div>
 
+            {!loading && visibleTheaters.length > 0 && <p className="text-sm text-white/60">
+              {filters.visibleShowCount} {filters.visibleShowCount === 1 ? 'showtime' : 'showtimes'} across {visibleTheaters.length}{' '}
+              {visibleTheaters.length === 1 ? 'theatre' : 'theatres'}{daypart ? ` · ${daypart === 'soon' ? 'Starting soon' : daypart}` : ''}
+            </p>}
             {/* Entrance: results slide up & fade when showtimes load */}
             <motion.div key={String(loading)}
               initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}

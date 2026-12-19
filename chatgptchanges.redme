@@ -165,3 +165,4 @@ Movie page and seat finder
 - Add language and IST time-window options to booking alerts. Verify each provider session's actual show date before triggering, keep the matched date in BookMyShow links, and add a filtered MovieTracker showtimes link to District alerts.
 - Include the checked BookMyShow showtimes page and an exact session seat-selection link in booking alerts. Check the public seat page without relying on it for seat inventory, and suppress links that return a missing page or redirect to a different show.
 - Check the final BookMyShow URL after redirects so an unpublished date that falls back to an earlier listing cannot trigger or generate a seat link.
+- Publish BookMyShow session dates and booking identifiers in production showtimes. Keep results on the confirmed date and display the filtered showtime and theatre counts with an All times control.

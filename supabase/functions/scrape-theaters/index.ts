@@ -1,3 +1,5 @@
+import { bmsShowtimesDate } from "../check-alerts/show-match.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -610,7 +612,7 @@ async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, d
       signal: AbortSignal.timeout(25000),
     });
     const body = res.status === 200 ? await res.text() : "";
-    return { status: res.status, body, state: body ? extractInitialState(body) : null };
+    return { status: res.status, body, state: body ? extractInitialState(body) : null, url: res.url };
   } catch (err) {
     return { status: 0, body: "", state: null, error: String(err?.message ?? err) };
   }
@@ -901,7 +903,8 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   }
 
   const queries = page.state?.showtimesFunctionalApi?.queries ?? {};
-  const dynKey = Object.keys(queries).find((k) => k.startsWith("fetchPrimaryDynamic"));
+  const dynamicKeys = Object.keys(queries).filter((k) => k.startsWith("fetchPrimaryDynamic"));
+  const dynKey = dynamicKeys.find((k) => k.includes(requestedCode) && queries[k]?.data?.data) ?? dynamicKeys[0];
   let data = dynKey ? queries[dynKey]?.data?.data ?? null : null;
 
   let parsed = data ? bmsTheatersOf(data, language) : { theaters: [], showCodes: [], suggestions: [], languages: [] };
@@ -914,16 +917,18 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
     // a date it actually offers instead.
     const target = chips.enabled.find((c) => c >= requestedCode) ?? chips.enabled[0];
     if (target) {
-      if (parsed.showCodes.includes(target)) {
+      if (bmsShowtimesDate(page.url ?? "") === target && parsed.showCodes.includes(target)) {
         usedCode = target; // the page already fell back to the target date
       } else {
         const retry = await bmsFetchPage(region.slug, movieSlug, et, target);
         const rq = retry.state?.showtimesFunctionalApi?.queries ?? {};
-        const rk = Object.keys(rq).find((k) => k.startsWith("fetchPrimaryDynamic"));
+        const retryKeys = Object.keys(rq).filter((k) => k.startsWith("fetchPrimaryDynamic"));
+        const rk = retryKeys.find((k) => k.includes(target) && rq[k]?.data?.data) ?? retryKeys[0];
         const rdata = rk ? rq[rk]?.data?.data ?? null : null;
-        if (rdata) {
+        if (rdata && bmsShowtimesDate(retry.url ?? "") === target) {
           const rp = bmsTheatersOf(rdata, language);
           if (rp.theaters.length) {
+            page = retry;
             data = rdata;
             parsed = rp;
             chips = bmsChipsOf(rdata);
@@ -966,7 +971,13 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
     bookable_url: `https://in.bookmyshow.com/movies/${region.slug}/${movieSlug}/${et}`,
   };
 
-  const theaters = parsed.theaters;
+  const servedCode = bmsShowtimesDate(page.url ?? "");
+  const theaters = servedCode === usedCode
+    ? parsed.theaters.map((theater) => ({
+      ...theater,
+      sessions: theater.sessions.filter((session: { date?: string }) => session.date === codeToIso(usedCode)),
+    })).filter((theater) => theater.sessions.length > 0)
+    : [];
   const languages = [...new Set([...parsed.languages, movie.language].filter(Boolean))] as string[];
 
   // Pickable dates: only chips BMS actually serves shows for.
