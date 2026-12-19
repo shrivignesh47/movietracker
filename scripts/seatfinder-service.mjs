@@ -43,6 +43,19 @@ async function loadEnvFile() {
 
 const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const theaterMatches = (a, b) => { const x = normName(a), y = normName(b); return x && y && (x.includes(y) || y.includes(x)); };
+// "H-L" / "H,I,J" -> ['H','I','J','K','L']
+function expandRows(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/[,;\s]+/)) {
+    if (!raw) continue;
+    const range = /^([A-Za-z])-([A-Za-z])$/.exec(raw);
+    if (range) {
+      const a = range[1].toUpperCase().charCodeAt(0), b = range[2].toUpperCase().charCodeAt(0);
+      for (let c = Math.min(a, b); c <= Math.max(a, b); c++) out.push(String.fromCharCode(c));
+    } else if (/^[A-Za-z]{1,3}$/.test(raw)) out.push(raw.toUpperCase());
+  }
+  return [...new Set(out)].slice(0, 30);
+}
 function timeMinutes(t) {
   const m = String(t || '').match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
   if (!m) return 24 * 60;
@@ -152,30 +165,78 @@ async function seatBlockCycle() {
       return;
     }
     const want = cfg.seats.map(String);
-    const row = layout.rows.find((r) => String(r.label).trim().toUpperCase() === cfg.row.toUpperCase());
-    if (!row) {
-      blockStatus.note = `Row ${cfg.row} not in map (rows: ${layout.rows.map((r) => r.label).join(',')})`;
-      return;
+    const anyMatch = /^any(\d{1,2})$/i.exec(want[0] || '');
+    const allowedRows = Array.isArray(cfg.rows) && cfg.rows.length ? cfg.rows : null;
+    let fireRow = null, fireLabels = null;
+    if (anyMatch) {
+      // "any5" -> first contiguous run of N free seats, preferring middle rows H-L depth + centre.
+      const need = Number(anyMatch[1]) || 5;
+      const nRows = layout.rows.length;
+      let best = null, bestScore = -Infinity;
+      for (let ri = 0; ri < nRows; ri++) {
+        const r = layout.rows[ri];
+        const label = String(r.label).trim().toUpperCase();
+        if (allowedRows && !allowedRows.includes(label)) continue;
+        const sorted = [...r.seats].filter((s) => s.status === 'available').sort((a, b) => a.column - b.column);
+        const runs = [];
+        let run = [];
+        for (const s of sorted) {
+          if (run.length && s.column === run[run.length - 1].column + 1) run.push(s);
+          else { if (run.length >= need) runs.push(run); run = [s]; }
+        }
+        if (run.length >= need) runs.push(run);
+        for (const complete of runs) {
+          const mid = Math.floor((complete.length - need) / 2);
+          const slice = complete.slice(mid, mid + need);
+          const maxCol = Math.max(...r.seats.map((s) => s.column));
+          const depth = Math.abs(ri / Math.max(1, nRows - 1) - 0.55);
+          const ctr = Math.abs((slice[0].column + slice[need - 1].column) / 2 - (maxCol + 1) / 2);
+          const score = -depth * 12 - ctr;
+          if (score > bestScore) { bestScore = score; best = { row: r, slice }; }
+        }
+      }
+      if (!best) {
+        let freeCount = 0;
+        for (const r of layout.rows) {
+          const label = String(r.label).trim().toUpperCase();
+          if (allowedRows && !allowedRows.includes(label)) continue;
+          for (const s of r.seats) if (s.status === 'available') freeCount++;
+        }
+        blockStatus.note = allowedRows
+          ? `Rows ${allowedRows.join(',')}: no ${need} contiguous free (${freeCount} scattered free) - holders dropping, rechecking`
+          : `No ${need} contiguous free (${freeCount} scattered free) - rechecking`;
+        return;
+      }
+      fireRow = best.row;
+      fireLabels = best.slice.map((s) => String(s.label));
+    } else {
+      const row = layout.rows.find((r) => String(r.label).trim().toUpperCase() === cfg.row.toUpperCase());
+      if (!row) {
+        blockStatus.note = `Row ${cfg.row} not in map (rows: ${layout.rows.map((r) => r.label).join(',')})`;
+        return;
+      }
+      const free = [], taken = [];
+      for (const num of want) {
+        const seat = row.seats.find((s) => String(s.label) === num);
+        if (!seat) taken.push(`${num}x`);
+        else if (seat.status === 'available') free.push(num);
+        else taken.push(num);
+      }
+      if (taken.length) {
+        blockStatus.note = `Row ${cfg.row}: want ${want.join(',')} - free ${free.join(',') || 'none'} - taken ${taken.join(',')}`;
+        return;
+      }
+      fireRow = row;
+      fireLabels = want;
     }
-    const free = [], taken = [];
-    for (const num of want) {
-      const seat = row.seats.find((s) => String(s.label) === num);
-      if (!seat) taken.push(`${num}✗`);
-      else if (seat.status === 'available') free.push(num);
-      else taken.push(num);
-    }
-    if (taken.length) {
-      blockStatus.note = `Row ${cfg.row}: want ${want.join(',')} — free ${free.join(',') || 'none'} · taken ${taken.join(',')}`;
-      return;
-    }
-    // ALL TARGET SEATS FREE -> fire the Telegram alert with the direct booking link.
+    // TARGET SEATS FREE -> fire the Telegram alert with the direct booking link.
     const link = `https://in.bookmyshow.com/movies/${cfg.city_code}/seat-layout/${evt}/${first.venueCode}/${first.sid}/${String(first.date || cfg.date).replaceAll('-', '')}`;
     const msg =
       `🚨 SEATS FREE — AUTO BLOCK! 🚨\n\n` +
       `🎬 ${cfg.movie_title}\n` +
       `🎭 ${first.theater}\n` +
       `⏰ First show: ${first.time} · ${first.date || cfg.date}\n` +
-      `💺 Row ${cfg.row} · Seats ${want.join(', ')} — ALL AVAILABLE\n\n` +
+      `💺 Row ${String(fireRow.label).trim()} · Seats ${fireLabels.join(', ')} — ALL AVAILABLE\n\n` +
       `👉 Book & pay now (seat selection page):\n${link}\n\n` +
       `Hurry — these can be gone in seconds!`;
     const sendError = await sendTelegram(cfg.chat_id, msg);
@@ -245,7 +306,8 @@ createServer(async (req, res) => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(input.date || '') ? input.date : '2026-12-17',
       theater: String(input.theater || '').trim().slice(0, 120),
       row: String(input.row || 'H').trim().slice(0, 10).toUpperCase(),
-      seats: String(input.seats || '').split(/[,\s]+/).filter((x) => /^\d{1,3}$/.test(x)).slice(0, 10),
+      rows: expandRows(input.rows || input.row || ''),
+      seats: String(input.seats || '').split(/[,\s]+/).filter((x) => /^\d{1,3}$/.test(x) || /^any\d{1,2}$/i.test(x)).slice(0, 10),
       events: String(input.event_code || 'ET00439706').split(',').map((x) => x.trim()).filter((x) => /^ET\d{1,20}$/.test(x)).slice(0, 5),
       audi: String(input.audi || '').trim().slice(0, 40).toUpperCase() || null,
       slug: String(input.slug || 'avengers-doomsday').replace(/[^a-z0-9-]/gi, '').toLowerCase().slice(0, 80),

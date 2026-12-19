@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, Fragment } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
+import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, mappedSeatCounts, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import SeatPreview from './SeatPreview';
 
@@ -101,7 +102,9 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
     };
   }, [show, requestKey, revision, initialPartySize, preferences?.centreOnly, preferences?.skipFront]);
 
-  const rows = layout?.rows ?? [];
+  const rows = useMemo(() => seatMapRows(layout?.rows), [layout?.rows]);
+  const physicalRows = physicalRowPositions(rows);
+  const rowSpan = (physicalRows.at(-1) ?? 0) + 1;
   const summary = rows.length === 0 ? layout?.summary : null;
   const dataScreenAtBottom = layout?.screen_side === 'bottom';
   const recommended = rows.length ? recommendSeats(rows, partySize, { ...preferences, screenSide: layout.screen_side }) : null;
@@ -121,7 +124,7 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
   // The screen line is always drawn at the bottom, so rows render in display
   // order — front row last, sitting right above the line. `displayIndex` maps a
   // data row index onto its drawn position (seat popup sightlines use it).
-  const displayIndex = (index) => (dataScreenAtBottom || rows.length < 2 ? index : rows.length - 1 - index);
+  const displayIndex = (index) => (dataScreenAtBottom ? physicalRows[index] : rowSpan - 1 - physicalRows[index]);
   const visibleIdx = rowIndex === -1 ? rows.map((_, index) => index) : [rowIndex];
   const renderOrder = dataScreenAtBottom ? visibleIdx : [...visibleIdx].reverse();
   const screen = (
@@ -488,10 +491,14 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
                       </span>
                       <span className="h-px max-w-[120px] flex-1 bg-[#2b2b2b]" />
                     </div>}
-                  <div className={'grid items-center gap-1 ' +
-                    (position > 0 && (dataScreenAtBottom ? row.gap_before : previous?.gap_before) ? 'mt-4' : position > 0 ? 'mt-1' : '')}
-                    style={{ gridTemplateColumns: labelPx + 'px repeat(' + columns + ', ' + seatPx + 'px)' }}>
-                    <span className="whitespace-nowrap pr-2 text-right text-[11px] font-semibold text-white/70">{row.label}</span>
+                  <div className="grid items-center gap-1"
+                    style={{
+                      gridTemplateColumns: labelPx + 'px repeat(' + columns + ', ' + seatPx + 'px)',
+                      marginTop: position > 0 ? 4 + (dataScreenAtBottom ? row.gap_before : previous.gap_before) * (seatPx + 4) : 0,
+                    }}>
+                    <span className="sticky left-0 z-10 self-stretch content-center whitespace-nowrap bg-[#111114] pr-2 text-right text-[11px] font-semibold text-white/70">
+                      {row.label}
+                    </span>
                     {row.seats.map((seat) => {
                       const suggested = recommended?.rowIndex === actual && recommended.seats.some((item) => item.column === seat.column);
                       const chosen = selected?.rowIndex === actual && selected.column === seat.column;
@@ -535,7 +542,7 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
                   const row = rows[popup.rowIndex];
                   const seat = row?.seats.find((item) => item.column === popup.column);
                   if (!row || !seat) return null;
-                  const metrics = seatMetrics(rows.length, columns, true, displayIndex(popup.rowIndex), popup.column);
+                  const metrics = seatMetrics(rowSpan, columns, true, displayIndex(popup.rowIndex), popup.column);
                   const zoneName = zoneNameFor(seat.section);
                   const shortRow = String(row.label).split('·').pop().trim();
                   return <div role="status"

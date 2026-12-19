@@ -1,4 +1,5 @@
 import { districtAvailability, districtRequest, districtRows, districtSession } from "./district.ts";
+import { physicalSeatColumn, rowGeometry, seatAisles } from "./geometry.ts";
 import { seatfinderLayout } from "./seatfinder.ts";
 import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from "./seats-movie.ts";
 import { bmsDoTransLayout } from "./do-trans.ts";
@@ -163,22 +164,30 @@ export async function handleSeatLayout(req: Request, getEnv: (name: string) => s
       ? districtRows(data, session) : [];
     if (sourceRows.length > 100) return json({ available: false });
 
+    let spacerRows = 0;
     const rows = sourceRows.flatMap((row: any) => {
+      if ((row?.is_spacer === true || row?.label === "-") && !row.seats?.length) {
+        spacerRows++;
+        return [];
+      }
       if (typeof row?.label !== "string" || !row.label.trim() || !Array.isArray(row.seats) || row.seats.length > 150) return [];
       const seen = new Set();
       const seats = row.seats.flatMap((s: any) => {
-        if (typeof s?.label !== "string" || !s.label.trim() || !Number.isInteger(s.column) ||
-            s.column < 1 || s.column > 200 || seen.has(s.column) ||
+        const column = physicalSeatColumn(s);
+        if (typeof s?.label !== "string" || !s.label.trim() || column === null || seen.has(column) ||
             !["available", "unavailable", "unknown"].includes(s.status)) return [];
-        seen.add(s.column);
+        seen.add(column);
         return [{
-          label: s.label.slice(0, 20), column: s.column, status: s.status,
+          label: s.label.slice(0, 20), column, ...seatAisles(s), status: s.status,
           block: typeof s.block === "string" ? s.block.slice(0, 30) : null,
           section: typeof s.section === "string" ? s.section.slice(0, 40) : null,
           price: Number.isFinite(s.price) && s.price >= 0 ? s.price : null,
         }];
       });
-      return seats.length ? [{ label: row.label.slice(0, 20), gap_before: row.gap_before === true, seats }] : [];
+      if (!seats.length) return [];
+      const normalized = { label: row.label.slice(0, 20), ...rowGeometry(row, spacerRows), seats };
+      spacerRows = 0;
+      return [normalized];
     });
     if (!rows.length) return unavailable("show_map_missing");
     return json({

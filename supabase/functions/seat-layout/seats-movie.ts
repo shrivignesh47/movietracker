@@ -1,3 +1,5 @@
+import { physicalSeatColumn, rowGeometry, seatAisles } from "./geometry.ts";
+
 export const seatsMovieLayoutUrl = "https://seats.movie/api/layout";
 
 type Show = { city: string; date: string; venue_code: string; session_id: string; event_code: string };
@@ -24,23 +26,23 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
   const areas = new Map(Array.isArray(map.areas)
     ? map.areas.map((area: any) => [area?.area_id, area]) : []);
   const rows = [];
-  let gapBefore = false;
+  let spacerRows = 0;
   for (const row of map.rows) {
-    if (row?.is_spacer === true) {
-      gapBefore = true;
+    if ((row?.is_spacer === true || row?.label === "-") && !row.seats?.length) {
+      spacerRows++;
       continue;
     }
     if (typeof row?.label !== "string" || !row.label.trim() ||
         !Array.isArray(row.seats) || row.seats.length > 150) continue;
     const seen = new Set<number>();
     const seats = row.seats.flatMap((seat: any) => {
+      const column = physicalSeatColumn(seat);
       if (typeof seat?.label !== "string" || !seat.label.trim() ||
-          !Number.isInteger(seat.column) || seat.column < 1 || seat.column > 200 ||
-          seen.has(seat.column)) return [];
-      seen.add(seat.column);
+          column === null || seen.has(column)) return [];
+      seen.add(column);
       const area: any = areas.get(seat.area_id);
       return [{
-        label: seat.label.slice(0, 20), column: seat.column,
+        label: seat.label.slice(0, 20), column, ...seatAisles(seat),
         block: typeof seat.area_id === "string" ? seat.area_id.slice(0, 30) : null,
         status: seat.status === "available" && seat.sellable === true ? "available" : "unavailable",
         section: typeof area?.name === "string" ? area.name.slice(0, 40) : null,
@@ -48,8 +50,8 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
       }];
     });
     if (!seats.length) continue;
-    rows.push({ label: row.label.slice(0, 20), gap_before: gapBefore, seats });
-    gapBefore = false;
+    rows.push({ label: row.label.slice(0, 20), ...rowGeometry(row, spacerRows), seats });
+    spacerRows = 0;
   }
   const count = rows.reduce((total, row) => total + row.seats.length, 0);
   if (!count || (Number.isInteger(map.counts?.total) && map.counts.total !== count)) return null;

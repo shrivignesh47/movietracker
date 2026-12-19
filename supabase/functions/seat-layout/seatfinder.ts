@@ -1,3 +1,5 @@
+import { rowGeometry, seatAisles } from "./geometry.ts";
+
 export function seatfinderLayout(
   data: any, platform: string, venue: string, session: string, date: string,
 ) {
@@ -17,11 +19,11 @@ export function seatfinderLayout(
     screen_side: map.screen_side,
     rows: rows.map((row) => ({
       label: row.label,
-      gap_before: row.gap_before === true,
+      ...rowGeometry(row),
       seats: row.seats.flatMap((seat: any) => {
         if (!Number.isInteger(seat?.grid_position) || seat.grid_position < 0 || typeof seat.number !== "string") return [];
         return [{
-          label: seat.number, column: seat.grid_position + (zeroBased ? 1 : 0),
+          label: seat.number, column: seat.grid_position + (zeroBased ? 1 : 0), ...seatAisles(seat),
           status: seat.status === "available" ? "available" : "unavailable",
           block: typeof seat.area_code === "string" && seat.area_code ? seat.area_code : null,
           section: seat.area_name,

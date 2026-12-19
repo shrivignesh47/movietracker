@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Bell, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
+import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreInitials, ticketPriceBands } from '../showtimeFilters';
 import SeatViewer, { seatMetrics } from './SeatViewer';
 import SeatPreview from './SeatPreview';
@@ -209,22 +210,23 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
     return () => { controller.abort(); };
   }, [identity, options, preferred]);
 
-  const best = layout?.summary
-    ? (layout.summary.seats?.length === count ? {} : null)
-    : layout?.rows?.length ? recommendSeats(layout.rows, count, { screenSide: layout.screen_side }) : null;
+  const rows = useMemo(() => seatMapRows(layout?.rows), [layout?.rows]);
+  const summary = rows.length ? null : layout?.summary;
+  const best = summary
+    ? (summary.seats?.length === count ? {} : null)
+    : rows.length ? recommendSeats(rows, count, { screenSide: layout.screen_side }) : null;
 
   const meta = [session.language, session.format, session.audi].filter(Boolean).join(' · ');
 
-  const rows = layout?.rows ?? [];
-  const summary = layout?.summary;
   const seats = rows.flatMap((row) => row.seats);
   const mapped = mappedSeatCounts(seats);
   const total = summary?.total ?? (mapped.total || session.total);
   const available = summary?.available ?? (mapped.total ? mapped.available : session.avail);
   const seatLabels = best ? (summary?.seats ?? best.seats.map((seat) => seat.label)) : [];
   const columns = Math.max(1, ...seats.map((seat) => seat.column));
+  const positions = physicalRowPositions(rows);
   const metrics = best?.seats
-    ? seatMetrics(rows.length, columns, layout.screen_side === 'bottom', best.rowIndex,
+    ? seatMetrics((positions.at(-1) ?? 0) + 1, columns, layout.screen_side === 'bottom', positions[best.rowIndex],
       (best.seats[0].column + best.seats.at(-1).column) / 2)
     : null;
   const zone = summary?.area || best?.seats?.[0]?.section || '';

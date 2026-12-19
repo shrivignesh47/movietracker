@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { physicalRowPositions } from '../seatMapGeometry';
 
 export default function SeatPreview({ rows = [], best, summary, className = 'h-auto w-24 shrink-0 sm:w-28', label, screenSide }) {
   const canvasRef = useRef(null);
@@ -28,19 +29,20 @@ export default function SeatPreview({ rows = [], best, summary, className = 'h-a
     // Screen line sits at the bottom: leave a strip for it under the rows, and
     // flip the row order when the data puts the screen at the top so the front
     // row stays next to the line.
-    const step = Math.min(8, 210 / columns, 114 / rows.length);
+    const positions = physicalRowPositions(rows);
+    const depth = positions.at(-1) ?? 0;
+    const step = Math.min(8, 210 / columns, 114 / (depth + 1));
     const left = (canvas.width - columns * step) / 2;
     const flip = screenSide === 'top';
-    const screenY = 4 + rows.length * step + 5;
+    const screenY = 4 + (depth + 1) * step + 5;
     ctx.fillStyle = '#716e7f';
     ctx.fillRect(56, screenY, 112, 2);
     rows.forEach((row, index) => {
-      const dataIndex = flip ? rows.length - 1 - index : index;
-      const source = rows[dataIndex];
-      source.seats.forEach((seat) => {
-        const selected = dataIndex === best?.rowIndex && best.seats.some((item) => item.column === seat.column);
+      const y = flip ? depth - positions[index] : positions[index];
+      row.seats.forEach((seat) => {
+        const selected = index === best?.rowIndex && best.seats.some((item) => item.column === seat.column);
         ctx.fillStyle = selected ? '#fb923c' : seat.status === 'available' ? '#4ade80' : seat.status === 'unavailable' ? '#1f1f1f' : '#555555';
-        ctx.fillRect(left + (seat.column - 1) * step, 4 + index * step, step * 0.72, step * 0.72);
+        ctx.fillRect(left + (seat.column - 1) * step, 4 + y * step, step * 0.72, step * 0.72);
       });
     });
   }, [rows, best, summary, screenSide]);
