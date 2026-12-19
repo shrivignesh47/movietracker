@@ -163,3 +163,4 @@ Movie page and seat finder
 - Restore the missing plan cancellation column and function in production so Superadmin Plans, customer plan details, and existing tracker allowances can load.
 - End dated trackers after the selected date in India Standard Time. Synchronize tracker status, booking platform and confirmed Telegram or email details from delivery receipts, and preserve unverified delivery history without sending old alerts again.
 - Add language and IST time-window options to booking alerts. Verify each provider session's actual show date before triggering, keep the matched date in BookMyShow links, and add a filtered MovieTracker showtimes link to District alerts.
+- Include the checked BookMyShow showtimes page and an exact session seat-selection link in booking alerts. Check the public seat page without relying on it for seat inventory, and suppress links that return a missing page or redirect to a different show.

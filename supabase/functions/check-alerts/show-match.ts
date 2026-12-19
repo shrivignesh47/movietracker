@@ -34,3 +34,39 @@ export function bmsSessionMatches(
     (!language || sessionLanguage.trim().toLowerCase() === language.trim().toLowerCase()) &&
     matchesTimeWindow(time, window);
 }
+
+export function bmsBookingLinks(
+  listing: string,
+  regionCode: string,
+  show: { eventCode: string; venueCode: string; sessionId: string; dateCode: string },
+) {
+  const showtimes = new URL(listing);
+  const path = showtimes.pathname.match(/^\/movies\/[^/]+\/[^/]+\/buytickets\/ET\d+\/(\d{8})$/i);
+  if (showtimes.origin !== "https://in.bookmyshow.com" || path?.[1] !== show.dateCode) return null;
+
+  const exactIdentity = /^[a-z0-9-]+$/i.test(regionCode) && /^ET\d+$/i.test(show.eventCode) &&
+    /^[a-z0-9]{1,16}$/i.test(show.venueCode) && /^\d+$/.test(show.sessionId);
+  const seatUrl = exactIdentity
+    ? `https://in.bookmyshow.com/movies/${regionCode.toLowerCase()}/seat-layout/${show.eventCode.toUpperCase()}/${show.venueCode.toUpperCase()}/${show.sessionId}/${show.dateCode}`
+    : null;
+  return { showtimesUrl: showtimes.href, seatUrl };
+}
+
+export function bmsSeatRedirectMatches(seatUrl: string, location: string | null) {
+  if (!location) return true;
+  const expected = new URL(seatUrl);
+  let redirect: URL;
+  try {
+    redirect = new URL(location, expected);
+  } catch {
+    return false;
+  }
+  if (redirect.origin !== expected.origin) return false;
+  if (/\/seat-layout\//i.test(redirect.pathname)) {
+    // The region slug may be canonicalized; all four session fields must match.
+    return redirect.pathname.replace(/\/+$/, "").split("/").slice(-4).join("/").toLowerCase() ===
+      expected.pathname.split("/").slice(-4).join("/").toLowerCase();
+  }
+  const datedListing = redirect.pathname.match(/\/buytickets\/ET\d+\/(\d{8})\/?$/i);
+  return !datedListing || datedListing[1] === expected.pathname.split("/").at(-1);
+}

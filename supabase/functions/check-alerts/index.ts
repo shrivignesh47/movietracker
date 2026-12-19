@@ -6,9 +6,10 @@ import { drainTelegramQueue } from "./delivery.ts";
 import { drainBookingEmails } from "./email.ts";
 import { bookingEmailConfig } from "../_shared/booking-email.ts";
 import { siteOrigin } from "../_shared/payu.ts";
-import { bmsSessionMatches, districtShowMoment, matchesTimeWindow } from "./show-match.ts";
+import { bmsBookingLinks, bmsSeatRedirectMatches, bmsSessionMatches, districtShowMoment, matchesTimeWindow } from "./show-match.ts";
 
 const providerCache = createProviderCache();
+const seatPageCache = createProviderCache((url, options) => fetch(url, { ...options, redirect: "manual" }));
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -249,7 +250,7 @@ function matchesScreeningFormat(format: unknown, requested?: string | null) {
 }
 
 function bmsVenuesOf(data: any, dateCode: string, language?: string | null, screeningFormat?: string | null, window?: string | null) {
-  const out: { name: string; time: string; eventCode: string }[] = [];
+  const out: { name: string; time: string; eventCode: string; venueCode: string; sessionId: string; dateCode: string }[] = [];
   const want = String(language ?? "").trim().toLowerCase();
   for (const w of data?.showtimeWidgets ?? []) {
     if (w?.type !== "groupList") continue;
@@ -268,13 +269,31 @@ function bmsVenuesOf(data: any, dateCode: string, language?: string | null, scre
             const time = String(ad.showTime || s.title || "");
             if (!bmsSessionMatches(ad, dateCode, bmsLanguageOf(fmt) || String(ad.language ?? ""), want, time, window) ||
                 !matchesScreeningFormat(fmt, screeningFormat)) continue;
-            out.push({ name: String(name), time, eventCode: String(ad.eventCode ?? ad.eventId ?? "").toUpperCase() });
+            out.push({
+              name: String(name), time, dateCode,
+              eventCode: String(ad.eventCode ?? ad.eventId ?? "").toUpperCase(),
+              venueCode: String(ad.venueCode ?? c?.additionalData?.venueCode ?? c?.id ?? ""),
+              sessionId: String(ad.sessionId),
+            });
           }
         }
       }
     }
   }
   return out;
+}
+
+function bmsOpenedShow(
+  listing: string,
+  regionCode: string,
+  show: ReturnType<typeof bmsVenuesOf>[number],
+) {
+  const links = bmsBookingLinks(listing, regionCode, show);
+  if (!links) return null;
+  return {
+    open: true, theaterName: show.name, bookableUrl: links.showtimesUrl,
+    seatUrl: links.seatUrl, showDate: show.dateCode, showTime: show.time,
+  };
 }
 
 /** Resolve ET + slug + poster from the city listing (by ET or by title). */
@@ -443,7 +462,8 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
     const page = await bmsFetchPage(region.slug, slug, languageEvent, dateCode, deadline, language);
     const match = bmsVenuesOf(page.data, dateCode, language, alert.screening_format, alert.time_window)
       .find(({ name, eventCode }) => eventCode === languageEvent && (!target || theaterMatches(name, target)));
-    if (match) return { open: true, theaterName: match.name, bookableUrl: page.url, showDate: dateCode, showTime: match.time };
+    const opened = match && bmsOpenedShow(page.url, region.code, match);
+    if (opened) return opened;
   }
   if (region.slug === "coimbatore" && slug === "avengers-doomsday" && alert.screening_format !== "2D") {
     const advanceDate = targetDate ?? (todayCode < "20261217" ? "20261217" : todayCode);
@@ -455,7 +475,7 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
       const page = await bmsFetchPage(region.slug, slug, variant.id, advanceDate, deadline);
       const venue = bmsVenuesOf(page.data, advanceDate, variant.language, alert.screening_format, alert.time_window)
         .find(({ name }) => !target || theaterMatches(name, target));
-      return venue && { open: true, theaterName: venue.name, bookableUrl: page.url, showDate: advanceDate, showTime: venue.time };
+      return venue && bmsOpenedShow(page.url, region.code, venue);
     }));
     const match = matches.find(Boolean);
     if (match) return match;
@@ -482,16 +502,8 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
     if (!firstVenueName) firstVenueName = venues[0].name;
 
     const match = venues.find((v) => !target || theaterMatches(v.name, target));
-    if (match) {
-      const booking = new URL(page.url);
-      if (/^ET\d+$/.test(match.eventCode) && match.eventCode !== et) {
-        booking.pathname = booking.pathname.replace(`/${et}/${dateCode}`, `/${match.eventCode}/${dateCode}`);
-        booking.searchParams.set("etCodes", match.eventCode);
-        booking.searchParams.set("refEventCode", et);
-        if (language) booking.searchParams.set("language", language.toLowerCase());
-      }
-      return { open: true, theaterName: match.name, bookableUrl: booking.href, showDate: dateCode, showTime: match.time, ...resolved };
-    }
+    const opened = match && bmsOpenedShow(page.url, region.code, match);
+    if (opened) return { ...opened, ...resolved };
   }
 
   return { open: false, note: firstVenueName ? "target theater not on sale yet" : "booking not open yet", ...resolved };
@@ -800,6 +812,22 @@ serve(async (req) => {
         const showDate = dateCode.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
         const districtId = bookingStatus.districtId;
         let matchingShows = "";
+        if (platform === "BookMyShow" && bookingStatus.seatUrl) {
+          const { status, data: available, redirectLocation } = await seatPageCache.read(
+            bookingStatus.seatUrl,
+            { accept: "text/html" },
+            async (response) => {
+              await response.body?.cancel().catch(() => {});
+              return response.url === bookingStatus.seatUrl && response.status === 200 &&
+                (response.headers.get("content-type") ?? "").includes("text/html");
+            },
+            AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
+          );
+          if (status !== 404 && status !== 410 && bmsSeatRedirectMatches(bookingStatus.seatUrl, redirectLocation ?? null)) {
+            matchingShows = `\n\n💺 Open this show's seat selection:\n${bookingStatus.seatUrl}` +
+              (available ? "" : "\nIf the seat link does not open, use the showtimes link above.");
+          }
+        }
         if (platform === "District" && /^MV\d+$/i.test(String(districtId ?? "")) && showDate) {
           const url = new URL(`/movies/district/${districtId}`, siteOrigin());
           url.searchParams.set("city_code", alert.city_code);
@@ -819,7 +847,7 @@ serve(async (req) => {
           (showDate ? `📅 Show date: ${showDate}\n` : "") +
           (bookingStatus.showTime ? `🕒 Showtime: ${bookingStatus.showTime} IST\n` : "") +
           `🎟️ Platform: ${platform}\n\n` +
-          `👉 ${platform === "District" ? "Open District" : "Book your seats"}:\n${bookingStatus.bookableUrl || "Check platform app/website"}` +
+          `👉 ${platform === "District" ? "Open District" : "Open BookMyShow showtimes"}:\n${bookingStatus.bookableUrl || "Check platform app/website"}` +
           matchingShows;
         const { data, error } = await supabaseAdmin.rpc("scanner_enqueue_booking", {
           p_alert_id: alert.id, p_platform: platform, p_message: alertMsg,

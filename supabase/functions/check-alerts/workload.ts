@@ -1,4 +1,4 @@
-type Snapshot = { status: number; data: unknown };
+type Snapshot = { status: number; data: unknown; redirectLocation?: string | null };
 type Entry = { expiresAt: number; result: Promise<Snapshot> };
 
 export function createProviderCache(request: typeof fetch = fetch, now = Date.now) {
@@ -12,7 +12,7 @@ export function createProviderCache(request: typeof fetch = fetch, now = Date.no
     const hit = entries.get(url);
     if (hit && hit.expiresAt > now()) {
       hits++;
-      return await hit.result as { status: number; data: T | null };
+      return await hit.result as { status: number; data: T | null; redirectLocation?: string | null };
     }
     const host = new URL(url).hostname;
     if (deadline?.aborted) return { status: 0, data: null };
@@ -44,7 +44,11 @@ export function createProviderCache(request: typeof fetch = fetch, now = Date.no
               const delay = header ? (Number(header) * 1000 || Date.parse(header) - now()) : 0;
               cooldown.set(host, now() + Math.max(5000, Math.min(120000, delay || 0)));
             }
-            return { status: response.status, data: response.ok ? await parse(response) : null };
+            return {
+              status: response.status,
+              data: response.ok ? await parse(response) : null,
+              redirectLocation: response.status >= 300 && response.status < 400 ? response.headers.get("location") : null,
+            };
           } catch {
             return { status: 0, data: null };
           }
@@ -60,7 +64,7 @@ export function createProviderCache(request: typeof fetch = fetch, now = Date.no
     entries.set(url, entry);
     const result = await entry.result;
     entry.expiresAt = now() + (result.status === 200 && result.data != null ? 50000 : 5000);
-    return result as { status: number; data: T | null };
+    return result as { status: number; data: T | null; redirectLocation?: string | null };
   }
 
   return { read, metrics: () => ({ provider_requests: requests, cache_hits: hits }) };
