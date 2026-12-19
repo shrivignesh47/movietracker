@@ -602,9 +602,9 @@ async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, d
   const url = new URL(`https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`);
   const variantLanguage = { ET00526306: "english", ET00526312: "tamil" }[et as "ET00526306" | "ET00526312"];
   if (movieSlug === "avengers-doomsday" && variantLanguage) {
-    url.searchParams.set("etCodes", et);
+    url.searchParams.set("etCodes", "*");
     url.searchParams.set("language", variantLanguage);
-    url.searchParams.set("refEventCode", "ET00439706");
+    url.searchParams.set("refEventCode", et);
   }
   try {
     const res = await fetch(url, {
@@ -954,6 +954,9 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   const analytics = data?.metadata?.analytics ?? {};
   const rawDuration = String(header?.subtitle?.text ?? "").replace(/^Movie runtime:\s*/i, "").trim();
   const genreRaw = String(header?.additionalData?.genre ?? analytics?.genre ?? "").trim();
+  const servedCode = bmsShowtimesDate(page.url ?? "");
+  const servedUrl = servedCode ? new URL(page.url!) : null;
+  const allFormats = servedUrl?.searchParams.get("etCodes") === "*";
   const movie = {
     title: header?.title?.text ?? listing?.title ?? null,
     poster_url: listing?.poster ?? null,
@@ -968,10 +971,9 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
     source: "bookmyshow",
     source_movie_id: et,
     is_bookable: true,
-    bookable_url: `https://in.bookmyshow.com/movies/${region.slug}/${movieSlug}/${et}`,
+    bookable_url: servedCode === usedCode ? servedUrl?.href : `https://in.bookmyshow.com/movies/${region.slug}/${movieSlug}/${et}`,
   };
 
-  const servedCode = bmsShowtimesDate(page.url ?? "");
   const theaters = servedCode === usedCode
     ? parsed.theaters.map((theater) => ({
       ...theater,
@@ -998,6 +1000,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
     ok: true,
     blocked: false,
     date: codeToIso(usedCode),
+    allFormats,
     showDates,
     movie,
     theaters,

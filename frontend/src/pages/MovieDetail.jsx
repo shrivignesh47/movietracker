@@ -32,11 +32,12 @@ const DOOMSDAY_VARIANTS = [
   { id: 'ET00526306', language: 'English', format: 'MS-Infinity Vision 3D' },
   { id: 'ET00526312', language: 'Tamil', format: 'MS-Infinity Vision 3D' },
 ];
-const doomsdayBooking = (variant, date) =>
+const doomsdayBooking = (variant, date, singleFormat) =>
   'https://in.bookmyshow.com/movies/coimbatore/avengers-doomsday/buytickets/' +
-  variant.id + '/' + date.replaceAll('-', '') + '?etCodes=' + variant.id +
-  '&language=' + variant.language.toLowerCase() + '&refEventCode=ET00439706';
-const formatKey = (value) => String(value || '').toLowerCase().replace(/\bvsn\b/g, 'vision').replace(/[^a-z0-9]/g, '');
+  variant.id + '/' + date.replaceAll('-', '') + '?etCodes=' + (singleFormat ? variant.id : '*') +
+  '&language=' + variant.language.toLowerCase() + '&refEventCode=' + variant.id;
+const formatKey = (value) => String(value || '').toLowerCase().replace(/ms[\s-]*inf(?:inity)?[\s-]*(?:vsn|vision)/g, 'msinfinityvision')
+  .replace(/\bvsn\b/g, 'vision').replace(/[^a-z0-9]/g, '');
 
 function showDetails(session, theater, bookingLinks) {
   return {
@@ -106,7 +107,7 @@ function mergePlatformPayloads(entries, city, selectedDate) {
         const reportedDate = s.date || (utc && Number.isFinite(utc.getTime()) ? todayISO(utc) : null);
         return {
           ...s, platform: source, bookingUrl: s.bookingUrl || data.movie?.bookable_url,
-          eventCode: s.eventCode || data.movie?.source_movie_id,
+          eventCode: s.eventCode || (data.allFormats ? null : data.movie?.source_movie_id),
           venueCode: s.venueCode ?? (String(t.id || '').startsWith('bms_') ? null : t.id),
           date: reportedDate || (selectedDate ? null : data.date),
           movieTitle: data.movie?.title, city,
@@ -315,11 +316,12 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
           if (!variant) return entry;
           const { data } = entry;
           return { ...entry, data: {
-            ...data, languages: [variant.language],
+            ...data, languages: data.languages?.length ? data.languages : [variant.language],
             theaters: selectedDate && data.date && data.date !== selectedDate ? [] : (data.theaters || []).map((theatre) => ({
               ...theatre, sessions: theatre.sessions.map((session) => ({
-                ...session, language: variant.language, format: variant.format, eventCode: session.eventCode || variant.id,
-                bookingUrl: doomsdayBooking(variant, selectedDate || data.date || today),
+                ...session, language: session.language || variant.language,
+                bookingUrl: session.bookingUrl || data.movie?.bookable_url ||
+                  doomsdayBooking(variant, selectedDate || data.date || today, !data.allFormats),
               })),
             })),
           }};
@@ -600,7 +602,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
               <Bell size={16} /> Set booking alert
             </button>
             {bookingLinks.map((booking) => (
-              <a key={booking.source} href={booking.source === 'bookmyshow' && chosenVariant ? doomsdayBooking(chosenVariant, activeDate) : booking.url}
+              <a key={booking.source} href={booking.source === 'bookmyshow' && chosenVariant ? doomsdayBooking(chosenVariant, activeDate, Boolean(format)) : booking.url}
                 target="_blank" rel="noopener noreferrer" className="btn-outline px-4 py-2.5 text-sm">
                 {booking.label} <ExternalLink size={14} />
               </a>
