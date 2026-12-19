@@ -6,7 +6,7 @@ import { drainTelegramQueue } from "./delivery.ts";
 import { drainBookingEmails } from "./email.ts";
 import { bookingEmailConfig } from "../_shared/booking-email.ts";
 import { siteOrigin } from "../_shared/payu.ts";
-import { bmsBookingLinks, bmsSeatRedirectMatches, bmsSessionMatches, districtShowMoment, matchesTimeWindow } from "./show-match.ts";
+import { bmsBookingLinks, bmsSeatRedirectMatches, bmsSessionMatches, bmsShowtimesDate, districtShowMoment, matchesTimeWindow } from "./show-match.ts";
 
 const providerCache = createProviderCache();
 const seatPageCache = createProviderCache((url, options) => fetch(url, { ...options, redirect: "manual" }));
@@ -202,11 +202,15 @@ async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, d
   } else if (language) {
     url.searchParams.set("language", language.toLowerCase());
   }
-  const { status, data } = await providerCache.read(
+  const { status, data: page } = await providerCache.read(
     url.href, bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-    async (response) => bmsDynamicData(extractInitialState(await response.text()), dateCode), deadline,
+    async (response) => {
+      const data = bmsDynamicData(extractInitialState(await response.text()), dateCode);
+      return data ? { data, finalUrl: response.url } : null;
+    }, deadline,
   );
-  return { status, data, url: url.href };
+  const finalUrl = page?.finalUrl ?? "";
+  return { status, data: page?.data ?? null, url: finalUrl, dateMatched: bmsShowtimesDate(finalUrl) === dateCode };
 }
 
 function bmsDynamicData(state: any, dateCode: string): any | null {
@@ -460,7 +464,7 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
   if (language && /^ET\d+$/.test(languageEvent) && languageEvent !== et) {
     const dateCode = targetDate ?? todayCode;
     const page = await bmsFetchPage(region.slug, slug, languageEvent, dateCode, deadline, language);
-    const match = bmsVenuesOf(page.data, dateCode, language, alert.screening_format, alert.time_window)
+    const match = page.dateMatched && bmsVenuesOf(page.data, dateCode, language, alert.screening_format, alert.time_window)
       .find(({ name, eventCode }) => eventCode === languageEvent && (!target || theaterMatches(name, target)));
     const opened = match && bmsOpenedShow(page.url, region.code, match);
     if (opened) return opened;
@@ -473,7 +477,7 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
     ].filter((variant) => !language || variant.language.toLowerCase() === language.toLowerCase());
     const matches = await Promise.all(variants.map(async (variant) => {
       const page = await bmsFetchPage(region.slug, slug, variant.id, advanceDate, deadline);
-      const venue = bmsVenuesOf(page.data, advanceDate, variant.language, alert.screening_format, alert.time_window)
+      const venue = page.dateMatched && bmsVenuesOf(page.data, advanceDate, variant.language, alert.screening_format, alert.time_window)
         .find(({ name }) => !target || theaterMatches(name, target));
       return venue && bmsOpenedShow(page.url, region.code, venue);
     }));
@@ -482,6 +486,7 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
   }
 
   const first = await bmsFetchPage(region.slug, slug, et, targetDate ?? todayCode, deadline, language);
+  if (targetDate && first.url && !first.dateMatched) return { open: false, note: "BookMyShow redirected away from the selected date" };
   const firstData = first.data;
   if (!firstData) return { open: false, note: first.status === 404 ? "bms page not found" : "BookMyShow temporarily unavailable" };
 
@@ -497,6 +502,7 @@ async function checkBookMyShow(alert: any, deadline: AbortSignal) {
 
   for (const dateCode of dates) {
     const page = dateCode === (targetDate ?? todayCode) ? first : await bmsFetchPage(region.slug, slug, et, dateCode, deadline, language);
+    if (!page.dateMatched) continue;
     const venues = bmsVenuesOf(page.data, dateCode, language, alert.screening_format, alert.time_window);
     if (!venues.length) continue;
     if (!firstVenueName) firstVenueName = venues[0].name;
@@ -824,8 +830,8 @@ serve(async (req) => {
             AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
           );
           if (status !== 404 && status !== 410 && bmsSeatRedirectMatches(bookingStatus.seatUrl, redirectLocation ?? null)) {
-            matchingShows = `\n\n💺 Open this show's seat selection:\n${bookingStatus.seatUrl}` +
-              (available ? "" : "\nIf the seat link does not open, use the showtimes link above.");
+            matchingShows = `\n\n💺 Open this show's seat selection:\n${bookingStatus.seatUrl}\n` +
+              (available ? "Check current seat availability on BookMyShow." : "If the seat link does not open, use the showtimes link above.");
           }
         }
         if (platform === "District" && /^MV\d+$/i.test(String(districtId ?? "")) && showDate) {

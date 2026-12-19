@@ -35,21 +35,29 @@ export function bmsSessionMatches(
     matchesTimeWindow(time, window);
 }
 
+export function bmsShowtimesDate(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== "https://in.bookmyshow.com") return null;
+    return url.pathname.match(/^\/movies\/[^/]+\/[^/]+\/buytickets\/ET\d+\/(\d{8})\/?$/i)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function bmsBookingLinks(
   listing: string,
   regionCode: string,
   show: { eventCode: string; venueCode: string; sessionId: string; dateCode: string },
 ) {
-  const showtimes = new URL(listing);
-  const path = showtimes.pathname.match(/^\/movies\/[^/]+\/[^/]+\/buytickets\/ET\d+\/(\d{8})$/i);
-  if (showtimes.origin !== "https://in.bookmyshow.com" || path?.[1] !== show.dateCode) return null;
+  if (bmsShowtimesDate(listing) !== show.dateCode) return null;
 
   const exactIdentity = /^[a-z0-9-]+$/i.test(regionCode) && /^ET\d+$/i.test(show.eventCode) &&
     /^[a-z0-9]{1,16}$/i.test(show.venueCode) && /^\d+$/.test(show.sessionId);
   const seatUrl = exactIdentity
     ? `https://in.bookmyshow.com/movies/${regionCode.toLowerCase()}/seat-layout/${show.eventCode.toUpperCase()}/${show.venueCode.toUpperCase()}/${show.sessionId}/${show.dateCode}`
     : null;
-  return { showtimesUrl: showtimes.href, seatUrl };
+  return { showtimesUrl: new URL(listing).href, seatUrl };
 }
 
 export function bmsSeatRedirectMatches(seatUrl: string, location: string | null) {
