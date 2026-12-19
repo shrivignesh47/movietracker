@@ -167,3 +167,4 @@ Movie page and seat finder
 - Check the final BookMyShow URL after redirects so an unpublished date that falls back to an earlier listing cannot trigger or generate a seat link.
 - Publish BookMyShow session dates and booking identifiers in production showtimes. Keep results on the confirmed date and display the filtered showtime and theatre counts with an All times control.
 - Load all BookMyShow formats for each Doomsday language and preserve the format and event code returned for each showtime.
+- Restore missing event IDs on Doomsday’s all-format BookMyShow listings by matching each theatre, date and session against the provider’s published format-specific showtimes.

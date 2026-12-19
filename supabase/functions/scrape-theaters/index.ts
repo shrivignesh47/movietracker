@@ -598,24 +598,41 @@ function extractInitialState(html: string): any | null {
   }
 }
 
-async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string) {
+const doomsdayPublicVariants = [
+  { id: "ET00508620", slug: "avengers-doomsday-tamil", language: "tamil" },
+  { id: "ET00526291", slug: "avengers-doomsday-3dtamil", language: "tamil" },
+  { id: "ET00526312", slug: "avengers-doomsday", language: "tamil" },
+  { id: "ET00439706", slug: "avengers-doomsday", language: "english" },
+  { id: "ET00526289", slug: "avengers-doomsday-3d", language: "english" },
+  { id: "ET00526287", slug: "avengers-doomsday-ms-infinity-vision-2d", language: "english" },
+  { id: "ET00526306", slug: "avengers-doomsday", language: "english" },
+] as const;
+
+async function bmsFetchPage(regionSlug: string, movieSlug: string, et: string, dateCode: string, scopedLanguage?: string) {
   const url = new URL(`https://in.bookmyshow.com/movies/${regionSlug}/${movieSlug}/buytickets/${et}/${dateCode}`);
   const variantLanguage = { ET00526306: "english", ET00526312: "tamil" }[et as "ET00526306" | "ET00526312"];
-  if (movieSlug === "avengers-doomsday" && variantLanguage) {
-    url.searchParams.set("etCodes", "*");
-    url.searchParams.set("language", variantLanguage);
+  if (scopedLanguage || (movieSlug === "avengers-doomsday" && variantLanguage)) {
+    url.searchParams.set("etCodes", scopedLanguage ? et : "*");
+    url.searchParams.set("language", scopedLanguage || variantLanguage);
     url.searchParams.set("refEventCode", et);
   }
   try {
     const res = await fetch(url, {
       headers: bmsHeaders("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(scopedLanguage ? 5500 : 25000),
     });
     const body = res.status === 200 ? await res.text() : "";
     return { status: res.status, body, state: body ? extractInitialState(body) : null, url: res.url };
   } catch (err) {
     return { status: 0, body: "", state: null, error: String(err?.message ?? err) };
   }
+}
+
+function bmsPageData(state: any, dateCode: string) {
+  const queries = state?.showtimesFunctionalApi?.queries ?? {};
+  const keys = Object.keys(queries).filter((key) => key.startsWith("fetchPrimaryDynamic"));
+  const key = keys.find((item) => item.includes(dateCode) && queries[item]?.data?.data) ?? keys[0];
+  return key ? queries[key]?.data?.data ?? null : null;
 }
 
 /** Find the movie's slug + poster + meta by ET code in the city's listing. */
@@ -902,10 +919,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
     };
   }
 
-  const queries = page.state?.showtimesFunctionalApi?.queries ?? {};
-  const dynamicKeys = Object.keys(queries).filter((k) => k.startsWith("fetchPrimaryDynamic"));
-  const dynKey = dynamicKeys.find((k) => k.includes(requestedCode) && queries[k]?.data?.data) ?? dynamicKeys[0];
-  let data = dynKey ? queries[dynKey]?.data?.data ?? null : null;
+  let data = bmsPageData(page.state, requestedCode);
 
   let parsed = data ? bmsTheatersOf(data, language) : { theaters: [], showCodes: [], suggestions: [], languages: [] };
   let chips = data ? bmsChipsOf(data) : { enabled: [], all: [] };
@@ -921,10 +935,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
         usedCode = target; // the page already fell back to the target date
       } else {
         const retry = await bmsFetchPage(region.slug, movieSlug, et, target);
-        const rq = retry.state?.showtimesFunctionalApi?.queries ?? {};
-        const retryKeys = Object.keys(rq).filter((k) => k.startsWith("fetchPrimaryDynamic"));
-        const rk = retryKeys.find((k) => k.includes(target) && rq[k]?.data?.data) ?? retryKeys[0];
-        const rdata = rk ? rq[rk]?.data?.data ?? null : null;
+        const rdata = bmsPageData(retry.state, target);
         if (rdata && bmsShowtimesDate(retry.url ?? "") === target) {
           const rp = bmsTheatersOf(rdata, language);
           if (rp.theaters.length) {
@@ -980,6 +991,42 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
       sessions: theater.sessions.filter((session: { date?: string }) => session.date === codeToIso(usedCode)),
     })).filter((theater) => theater.sessions.length > 0)
     : [];
+  const wantedLanguage = servedUrl?.searchParams.get("language")?.toLowerCase();
+  const needsEvent = theaters.flatMap((theater) => theater.sessions)
+    .filter((session) => !session.eventCode && session.date && session.venueCode);
+  if (allFormats && movieSlug === "avengers-doomsday" && wantedLanguage && needsEvent.length) {
+    const identity = (session: { venueCode: string; sid: string; date: string }) =>
+      JSON.stringify([session.venueCode.toUpperCase(), session.sid, session.date]);
+    const wanted = new Set(needsEvent.map(identity));
+    const variantMatches = await Promise.all(doomsdayPublicVariants
+      .filter((variant) => variant.language === wantedLanguage)
+      .map(async (variant) => {
+        const scoped = await bmsFetchPage(region.slug, variant.slug, variant.id, usedCode, variant.language);
+        if (bmsShowtimesDate(scoped.url ?? "") !== usedCode) return null;
+        const url = new URL(scoped.url!);
+        if (url.searchParams.get("etCodes")?.toUpperCase() !== variant.id ||
+            url.searchParams.get("language")?.toLowerCase() !== variant.language ||
+            url.pathname.split("/").filter(Boolean).at(-2)?.toUpperCase() !== variant.id) return null;
+        const listing = bmsPageData(scoped.state, usedCode);
+        if (!listing) return null;
+        return { eventCode: variant.id, sessions: bmsTheatersOf(listing, variant.language).theaters.flatMap((venue) => venue.sessions) };
+      }));
+    const eventsBySession = new Map<string, Set<string>>();
+    for (const match of variantMatches) {
+      if (!match) continue;
+      for (const session of match.sessions) {
+        if (!session.venueCode || !session.date || (session.eventCode && session.eventCode !== match.eventCode)) continue;
+        const key = identity(session);
+        if (!wanted.has(key)) continue;
+        if (!eventsBySession.has(key)) eventsBySession.set(key, new Set());
+        eventsBySession.get(key)!.add(match.eventCode);
+      }
+    }
+    for (const session of needsEvent) {
+      const events = eventsBySession.get(identity(session));
+      if (events?.size === 1) session.eventCode = events.values().next().value;
+    }
+  }
   const languages = [...new Set([...parsed.languages, movie.language].filter(Boolean))] as string[];
 
   // Pickable dates: only chips BMS actually serves shows for.
