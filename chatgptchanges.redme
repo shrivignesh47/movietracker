@@ -169,3 +169,4 @@ Movie page and seat finder
 - Load all BookMyShow formats for each Doomsday language and preserve the format and event code returned for each showtime.
 - Restore missing event IDs on Doomsday’s all-format BookMyShow listings by matching each theatre, date and session against the provider’s published format-specific showtimes.
 - Preserve explicit physical columns, aisles and row walkways in seating layouts, previews and seat recommendations. Keep row labels visible during horizontal scrolling.
+- Give the seat details popup a ticket-style header, clear availability and a short desktop slide. Show the dark panel immediately on touch devices and respect reduced-motion preferences.

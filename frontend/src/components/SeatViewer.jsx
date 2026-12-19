@@ -12,8 +12,8 @@ const districtRefreshInterval = 30_000;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.4;
 const ZOOM_STEP = 0.1;
-const POPUP_HEIGHT = 152;
-const POPUP_HALF = 144;
+const POPUP_HEIGHT = 124;
+const POPUP_WIDTH = 256;
 const seatLegend = [
   { id: 'best', label: 'Best seats', style: 'border-orange-400 bg-orange-950/40 text-orange-200' },
   { id: 'available', label: 'Available', style: 'border-green-400 bg-green-500/20 text-green-200' },
@@ -205,11 +205,12 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
       const maxTop = scroller.scrollTop + scroller.clientHeight - POPUP_HEIGHT - 8;
       top = Math.min(Math.max(top, minTop), Math.max(minTop, maxTop));
       const centre = seat.offsetLeft + seat.offsetWidth / 2;
-      const min = scroller.scrollLeft + POPUP_HALF;
-      const max = scroller.scrollLeft + scroller.clientWidth - POPUP_HALF;
-      const left = Math.max(Math.min(centre, Math.max(min, max)), min);
+      const width = Math.min(POPUP_WIDTH, Math.max(0, scroller.clientWidth - 16));
+      const min = scroller.scrollLeft + 8;
+      const max = scroller.scrollLeft + scroller.clientWidth - width - 8;
+      const left = Math.max(Math.min(centre - width / 2, max), min);
       setPopupPos((previous) => previous && previous.left === left && previous.top === top
-        ? previous : { left, top });
+        && previous.width === width && previous.flip === flip ? previous : { left, top, width, flip });
     };
     compute();
     scroller.addEventListener('scroll', compute, { passive: true });
@@ -537,7 +538,6 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
                 {screen}
               </div>
 
-              {/* Seat info card — anchored to the seat, unique compact style */}
                 {popup && popupPos && (() => {
                   const row = rows[popup.rowIndex];
                   const seat = row?.seats.find((item) => item.column === popup.column);
@@ -545,42 +545,32 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
                   const metrics = seatMetrics(rowSpan, columns, true, displayIndex(popup.rowIndex), popup.column);
                   const zoneName = zoneNameFor(seat.section);
                   const shortRow = String(row.label).split('·').pop().trim();
-                  return <div role="status"
-                    className="pointer-events-none absolute z-20"
-                    style={{ left: popupPos.left, top: popupPos.top, width: POPUP_HALF * 2, marginLeft: -POPUP_HALF }}>
-                    <div className="rounded-2xl border border-white/15 bg-[#141419] p-3 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.9)] [@media(pointer:fine)]:bg-[#101014]/90 [@media(pointer:fine)]:backdrop-blur-md">
-                      <div className="flex items-center gap-3">
-                        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#ff5a4e] bg-[#ff5a4e]/10 text-sm font-black tabular-nums text-[#ff5a4e]">
-                          {seat.label}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="flex items-center gap-1.5 truncate text-sm font-bold leading-tight text-white">
-                            <span className="truncate">{shortRow}{seat.label} ·{' '}
-                              <span className={seat.status === 'available' ? 'text-[#43c085]' : 'text-[#8c8c8c]'}>{metrics.quality}</span>
-                            </span>
-                            {seat.status === 'unavailable' && <span className="shrink-0 rounded border border-white/15 bg-white/5 px-1 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#8c8c8c]">Sold</span>}
-                            {seat.status === 'unknown' && <span className="shrink-0 rounded border border-white/15 bg-white/5 px-1 py-0.5 text-[9px] font-black uppercase tracking-wider text-[#8c8c8c]">Unverified</span>}
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-white/60">
-                            {zoneName || seat.section}
-                            {Number.isFinite(seat.price) && <span className="ml-1 font-semibold text-white/85">{seatPrice.format(seat.price)}</span>}
-                          </p>
-                        </div>
+                  const status = { available: 'Available', unavailable: 'Sold', unknown: 'Unverified' }[seat.status];
+                  return <div key={`${popup.rowIndex}:${popup.column}`} role="status"
+                    className="seat-details-popup pointer-events-none absolute z-20 overflow-hidden rounded-xl border border-white/15 bg-[#17141b] shadow-xl shadow-black/60"
+                    style={{ left: popupPos.left, top: popupPos.top, width: popupPos.width,
+                      height: POPUP_HEIGHT, '--seat-details-slide': popupPos.flip ? '-5px' : '5px' }}>
+                    <div className="flex h-16 items-center justify-between gap-2 border-l-[3px] border-rose-500 bg-gradient-to-r from-rose-500/15 to-transparent px-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-base font-bold leading-tight text-white">
+                          {shortRow && `Row ${shortRow} · `}Seat {seat.label}
+                        </p>
+                        <p className="mt-1 truncate text-xs text-white/65">
+                          {[zoneName || seat.section, Number.isFinite(seat.price) ? seatPrice.format(seat.price) : null].filter(Boolean).join(' · ')}
+                        </p>
                       </div>
-                      <div className="mt-2.5 grid grid-cols-3 gap-1 border-t border-white/10 pt-2 text-center">
-                        <div>
-                          <p className="text-sm font-bold tabular-nums text-white">≈{metrics.distance}m</p>
-                          <p className="text-[10px] text-white/45">to screen</p>
+                      {status && (
+                        <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-white/75">
+                          <span className={`h-1.5 w-1.5 rounded-full ${seat.status === 'available' ? 'bg-green-400' : 'bg-white/45'}`} />
+                          {status}
                         </div>
-                        <div className="border-x border-white/10">
-                          <p className="text-sm font-bold tabular-nums text-white">{metrics.viewAngle}°</p>
-                          <p className="text-[10px] text-white/45">view angle</p>
-                        </div>
-                        <div>
-                          <p className="text-sm font-bold tabular-nums text-white">{metrics.offAngle}°</p>
-                          <p className="text-[10px] text-white/45">off-centre</p>
-                        </div>
-                      </div>
+                      )}
+                    </div>
+                    <div className="border-t border-dashed border-white/15 px-3 py-2">
+                      <p className="text-xs font-semibold text-rose-300">{metrics.quality}</p>
+                      <p className="mt-1 truncate text-[11px] tabular-nums text-white/65">
+                        ≈{metrics.distance} m away · {metrics.viewAngle}° view · {metrics.offAngle}° off-centre
+                      </p>
                     </div>
                   </div>;
                 })()}

@@ -92,6 +92,17 @@
 }
 
 /* Indeterminate "checking more shows" sweep (reference-style progress line) */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .seat-details-popup {
+    animation: seat-details-enter 140ms cubic-bezier(0.2, 0.75, 0.3, 1) both;
+  }
+}
+
+@keyframes seat-details-enter {
+  from { transform: translateY(var(--seat-details-slide)); }
+  to { transform: translateY(0); }
+}
+
 @keyframes progress-sweep {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(330%); }
