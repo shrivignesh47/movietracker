@@ -13,8 +13,8 @@ const DEFAULT_BMS_SEAT_KEY = "kYp3s6v9y$B&E)H+MbQeThWmZq4t7w!z";
 // Same mapping the seatfinder library uses: 0 = not in layout (skipped).
 const SEAT_STATUS: Record<number, string> = { 1: "available", 4: "available", 2: "unavailable" };
 
-type ParsedSeat = { n: string; status: string; areaId: string; areaCode: string; areaName: string };
-type ParsedRow = { order: number; label: string; areaCode: string; seats: ParsedSeat[] };
+type ParsedSeat = { n: string; status: string; areaId: string; areaCode: string; areaName: string; gridIndex: number };
+type ParsedRow = { order: number; label: string; areaCode: string; seats: ParsedSeat[]; tokenCount: number; gapBefore: number };
 
 /** base64 -> AES-256-CBC (32-byte key, 16 zero-byte IV, PKCS7) -> utf-8. */
 async function decodeStrData(strData: string, keyText: string): Promise<string> {
@@ -48,17 +48,22 @@ function buildRows(layout: string, prices: Map<string, number> | null) {
 
   const rows: ParsedRow[] = [];
   let index = 0;
+  let pendingWalkway = 0;
   for (const raw of rowSection.split("|")) {
     if (!raw) continue;
     const fields = raw.split(":");
     if (fields.length < 2 || !fields[1]) continue;
+    const tokens = fields.slice(2);
     const seats: ParsedSeat[] = [];
-    for (const rawSeat of fields.slice(2)) {
-      const parts = rawSeat.split("+");
+    for (let cell = 0; cell < tokens.length; cell++) {
+      const parts = tokens[cell].split("+");
       const token = parts[0];
       if (token.length < 2 || !/[0-9]/.test(token[1])) continue;
       const statusCode = Number(token[1]);
-      if (!Number.isInteger(statusCode) || statusCode === 0) continue; // 0 = not in the rendered layout
+      // 0 = empty grid cell. The cell is skipped but still consumes its
+      // column, so BookMyShow's walkway cells keep the physical gap between
+      // the seat blocks (e.g. seats 1-19 | aisle | 20-28).
+      if (!Number.isInteger(statusCode) || statusCode === 0) continue;
       const areaId = token[0];
       const area = areas.get(areaId);
       let number = parts[1] && parts[1] !== "0" && parts[1] !== "00" ? parts[1] : token.slice(2);
@@ -69,11 +74,26 @@ function buildRows(layout: string, prices: Map<string, number> | null) {
         areaId,
         areaCode: area?.code ?? areaId,
         areaName: area?.name ?? "",
+        gridIndex: cell,
       });
     }
-    if (!seats.length || seats.length > 150) continue;
+    if (!seats.length) {
+      // BookMyShow marks a walkway row between seat blocks with "-" (every
+      // cell empty). Keep it as a gap above the next real row.
+      if (fields[1].trim() === "-") pendingWalkway += 1;
+      continue;
+    }
+    if (seats.length > 150) continue;
     const order = Number.parseInt(fields[0], 10);
-    rows.push({ order: Number.isFinite(order) ? order : index, label: fields[1], areaCode: seats[0].areaCode, seats });
+    rows.push({
+      order: Number.isFinite(order) ? order : index,
+      label: fields[1],
+      areaCode: seats[0].areaCode,
+      seats,
+      tokenCount: tokens.length,
+      gapBefore: pendingWalkway,
+    });
+    pendingWalkway = 0;
     index += 1;
   }
   if (!rows.length || rows.length > 100) return { rows: [] as any[] };
@@ -94,17 +114,26 @@ function buildRows(layout: string, prices: Map<string, number> | null) {
     const merged: ParsedRow[] = [];
     for (const row of sorted) {
       const last = merged[merged.length - 1];
-      if (last && last.label === row.label) last.seats.push(...row.seats);
-      else merged.push({ ...row, seats: [...row.seats] });
+      if (last && last.label === row.label) {
+        // A row split across two entries continues the same physical grid:
+        // shift the second segment past every cell the first one occupied.
+        const offset = last.tokenCount;
+        last.seats.push(...row.seats.map((seat) => ({ ...seat, gridIndex: seat.gridIndex + offset })));
+        last.tokenCount += row.tokenCount;
+        last.gapBefore = Math.max(last.gapBefore, row.gapBefore);
+      } else merged.push({ ...row, seats: [...row.seats] });
     }
     for (const row of merged) {
-      row.seats.sort((a, b) => (Number.parseInt(a.n, 10) || 0) - (Number.parseInt(b.n, 10) || 0));
+      row.seats.sort((a, b) => a.gridIndex - b.gridIndex);
       out.push({
         label: row.label.slice(0, 20),
-        gap_before: false,
-        seats: row.seats.slice(0, 150).map((seat, position) => ({
+        // 0/absent = no walkway above this row; 1+ = that many empty row bands.
+        gap_before: row.gapBefore,
+        seats: row.seats.slice(0, 150).map((seat) => ({
           label: (seat.n || "?").slice(0, 20),
-          column: position + 1,
+          // The raw grid index — empty cells (aisles) keep their columns so
+          // the viewer draws the same walkways BookMyShow's canvas draws.
+          column: seat.gridIndex + 1,
           status: seat.status,
           block: seat.areaId.slice(0, 30),
           section: seat.areaName ? seat.areaName.slice(0, 40) : null,
