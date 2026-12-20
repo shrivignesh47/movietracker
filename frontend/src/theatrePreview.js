@@ -1,10 +1,11 @@
-import { physicalRowPositions } from './seatMapGeometry.js';
+import { seatMapColumnCount, seatMapScreenSpan, seatRowDepths } from './seatMapGeometry.js';
 
 export const THEATRE_SCREEN_Z = -4;
+const COLUMN_PITCH = 0.68;
 
-export function theatreWidth(seats) {
-  const edge = seats.reduce((width, { x }) => Math.max(width, Math.abs(x)), 3) + 1.15;
-  return { edge, screenWidth: Math.max(5, edge * 1.65) };
+export function theatreWidth(columns) {
+  const seatingWidth = columns * COLUMN_PITCH;
+  return { edge: Math.max(3, seatingWidth / 2) + 1.15, screenWidth: seatingWidth * seatMapScreenSpan };
 }
 
 export function theatreSightline(seat, screenWidth) {
@@ -20,19 +21,16 @@ export function theatreSightline(seat, screenWidth) {
 }
 
 export function theatreSeats(rows, screenSide) {
-  const positions = physicalRowPositions(rows);
-  const depth = positions.at(-1) ?? 0;
-  const columns = rows.reduce((max, row) => row.seats.reduce(
-    (rowMax, seat) => Math.max(rowMax, seat.column), max,
-  ), 0);
+  const depths = seatRowDepths(rows, screenSide);
+  const columns = seatMapColumnCount(rows);
   return rows.flatMap((row, rowIndex) => {
-    const distance = screenSide === 'bottom' ? depth - positions[rowIndex] : positions[rowIndex];
+    const distance = depths[rowIndex];
     return row.seats.map((seat) => ({
       ...seat,
       id: `${rowIndex}:${seat.column}`,
       row: row.label,
       rowIndex,
-      x: (seat.column - (columns + 1) / 2) * 0.68,
+      x: (seat.column - (columns + 1) / 2) * COLUMN_PITCH,
       y: distance * 0.19,
       z: distance * 1.05,
     }));
@@ -65,7 +63,7 @@ export function theatreTrailer(trailer) {
     if (/^[\w-]{11}$/.test(youtubeId || '')) {
       return {
         type: 'youtube',
-        src: `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&playsinline=1`,
+        src: `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&playsinline=1&controls=0&disablekb=1&fs=0&rel=0`,
         thumbnail: `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
         externalUrl: `https://www.youtube.com/watch?v=${youtubeId}`,
       };

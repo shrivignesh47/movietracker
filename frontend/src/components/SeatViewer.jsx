@@ -1,9 +1,10 @@
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
+import { seatMapColumnCount, seatMapRows, seatMapScreenSpan, seatRowDepths } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, mappedSeatCounts, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import SeatPreview from './SeatPreview';
 import { TheatreNavigation } from '../theatreNavigation';
@@ -47,7 +48,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const suppressClick = useRef(false);
   const [partySize, setPartySize] = useState(initialPartySize);
   const [rowIndex, setRowIndex] = useState(-1);
-  const [selected, setSelected] = useState(initialSeat);
+  const [selected, setSelected] = useState(initialSeat?.selectedForMap === false ? null : initialSeat);
+  const [inspected, setInspected] = useState(initialSeat);
   const theatreNavigation = useContext(TheatreNavigation);
   const showTheatre = theatreNavigation?.active;
   const modeButton = useRef(null);
@@ -69,9 +71,9 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const bmsBookingUrl = bookMyShowSeatUrl(show);
   const bookingUrl = bmsBookingUrl || show.url;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     return () => { if (dialog.open) dialog.close(); };
   }, []);
 
@@ -111,8 +113,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   }, [show, requestKey, revision, initialPartySize, preferences?.centreOnly, preferences?.skipFront]);
 
   const rows = useMemo(() => seatMapRows(layout?.rows), [layout?.rows]);
-  const physicalRows = physicalRowPositions(rows);
-  const rowSpan = (physicalRows.at(-1) ?? 0) + 1;
+  const depths = seatRowDepths(rows, layout?.screen_side);
+  const rowSpan = Math.max(depths[0] ?? 0, depths.at(-1) ?? 0) + 1;
   const summary = rows.length === 0 ? layout?.summary : null;
   const dataScreenAtBottom = layout?.screen_side === 'bottom';
   const recommended = rows.length ? recommendSeats(rows, partySize, { ...preferences, screenSide: layout.screen_side }) : null;
@@ -121,7 +123,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const layoutOnly = allSeats.length > 0 && allSeats.every((seat) => seat.status === 'unknown');
   const mapped = mappedSeatCounts(allSeats);
   const priceBands = ticketPriceBands(show, layout);
-  const columns = allSeats.length ? Math.max(...allSeats.map((seat) => seat.column)) : 0;
+  const columns = seatMapColumnCount(rows);
 
   // Zoom drives the seat cell size; the row-label column tracks the widest label
   // so codes like "EL · A" never wrap onto two lines.
@@ -132,7 +134,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   // The screen line is always drawn at the bottom, so rows render in display
   // order — front row last, sitting right above the line. `displayIndex` maps a
   // data row index onto its drawn position (seat popup sightlines use it).
-  const displayIndex = (index) => (dataScreenAtBottom ? physicalRows[index] : rowSpan - 1 - physicalRows[index]);
+  const displayIndex = (index) => rowSpan - 1 - depths[index];
   const visibleIdx = rowIndex === -1 ? rows.map((_, index) => index) : [rowIndex];
   const renderOrder = dataScreenAtBottom ? visibleIdx : [...visibleIdx].reverse();
   const screen = (
@@ -140,7 +142,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
       style={{ gridTemplateColumns: labelPx + 'px repeat(' + Math.max(1, columns) + ', ' + seatPx + 'px)' }}>
       <span aria-hidden="true" />
       <div className="flex flex-col items-center py-2" style={{ gridColumn: '2 / -1' }}>
-        <div aria-hidden="true" className="h-5 w-4/5 rounded-[50%] border-b-4 border-accent-400 bg-gradient-to-t from-accent-500/25 to-transparent" />
+        <div aria-hidden="true" style={{ width: `${seatMapScreenSpan * 100}%` }}
+          className="h-5 rounded-[50%] border-b-4 border-accent-400 bg-gradient-to-t from-accent-500/25 to-transparent" />
         <span className="mt-2 text-[10px] font-bold uppercase tracking-[0.25em] text-accent-200">Screen this way</span>
       </div>
     </div>
@@ -194,36 +197,45 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     }
   }, [zoom]);
 
-  // Keep the info card glued to its seat: content coordinates, so panning and
-  // zooming move it along; flips below the seat when the space above is not
-  // visible (measured against the scroll viewport, not just content offset).
+  // Use viewport coordinates so the dialog can draw the tooltip outside the scrolling grid.
   useLayoutEffect(() => {
-    if (!popup) { setPopupPos(null); return; }
+    if (!popup || showTheatre) { setPopupPos(null); return; }
     const scroller = scrollerRef.current;
+    const dialog = dialogRef.current;
     const seat = scroller?.querySelector(`[data-seat-key="${popup.rowIndex}:${popup.column}"]`);
-    if (!scroller || !seat) { setPopupPos(null); return; }
+    if (!dialog || !scroller || !seat) { setPopupPos(null); return; }
     const compute = () => {
-      const seatTop = seat.offsetTop;
-      const seatH = seat.offsetHeight;
-      const visibleTop = seatTop - scroller.scrollTop;
-      const flip = visibleTop < POPUP_HEIGHT + 16;
-      let top = flip ? seatTop + seatH + 8 : seatTop - 8 - POPUP_HEIGHT;
-      // Never let the card leave the visible part of the scroller.
-      const minTop = scroller.scrollTop + 8;
-      const maxTop = scroller.scrollTop + scroller.clientHeight - POPUP_HEIGHT - 8;
+      const anchor = seat.getBoundingClientRect();
+      const grid = scroller.getBoundingClientRect();
+      const bounds = dialog.getBoundingClientRect();
+      if (anchor.right < grid.left || anchor.left > grid.right
+        || anchor.bottom < Math.max(grid.top, bounds.top) || anchor.top > Math.min(grid.bottom, bounds.bottom)) {
+        setPopupPos(null);
+        return;
+      }
+      const minTop = bounds.top + 8;
+      const maxTop = bounds.bottom - POPUP_HEIGHT - 8;
+      const flip = anchor.top - POPUP_HEIGHT - 8 < minTop;
+      let top = flip ? anchor.bottom + 8 : anchor.top - POPUP_HEIGHT - 8;
       top = Math.min(Math.max(top, minTop), Math.max(minTop, maxTop));
-      const centre = seat.offsetLeft + seat.offsetWidth / 2;
-      const width = Math.min(POPUP_WIDTH, Math.max(0, scroller.clientWidth - 16));
-      const min = scroller.scrollLeft + 8;
-      const max = scroller.scrollLeft + scroller.clientWidth - width - 8;
+      const centre = anchor.left + anchor.width / 2;
+      const width = Math.min(POPUP_WIDTH, bounds.width - 16);
+      const min = bounds.left + 8;
+      const max = bounds.right - width - 8;
       const left = Math.max(Math.min(centre - width / 2, max), min);
       setPopupPos((previous) => previous && previous.left === left && previous.top === top
         && previous.width === width && previous.flip === flip ? previous : { left, top, width, flip });
     };
     compute();
     scroller.addEventListener('scroll', compute, { passive: true });
-    return () => scroller.removeEventListener('scroll', compute);
-  }, [popup, zoom, rowIndex, rows.length, layout]);
+    dialog.addEventListener('scroll', compute, { passive: true });
+    window.addEventListener('resize', compute);
+    return () => {
+      scroller.removeEventListener('scroll', compute);
+      dialog.removeEventListener('scroll', compute);
+      window.removeEventListener('resize', compute);
+    };
+  }, [popup, zoom, rowIndex, rows.length, layout, showTheatre]);
 
   // Mouse drag stays manual. One-finger scrolling uses the browser's native pan.
   const onPointerDown = (event) => {
@@ -338,16 +350,18 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
 
   const toggleSeat = (rowIndex_, column, row, seat) => {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    if (seat.status !== 'available' && !layoutOnly) {
-      // Sold/unverified seats can't be chosen — still show their details card.
-      setPopup({ rowIndex: rowIndex_, column });
-      setHint(false);
+    const selectedForMap = seat.status === 'available' || layoutOnly;
+    const chosen = selected?.rowIndex === rowIndex_ && selected.column === column;
+    const next = { rowIndex: rowIndex_, column, row: row.label, seat: seat.label,
+      section: seat.section, price: seat.price, selectedForMap };
+    if (selectedForMap && chosen) {
+      setSelected(null);
+      setInspected(null);
+      setPopup(null);
       return;
     }
-    const chosen = selected?.rowIndex === rowIndex_ && selected.column === column;
-    if (chosen) { setSelected(null); setPopup(null); return; }
-    const next = { rowIndex: rowIndex_, column, row: row.label, seat: seat.label, section: seat.section, price: seat.price };
-    setSelected(next);
+    if (selectedForMap) setSelected(next);
+    setInspected(next);
     setPopup(next);
     setHint(false);
   };
@@ -357,8 +371,13 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     requestAnimationFrame(() => modeButton.current?.focus());
   }
 
+  useLayoutEffect(() => {
+    if (showTheatre) backButton.current?.focus({ preventScroll: true });
+  }, [showTheatre]);
+
   function refreshSeats() {
     setSelected(null);
+    setInspected(null);
     setPopup(null);
     setRowIndex(-1);
     setZoom(1);
@@ -366,7 +385,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     setRevision((value) => value + 1);
   }
 
-  return (
+  return createPortal(
     <dialog ref={dialogRef} onCancel={(event) => {
       if (showTheatre) {
         event.preventDefault();
@@ -375,35 +394,44 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     }}
       aria-labelledby="seat-viewer-heading"
       className={showTheatre
-        ? 'theatre-view-page fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none overflow-auto bg-[#08080a] px-3 py-3 text-white sm:px-6 sm:py-4'
-        : 'm-auto max-h-[90dvh] w-[min(94vw,50rem)] overflow-auto rounded-2xl border border-white/15 bg-[#15151c] p-4 text-white backdrop:bg-black/75 sm:p-5'}>
-      <motion.div initial={{ y: 10 }} animate={{ y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
-        <header className="flex items-start justify-between gap-3">
+        ? 'theatre-view-page'
+        : 'fixed inset-0 m-auto max-h-[90dvh] w-[min(94vw,50rem)] max-w-none overflow-auto rounded-2xl border border-white/15 bg-[#15151c] p-4 text-white backdrop:bg-black/75 sm:p-5'}>
+      <motion.div className={showTheatre ? 'theatre-dialog-content' : undefined}
+        initial={{ y: 10 }} animate={{ y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
+        <header className={showTheatre ? 'theatre-dialog-header' : 'flex items-start justify-between gap-3'}>
           <div className="min-w-0">
-            <h2 id="seat-viewer-heading" className="truncate text-lg font-bold leading-tight sm:text-xl">{show.theatre}</h2>
+            <h2 id="seat-viewer-heading" className="truncate text-lg font-bold leading-tight sm:text-xl">
+              {showTheatre && movie?.title ? movie.title : show.theatre}
+            </h2>
             <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
-              {[show.date, show.time, show.platformLabel].filter(Boolean).map((item) => (
+              {[showTheatre && movie?.title && show.theatre, show.date, show.time, show.platformLabel].filter(Boolean).map((item) => (
                 <span key={item} className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-white/60">{item}</span>
               ))}
             </div>
           </div>
-          <button type="button" autoFocus onClick={showTheatre ? backToMap : onClose}
-            aria-label={showTheatre ? 'Close 3D preview' : 'Close seat map'} className="shrink-0 rounded-lg border border-white/15 p-2"><X size={18} /></button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {showTheatre && <button ref={backButton} type="button" className="theatre-dialog-button" onClick={backToMap}>
+              <ArrowLeft size={16} aria-hidden="true" /> Back to 2D map
+            </button>}
+            <button type="button" autoFocus onClick={showTheatre ? backToMap : onClose}
+              aria-label={showTheatre ? 'Close 3D preview' : 'Close seat map'}
+              className={showTheatre ? 'theatre-dialog-button' : 'shrink-0 rounded-lg border border-white/15 p-2'}><X size={18} /></button>
+          </div>
         </header>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <button ref={backButton} type="button" onClick={showTheatre ? backToMap : onClose}
-            className="btn-outline px-3 py-2 text-sm">
-            <ArrowLeft size={15} aria-hidden="true" /> {showTheatre ? 'Back to 2D map' : 'Back to showtimes'}
+        {!showTheatre && <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <button type="button" onClick={onClose} className="btn-outline px-3 py-2 text-sm">
+            <ArrowLeft size={15} aria-hidden="true" /> Back to showtimes
           </button>
-          {!showTheatre && theatreNavigation && <button ref={modeButton} type="button"
-            onClick={() => { setPopup(null); theatreNavigation.open(show, movie, selected); backButton.current?.focus(); }}
+          {theatreNavigation && <button ref={modeButton} type="button"
+            onClick={() => { setPopup(null); theatreNavigation.open(show, movie, inspected || selected); }}
             className="btn-primary px-3 py-2 text-sm">
             <Box size={16} aria-hidden="true" /> Explore theatre in 3D
           </button>}
-        </div>
+        </div>}
         {showTheatre && rows.length > 0 && <Suspense fallback={<p role="status" className="mt-5 text-sm text-white/70">Loading 3D theatre…</p>}>
-          <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={selected}
+          <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={inspected || selected}
+            recommended={recommended ?? recommendSeats(rows, 1, { ...preferences, screenSide: layout.screen_side })}
             sectionName={zoneNameFor} onBack={backToMap} />
         </Suspense>}
         {showTheatre && rows.length === 0 && <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-4">
@@ -565,12 +593,11 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       const chosen = selected?.rowIndex === actual && selected.column === seat.column;
                       const details = [`Row ${row.label}, seat ${seat.label}`, seat.section,
                         Number.isFinite(seat.price) ? seatPrice.format(seat.price) : null, seat.status].filter(Boolean).join(', ');
-                      const poor = seat.status !== 'available';
                       const seatType = chosen ? 'selected' : suggested ? 'best'
                         : seat.status === 'unavailable' ? 'occupied' : seat.status;
                       const color = seatLegend.find(({ id }) => id === seatType)?.style
                         || 'border-[#2b2b2b] bg-[#181818] text-[#8c8c8c]';
-                      return <button key={seat.column} type="button" aria-disabled={poor || undefined}
+                      return <button key={seat.column} type="button"
                         aria-label={details} aria-pressed={chosen}
                         data-seat-key={actual + ':' + seat.column}
                         style={{ gridColumn: seat.column + 1, height: seatPx, fontSize: zoom < 0.85 ? 9 : 10 }}
@@ -585,11 +612,12 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                         onPointerLeave={(event) => {
                           if (event.pointerType !== 'mouse') return;
                           // Hand the card back to the selected seat, or clear it.
-                          setPopup(selected && selected.rowIndex === actual && selected.column === seat.column ? selected : null);
+                          setPopup(inspected || selected);
                         }}
                         className={'overflow-hidden rounded-lg border-[1.5px] font-semibold ' + color +
-                          (poor ? ' cursor-not-allowed' : '') + (highlight && highlight !== seatType ? ' opacity-30' : '')}>
-                        {seatType === 'occupied' ? '×' : seat.label}
+                          (seatType === 'occupied' ? ' line-through decoration-white/40' : '') +
+                          (highlight && highlight !== seatType ? ' opacity-30' : '')}>
+                        {seat.label}
                       </button>;
                     })}
                   </div>
@@ -598,7 +626,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                 {screen}
               </div>
 
-                {popup && popupPos && (() => {
+                {!showTheatre && popup && popupPos && dialogRef.current && createPortal((() => {
                   const row = rows[popup.rowIndex];
                   const seat = row?.seats.find((item) => item.column === popup.column);
                   if (!row || !seat) return null;
@@ -607,7 +635,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                   const shortRow = String(row.label).split('·').pop().trim();
                   const status = { available: 'Available', unavailable: 'Sold', unknown: 'Unverified' }[seat.status];
                   return <div key={`${popup.rowIndex}:${popup.column}`} role="status"
-                    className="seat-details-popup pointer-events-none absolute z-20 overflow-hidden rounded-xl border border-white/15 bg-[#17141b] shadow-xl shadow-black/60"
+                    className="seat-details-popup pointer-events-none fixed z-20 overflow-hidden rounded-xl border border-white/15 bg-[#17141b] shadow-xl shadow-black/60"
                     style={{ left: popupPos.left, top: popupPos.top, width: popupPos.width,
                       height: POPUP_HEIGHT, '--seat-details-slide': popupPos.flip ? '-5px' : '5px' }}>
                     <div className="flex h-16 items-center justify-between gap-2 border-l-[3px] border-rose-500 bg-gradient-to-r from-rose-500/15 to-transparent px-3">
@@ -633,7 +661,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       </p>
                     </div>
                   </div>;
-                })()}
+                })(), dialogRef.current)}
             </div>
           </div>
 
@@ -670,6 +698,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           Open {show.platformLabel} <ExternalLink size={15} />
         </a>}
       </div>}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

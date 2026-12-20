@@ -1,32 +1,106 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { THEATRE_SCREEN_Z as screenZ, theatreWidth } from './theatrePreview.js';
+import { THEATRE_SCREEN_Z as screenZ } from './theatrePreview.js';
 
-const chairColors = { available: '#286959', unavailable: '#4a2737', unknown: '#393448' };
+const chairColors = { available: '#293a61', unavailable: '#222940', unknown: '#333247' };
+const labelColors = { available: '#a3f0ca', unavailable: '#f5aabc', unknown: '#d2c6e4' };
+
+function coveGlow() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  const light = context.createLinearGradient(0, 0, 0, 64);
+  light.addColorStop(0, 'rgba(69,126,210,0)');
+  light.addColorStop(0.5, 'rgba(93,158,244,0.35)');
+  light.addColorStop(1, 'rgba(69,126,210,0)');
+  context.fillStyle = light;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 function disposeHall(hall) {
   const resources = new Set();
   hall.traverse((object) => {
     if (object.isInstancedMesh) object.dispose();
     if (object.geometry) resources.add(object.geometry);
-    if (object.material) resources.add(object.material);
+    if (object.material) {
+      resources.add(object.material);
+      if (object.material.map) resources.add(object.material.map);
+    }
   });
   resources.forEach((resource) => resource.dispose());
   hall.removeFromParent();
 }
 
-function buildHall(seats) {
+function buildSeatLabels(seats) {
+  const cellWidth = 64;
+  const cellHeight = 32;
+  const cellsPerRow = 16;
+  const textKey = ({ label, status }) => `${status}:${label}`;
+  const labels = new Map();
+  for (const seat of seats) {
+    const key = textKey(seat);
+    if (!labels.has(key)) labels.set(key, { index: labels.size, text: seat.label, status: seat.status });
+  }
+  const atlas = document.createElement('canvas');
+  atlas.width = cellsPerRow * cellWidth;
+  atlas.height = Math.max(1, Math.ceil(labels.size / cellsPerRow)) * cellHeight;
+  const context = atlas.getContext('2d');
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = 'bold 22px sans-serif';
+  for (const { index, text, status } of labels.values()) {
+    const left = index % cellsPerRow * cellWidth;
+    const top = Math.floor(index / cellsPerRow) * cellHeight;
+    context.fillStyle = '#101827';
+    context.fillRect(left + 3, top + 3, cellWidth - 6, cellHeight - 6);
+    context.fillStyle = labelColors[status] || labelColors.unknown;
+    context.fillText(String(text), left + cellWidth / 2, top + cellHeight / 2, cellWidth - 10);
+  }
+  const texture = new THREE.CanvasTexture(atlas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  seats.forEach((seat, index) => {
+    const cell = labels.get(textKey(seat)).index;
+    const left = (cell % cellsPerRow * cellWidth + 0.5) / atlas.width;
+    const top = 1 - (Math.floor(cell / cellsPerRow) * cellHeight + 0.5) / atlas.height;
+    const right = left + (cellWidth - 1) / atlas.width;
+    const bottom = top - (cellHeight - 1) / atlas.height;
+    const { x, y, z } = seat;
+    positions.push(
+      x - 0.17, y + 0.74, z + 0.305, x + 0.17, y + 0.74, z + 0.305,
+      x + 0.17, y + 0.91, z + 0.285, x - 0.17, y + 0.91, z + 0.285,
+    );
+    uvs.push(left, bottom, right, bottom, right, top, left, top);
+    const offset = index * 4;
+    indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3);
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
+}
+
+function buildHall(seats, { edge, screenWidth }) {
   const hall = new THREE.Group();
-  const { edge, screenWidth } = theatreWidth(seats);
   const back = Math.max(0, ...seats.map(({ z }) => z));
   const rise = Math.max(0, ...seats.map(({ y }) => y));
   const screenHeight = screenWidth * 9 / 16;
   const screenY = screenHeight / 2 + 0.85;
   const box = new THREE.BoxGeometry();
-  const carpet = new THREE.MeshStandardMaterial({ color: '#121116', roughness: 0.97 });
-  const panels = new THREE.MeshStandardMaterial({ color: '#09090c', roughness: 0.88 });
-  const trim = new THREE.MeshBasicMaterial({ color: '#883347' });
-  const darkTrim = new THREE.MeshBasicMaterial({ color: '#251922' });
+  const carpet = new THREE.MeshStandardMaterial({ color: '#10121a', roughness: 0.97 });
+  const panels = new THREE.MeshStandardMaterial({ color: '#101722', roughness: 0.88 });
+  const wallFabric = new THREE.MeshStandardMaterial({ color: '#243144', roughness: 0.99 });
+  const metal = new THREE.MeshStandardMaterial({ color: '#2b394a', roughness: 0.65, metalness: 0.24 });
+  const trim = new THREE.MeshBasicMaterial({ color: '#be8860' });
+  const cove = new THREE.MeshBasicMaterial({ color: '#739adb' });
+  const glow = new THREE.MeshBasicMaterial({ map: coveGlow(), depthWrite: false, transparent: true, side: THREE.DoubleSide });
   const sample = new THREE.Object3D();
   const color = new THREE.Color();
   const addBox = (width, height, length, x, y, z, material) => {
@@ -37,15 +111,32 @@ function buildHall(seats) {
   };
   const length = back - screenZ + 2;
   const mid = (back + screenZ + 2) / 2;
+  const ceiling = Math.max(screenHeight + 2, rise + Math.max(3.4, edge * 0.59) + 1.75);
   addBox(edge * 2 + 1, 0.22, length, 0, -0.16, mid, carpet);
   addBox(screenWidth + 0.5, 0.23, 1.1, 0, 0.04, screenZ + 0.42, panels);
+  addBox(edge * 2, 0.25, length, 0, ceiling, mid, panels);
+  for (let i = -2; i <= 2; i++) {
+    const x = i * edge * 0.36;
+    addBox(0.42, 0.25, length, x, ceiling - 0.18, mid, metal);
+    if (i !== 0) addBox(0.035, 0.018, length * 0.72, x, ceiling - 0.32, mid, cove);
+  }
+  const haloPlane = new THREE.PlaneGeometry(length - 0.25, 1.85);
   for (const x of [-edge, edge]) {
-    addBox(0.25, screenHeight + 2, length, x, screenHeight / 2 + 0.6, mid, panels);
-    addBox(0.045, 0.045, length, x * 0.984, 0.38, mid, trim);
-    addBox(0.045, 0.04, length, x * 0.984, screenHeight * 0.72 + 0.9, mid, darkTrim);
-    for (let z = screenZ + 1; z < back + 1; z += 2.5) {
-      addBox(0.05, 0.85, 0.075, x * 0.982, 1.45, z, trim);
+    const side = Math.sign(x);
+    addBox(0.25, ceiling, length, x, ceiling / 2, mid, panels);
+    for (const band of [0.22, 0.46, 0.72]) {
+      addBox(0.065, ceiling * 0.19, length - 0.15, x - side * 0.16, ceiling * band, mid, wallFabric);
+      addBox(0.085, 0.036, length - 0.15, x - side * 0.20, ceiling * (band + 0.092), mid, metal);
     }
+    const coveY = ceiling * 0.59;
+    addBox(0.045, 0.026, length - 0.25, x - side * 0.24, coveY, mid, cove);
+    const halo = new THREE.Mesh(haloPlane, glow);
+    halo.position.set(x - side * 0.207, coveY, mid);
+    halo.rotation.y = Math.PI / 2;
+    hall.add(halo);
+    const wing = Math.max(0.3, edge - screenWidth / 2);
+    addBox(wing * 0.87, screenHeight + 0.55, 0.22, side * (screenWidth / 2 + wing / 2), screenY, screenZ - 0.1, panels);
+    addBox(0.045, screenHeight + 0.45, 0.04, side * (screenWidth / 2 + wing * 0.73), screenY, screenZ + 0.04, trim);
   }
   const rowDepths = [...new Map(seats.map(({ z, y }) => [z, y])).entries()].sort(([a], [b]) => a - b);
   rowDepths.forEach(([z, y], index) => {
@@ -58,13 +149,13 @@ function buildHall(seats) {
       }
     }
   });
-  const frame = new THREE.MeshBasicMaterial({ color: '#b35c85' });
+  const frame = new THREE.MeshBasicMaterial({ color: '#8995ab' });
   for (const x of [-1, 1]) {
     addBox(0.05, screenHeight + 0.1, 0.08, x * (screenWidth / 2 + 0.025), screenY, screenZ, frame);
     addBox(screenWidth + 0.1, 0.05, 0.08, 0, screenY + x * (screenHeight / 2 + 0.025), screenZ, frame);
   }
 
-  const fabric = new THREE.MeshStandardMaterial({ roughness: 0.83 });
+  const fabric = new THREE.MeshStandardMaterial({ roughness: 0.92 });
   const chairParts = [
     [new RoundedBoxGeometry(0.51, 0.56, 0.14, 1, 0.045), 0, 0.67, 0.22, -0.13],
     [new RoundedBoxGeometry(0.49, 0.13, 0.44, 1, 0.055), 0, 0.43, -0.04, 0],
@@ -83,6 +174,8 @@ function buildHall(seats) {
     hall.add(mesh);
     return mesh;
   });
+
+  hall.add(buildSeatLabels(seats));
 
   const occupied = seats.filter(({ status }) => status === 'unavailable');
   const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 10, 8), fabric, occupied.length);
@@ -115,7 +208,7 @@ function buildHall(seats) {
     heads.instanceMatrix.needsUpdate = true;
   }
   animateAudience(0);
-  return { hall, chairs, edge, back, rise, screenWidth, screenY, occupied, animateAudience };
+  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, occupied, animateAudience };
 }
 
 export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
@@ -128,13 +221,15 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   const screenPlane = new THREE.Matrix4();
   const screenTransform = new THREE.Matrix4();
   const viewport = new THREE.Matrix4();
-  scene.add(new THREE.HemisphereLight('#f3c9ec', '#201227', 2.35));
+  const houseLights = new THREE.HemisphereLight('#f3c9ec', '#201227', 2.35);
+  scene.add(houseLights);
   const projector = new THREE.PointLight('#bdc7eb', 59, 0, 1.35);
   projector.position.set(0, 4, screenZ + 0.7);
   scene.add(projector);
   const camera = new THREE.PerspectiveCamera(49, 1, 0.07, 1500);
   const targetCamera = camera.clone();
   const viewAngles = new THREE.Euler(0, 0, 0, 'YXZ');
+  const corner = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -152,28 +247,44 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   let zoom = 1;
   let drag;
   let ignoreClick = false;
+  let cinemaFraming = false;
+  let lightsDimmed = false;
 
   function positionCamera() {
     if (!world) return;
-    const { edge, back, rise, screenY, screenWidth } = world;
+    const { edge, back, rise, screenY, screenWidth, screenHeight } = world;
     const seat = seats.find(({ id }) => id === focusedId);
     if (seat) {
       targetCamera.position.set(seat.x, seat.y + 1.10, seat.z + 0.02);
       targetCamera.lookAt(0, screenY, screenZ);
-      const horizontal = Math.atan2(screenWidth / 2 + Math.abs(seat.x) * 0.25, seat.z - screenZ);
-      const vertical = Math.atan(Math.tan(horizontal) / camera.aspect);
-      targetCamera.fov = Math.min(106, Math.max(48, THREE.MathUtils.radToDeg(vertical * 2) * 1.12));
+    } else if (cinemaFraming) {
+      targetCamera.position.set(0, rise * 0.58 + 1.25, back * 0.58 + 0.65);
+      targetCamera.lookAt(0, screenY, screenZ);
     } else {
       const fit = edge / Math.max(camera.aspect, 0.5);
       targetCamera.position.set(edge * 0.12, rise + Math.max(3.4, edge * 0.59), back + Math.max(4.6, fit * 1.34));
       targetCamera.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36), back * 0.30 - 0.8);
       targetCamera.fov = 48;
     }
+    if (cinemaFraming || seat) {
+      targetCamera.updateMatrixWorld();
+      let screenExtent = 0;
+      for (const x of [-screenWidth / 2, screenWidth / 2]) {
+        for (const y of [screenY - screenHeight / 2, screenY + screenHeight / 2]) {
+          corner.set(x, y, screenZ).applyMatrix4(targetCamera.matrixWorldInverse);
+          const tangent = Math.max(Math.abs(corner.x) / camera.aspect, Math.abs(corner.y)) / Math.max(0.1, -corner.z);
+          screenExtent = Math.max(screenExtent, tangent);
+        }
+      }
+      const fill = cinemaFraming ? 0.88 : 0.76;
+      const fitFov = THREE.MathUtils.radToDeg(2 * Math.atan(screenExtent / fill));
+      targetCamera.fov = cinemaFraming ? fitFov : Math.max(40, fitFov);
+    }
     viewAngles.setFromQuaternion(targetCamera.quaternion);
     viewAngles.y += yaw;
     viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pitch, -1.1, 1.1);
     targetCamera.quaternion.setFromEuler(viewAngles);
-    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 25, 108);
+    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 12, 126);
   }
 
   function render(time) {
@@ -189,11 +300,14 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     camera.position.lerp(targetCamera.position, blend);
     camera.quaternion.slerp(targetCamera.quaternion, blend);
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetCamera.fov, blend);
+    const lightLevel = lightsDimmed ? 0.65 : 2.35;
+    houseLights.intensity = THREE.MathUtils.lerp(houseLights.intensity, lightLevel, blend);
     camera.updateProjectionMatrix();
     snap = false;
     cameraMoving = camera.position.distanceToSquared(targetCamera.position) > 0.0001
       || camera.quaternion.angleTo(targetCamera.quaternion) > 0.002
-      || Math.abs(camera.fov - targetCamera.fov) > 0.05;
+      || Math.abs(camera.fov - targetCamera.fov) > 0.05
+      || Math.abs(houseLights.intensity - lightLevel) > 0.025;
     const animatedAudience = !motion.matches && world.occupied.length > 0;
     if (animatedAudience) world.animateAudience(time);
     renderer.render(scene, camera);
@@ -227,7 +341,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   motion.addEventListener('change', schedule);
 
   function pick(event) {
-    if (!world || ignoreClick || screenElement.contains(event.target)) return;
+    if (!world || ignoreClick || screenElement.contains(event.target) || event.target.closest('button')) return;
     const bounds = stage.getBoundingClientRect();
     pointer.set(((event.clientX - bounds.left) / bounds.width) * 2 - 1,
       -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
@@ -250,7 +364,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     schedule();
   }
   function pointerDown(event) {
-    if (event.button !== 0 || !event.isPrimary || screenElement.contains(event.target)) return;
+    if (event.button !== 0 || !event.isPrimary || screenElement.contains(event.target) || event.target.closest('button')) return;
     ignoreClick = false;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw, pitch };
   }
@@ -277,6 +391,23 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     event.preventDefault();
     zoomBy(event.deltaY > 0 ? 1.10 : 1 / 1.10);
   }
+  function keyDown(event) {
+    if (event.target !== stage) return;
+    const direction = {
+      ArrowLeft: [0.12, 0], ArrowRight: [-0.12, 0], ArrowUp: [0, 0.12], ArrowDown: [0, -0.12],
+    }[event.key];
+    if (event.key === 'Home') {
+      event.preventDefault();
+      faceScreen();
+    } else if (direction) {
+      event.preventDefault();
+      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.85, 0.85);
+      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.55, 0.55);
+      positionCamera();
+      needsRender = true;
+      schedule();
+    }
+  }
   stage.addEventListener('click', pick);
   stage.addEventListener('pointerdown', pointerDown);
   stage.addEventListener('pointermove', pointerMove);
@@ -284,11 +415,12 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   stage.addEventListener('pointercancel', pointerUp);
   stage.addEventListener('lostpointercapture', pointerUp);
   stage.addEventListener('wheel', wheel, { passive: false });
+  stage.addEventListener('keydown', keyDown);
   return {
-    setSeats(nextSeats) {
+    setSeats(nextSeats, dimensions) {
       if (world) disposeHall(world.hall);
       seats = nextSeats;
-      world = buildHall(seats);
+      world = buildHall(seats, dimensions);
       scene.add(world.hall);
       const scale = world.screenWidth / 640;
       screenPlane.set(scale, 0, 0, -320 * scale, 0, -scale, 0, world.screenY + 180 * scale,
@@ -300,6 +432,16 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       faceScreen();
     },
     faceScreen,
+    setCinemaFraming(enabled) {
+      if (cinemaFraming === enabled) return;
+      cinemaFraming = enabled;
+      faceScreen();
+    },
+    setLightsDimmed(enabled) {
+      lightsDimmed = enabled;
+      needsRender = true;
+      schedule();
+    },
     zoomBy,
     dispose() {
       observer.disconnect();
@@ -312,6 +454,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       stage.removeEventListener('pointercancel', pointerUp);
       stage.removeEventListener('lostpointercapture', pointerUp);
       stage.removeEventListener('wheel', wheel);
+      stage.removeEventListener('keydown', keyDown);
       cancelAnimationFrame(frame);
       if (world) disposeHall(world.hall);
       screenElement.remove();

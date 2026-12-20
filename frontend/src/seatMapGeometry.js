@@ -42,3 +42,17 @@ export function physicalRowPositions(rows) {
     return position;
   });
 }
+export const seatMapScreenSpan = 0.8;
+
+export function seatMapColumnCount(rows) {
+  return rows.reduce((max, row) => row.seats.reduce(
+    (rowMax, seat) => Math.max(rowMax, seat.column), max,
+  ), 0);
+}
+
+
+export function seatRowDepths(rows, screenSide) {
+  const positions = physicalRowPositions(rows);
+  const depth = positions.at(-1) ?? 0;
+  return screenSide === 'bottom' ? positions.map((position) => depth - position) : positions;
+}

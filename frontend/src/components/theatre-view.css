@@ -32,8 +32,7 @@
 .theatre-stage {
   position: relative;
   isolation: isolate;
-  height: max(15rem, calc(100dvh - 15.5rem));
-  margin-block: 0.75rem;
+  flex: 1 0 min(24rem, 48dvh);
   overflow: hidden;
   border: 1px solid #2c262f;
   border-radius: 1rem;
@@ -43,14 +42,91 @@
 }
 
 .theatre-stage:active { cursor: grabbing; }
+.theatre-stage:focus-visible { outline: 2px solid #e07e9d; outline-offset: 2px; }
+.theatre-stage:fullscreen { border: 0; border-radius: 0; }
+.theatre-stage::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 44%, transparent 46%, #0007 100%);
+  pointer-events: none;
+  content: '';
+}
+.theatre-cinema .theatre-stage { border-color: #654756; }
+.theatre-tool[aria-pressed="true"] { border-color: #b35074; background: #35202d; color: #ffe4ef; }
+
+.theatre-stage-top, .theatre-stage-controls { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.theatre-stage-top {
+  position: absolute;
+  inset: 0.65rem 0.65rem auto;
+  z-index: 3;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.theatre-stage-controls {
+  width: fit-content;
+  padding: 0.22rem;
+  border: 1px solid #59414e;
+  border-radius: 0.85rem;
+  background: #110d13ed;
+  pointer-events: auto;
+}
+.theatre-stage-controls .theatre-tool {
+  min-height: 1.95rem;
+  border-color: transparent;
+  background: transparent;
+  font-size: 0.73rem;
+}
+.theatre-stage-controls .theatre-tool:hover { background: #302330; }
+.theatre-stage-controls .theatre-tool[aria-pressed="true"] {
+  border-color: #a04767;
+  background: #4b2335;
+}
+.theatre-stage-controls .theatre-tool:disabled { opacity: 0.45; }
+.theatre-stage-tools { position: absolute; z-index: 3; right: 0.65rem; bottom: 0.65rem; }
+.theatre-stage-tools .theatre-tool { padding-inline: 0.47rem; }
+.theatre-playback-stop {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: 0.65rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.58rem;
+  border: 1px solid #59647a;
+  border-radius: 0.6rem;
+  background: #121925;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+.theatre-playback-stop:hover { background: #29384f; }
+.theatre-stage-notice {
+  position: absolute;
+  z-index: 3;
+  right: 0.65rem;
+  bottom: 3.35rem;
+  padding: 0.45rem;
+  background: #21151e;
+  font-size: 0.75rem;
+}
+.theatre-footer { min-height: 2.45rem; }
+
+@media (max-width: 520px) {
+  .theatre-stage-top { inset: 0.35rem 0.35rem auto; }
+  .theatre-stage-tools { right: 0.35rem; bottom: 0.35rem; }
+  .theatre-stage-tools .theatre-tool { padding-inline: 0.38rem; }
+  .theatre-stage-tools { max-width: 5rem; }
+  .theatre-playback-stop { top: auto; right: 0.35rem; bottom: 5.1rem; }
+}
 
 .theatre-seat-overlay {
   position: absolute;
   z-index: 2;
   bottom: 0.75rem;
   left: 0.75rem;
-  width: min(16.25rem, calc(100% - 1.5rem));
-  padding: 0.7rem 0.75rem;
+  width: min(15rem, calc(100% - 1.5rem));
+  padding: 0.55rem 0.65rem;
   border: 1px solid #48343f;
   border-left: 3px solid #e9456d;
   border-radius: 0.75rem;
@@ -69,6 +145,7 @@
 .theatre-seat-overlay-heading { font-size: 0.83rem; }
 .theatre-seat-state { color: #d6c7d0; font-size: 0.65rem; }
 .theatre-seat-state-available { color: #92e6c0; }
+.theatre-seat-state-unavailable { color: #f3a6b9; }
 .theatre-seat-ticket { margin-top: 0.3rem; color: #dfd0da; font-size: 0.73rem; }
 .theatre-seat-ticket strong { color: white; }
 
@@ -86,7 +163,7 @@
 .theatre-seat-metrics dd { margin-top: 0.12rem; color: #ffe8ef; font-size: 0.85rem; font-weight: 700; }
 
 @media (max-width: 480px) {
-  .theatre-seat-overlay { bottom: 0.35rem; left: 0.35rem; width: min(14rem, calc(100% - 0.7rem)); padding: 0.45rem 0.6rem; }
+  .theatre-seat-overlay { bottom: 0.35rem; left: 0.35rem; width: min(14rem, calc(100% - 5.9rem)); padding: 0.45rem 0.6rem; }
   .theatre-seat-metrics { margin-top: 0.35rem; padding-top: 0.35rem; }
 }
 
@@ -110,6 +187,9 @@
   transform-origin: 0 0;
   pointer-events: none;
 }
+
+.theatre-youtube-player { width: 100%; height: 100%; }
+.theatre-screen-idle { height: 100%; background: #0b101a; }
 
 .theatre-screen iframe, .theatre-screen video {
   display: block;
@@ -190,9 +270,7 @@
 .theatre-key { gap: 0.85rem; flex-wrap: wrap; }
 .theatre-key span { display: inline-flex; gap: 0.35rem; align-items: center; }
 .theatre-swatch { width: 0.65rem; height: 0.65rem; border-radius: 0.22rem; border: 1px solid currentColor; }
-.theatre-swatch-free { background: #286959; color: #56d9af; }
-.theatre-swatch-taken { background: #4a2737; color: #dc84a2; }
+.theatre-swatch-free { background: #293a61; color: #65d5a2; }
+.theatre-swatch-taken { background: #222940; color: #be526b; }
 .theatre-swatch-unknown { background: #393448; color: #a29ab4; }
-.theatre-view-page {
-  scrollbar-color: #4a454d #08080a;
-}
+.theatre-preview { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0.65rem; }

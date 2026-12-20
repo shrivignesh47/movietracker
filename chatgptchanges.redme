@@ -172,3 +172,8 @@ Movie page and seat finder
 - Give the seat details popup a ticket-style header, clear availability and a short desktop slide. Show the dark panel immediately on touch devices and respect reduced-motion preferences.
 - Add a full-page, black 3D theatre preview with animated occupants, drag and zoom controls, and playable thumbnails on the virtual screen. Show each seat's number, ticket type, price and estimated sightline in an overlay. Preserve the selected show and seat map on return.
 - Show the 3D theatre entry on showtime cards and in the seat viewer while the layout loads. Reuse the selected show's full map when available, and offer a retry and booking link when only a summary is returned.
+- Open the 3D theatre in an oversized cinema popup. Frame the screen from the chosen seat and dim the auditorium during trailer playback.
+- Add upholstered seats, layered auditorium walls and warm lighting. Open on the chosen or recommended seat, switch between seat and hall views, and expand the stage to fullscreen.
+- Share row depth, column spacing and proportional screen width between the 2D and 3D views. Use a blue and charcoal auditorium with recessed lighting, and keep trailer playback to Play and Stop with YouTube’s standard controls hidden.
+- Disable the embedded YouTube timeline and keyboard seek shortcuts. Restore the theatre Play thumbnail when the trailer finishes.
+- Open the seat viewer above the showtime cards and keep seat details within the dialog. Show seat numbers for every seat in 2D and 3D, stop and hide the trailer when a seat is picked, and show a compact seat-status panel.
