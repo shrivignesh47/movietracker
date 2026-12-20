@@ -170,3 +170,5 @@ Movie page and seat finder
 - Restore missing event IDs on Doomsday’s all-format BookMyShow listings by matching each theatre, date and session against the provider’s published format-specific showtimes.
 - Preserve explicit physical columns, aisles and row walkways in seating layouts, previews and seat recommendations. Keep row labels visible during horizontal scrolling.
 - Give the seat details popup a ticket-style header, clear availability and a short desktop slide. Show the dark panel immediately on touch devices and respect reduced-motion preferences.
+- Add a full-page, black 3D theatre preview with animated occupants, drag and zoom controls, and playable thumbnails on the virtual screen. Show each seat's number, ticket type, price and estimated sightline in an overlay. Preserve the selected show and seat map on return.
+- Show the 3D theatre entry on showtime cards and in the seat viewer while the layout loads. Reuse the selected show's full map when available, and offer a retry and booking link when only a summary is returned.

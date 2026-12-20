@@ -82,6 +82,7 @@ function mergePlatformPayloads(entries, city, selectedDate) {
           duration: mergedMovie.duration || data.movie.duration,
           censor: mergedMovie.censor || data.movie.censor,
           release_date: mergedMovie.release_date || data.movie.release_date,
+          trailer: mergedMovie.trailer || data.movie.trailer,
         };
       }
       if (data.movie.bookable_url && !bookingLinks.some((booking) => booking.source === source)) {
@@ -335,6 +336,8 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
         title: (doomsday ? catalog.title || 'Avengers: Doomsday' : merged.movie?.title) || fallbackTitle,
         poster_url: portrait || catalog.poster_url || merged.movie?.poster_url,
         fallback_poster_url: portrait ? catalog.poster_url || merged.movie?.poster_url : merged.movie?.poster_url,
+        trailer: merged.movie?.trailer || catalog.trailer,
+        fallback_trailer: doomsday ? 'iUmHyeNfcXo' : null,
       } : null);
       setTheaterList(merged.theaters);
       setSuggestions(merged.suggestions);
@@ -807,7 +810,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
                 </button>
               </div>
 
-            ) : <BestSeats shows={filters.seatShows} onAlert={openAlertModal} />}
+            ) : <BestSeats shows={filters.seatShows} onAlert={openAlertModal} movie={movie} />}
 
             </motion.div>
 

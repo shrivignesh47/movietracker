@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
-import { ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, mappedSeatCounts, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import SeatPreview from './SeatPreview';
+import { TheatreNavigation } from '../theatreNavigation';
+
+const TheatreView = lazy(() => import('./TheatreView'));
 
 const seatPrice = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const districtRefreshInterval = 30_000;
@@ -36,16 +39,19 @@ export function seatMetrics(rowCount, columns, screenAtBottom, rowIndex, column)
   return { distance: Math.round(distance), viewAngle, offAngle, quality };
 }
 
-export default function SeatViewer({ show, onClose, initialPartySize = 2, preferences }) {
+export default function SeatViewer({ show, movie, onClose, initialSeat = null, initialLayout, initialPartySize = 2, preferences }) {
   const dialogRef = useRef(null);
   const scrollerRef = useRef(null);
   const zoomAnchorRef = useRef(null);
   const dragRef = useRef(null);
   const suppressClick = useRef(false);
-  const [snapshot, setSnapshot] = useState(null);
   const [partySize, setPartySize] = useState(initialPartySize);
   const [rowIndex, setRowIndex] = useState(-1);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(initialSeat);
+  const theatreNavigation = useContext(TheatreNavigation);
+  const showTheatre = theatreNavigation?.active;
+  const modeButton = useRef(null);
+  const backButton = useRef(null);
   const [highlight, setHighlight] = useState(null);
   const [popup, setPopup] = useState(null); // seat whose info card is open
   const [popupPos, setPopupPos] = useState(null);
@@ -57,6 +63,7 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
   const [revision, setRevision] = useState(0);
   const requestKey = JSON.stringify([showtimeKey(show), show.platform === 'district' ? null : revision,
     initialPartySize, preferences?.centreOnly, preferences?.skipFront]);
+  const [snapshot, setSnapshot] = useState(() => initialLayout ? { key: requestKey, layout: initialLayout } : null);
   const layout = snapshot?.key === requestKey ? snapshot.layout : null;
   const refreshFailed = snapshot?.key === requestKey && snapshot.refreshFailed;
   const bmsBookingUrl = bookMyShowSeatUrl(show);
@@ -81,15 +88,16 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
         }, { signal: controller.signal });
         result = data?.available && (data.rows?.length || data.summary) ? data : false;
       } catch {
-        // A failed refresh can still display the previous District snapshot.
+        // A failed refresh can still display the previous map for this request.
       }
       if (controller.signal.aborted) return;
       setSnapshot((previous) => {
-        const lastLayout = isDistrict && previous?.key === requestKey && previous.layout;
+        const lastLayout = previous?.key === requestKey && previous.layout;
+        const keepMap = lastLayout?.rows?.length && !result?.rows?.length;
         return {
           key: requestKey,
-          layout: result || lastLayout || false,
-          refreshFailed: Boolean(!result && lastLayout),
+          layout: keepMap ? lastLayout : result || lastLayout || false,
+          refreshFailed: Boolean(keepMap || (!result && lastLayout)),
         };
       });
       if (isDistrict) timer = window.setTimeout(refresh, districtRefreshInterval);
@@ -344,10 +352,31 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
     setHint(false);
   };
 
+  function backToMap() {
+    theatreNavigation.back();
+    requestAnimationFrame(() => modeButton.current?.focus());
+  }
+
+  function refreshSeats() {
+    setSelected(null);
+    setPopup(null);
+    setRowIndex(-1);
+    setZoom(1);
+    setSnapshot(null);
+    setRevision((value) => value + 1);
+  }
+
   return (
-    <dialog ref={dialogRef} onCancel={onClose}
+    <dialog ref={dialogRef} onCancel={(event) => {
+      if (showTheatre) {
+        event.preventDefault();
+        backToMap();
+      } else onClose();
+    }}
       aria-labelledby="seat-viewer-heading"
-      className="m-auto max-h-[90dvh] w-[min(94vw,50rem)] overflow-auto rounded-2xl border border-white/15 bg-[#15151c] p-4 text-white backdrop:bg-black/75 sm:p-5">
+      className={showTheatre
+        ? 'theatre-view-page fixed inset-0 m-0 h-[100dvh] max-h-none w-full max-w-none overflow-auto bg-[#08080a] px-3 py-3 text-white sm:px-6 sm:py-4'
+        : 'm-auto max-h-[90dvh] w-[min(94vw,50rem)] overflow-auto rounded-2xl border border-white/15 bg-[#15151c] p-4 text-white backdrop:bg-black/75 sm:p-5'}>
       <motion.div initial={{ y: 10 }} animate={{ y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -358,9 +387,40 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
               ))}
             </div>
           </div>
-          <button type="button" autoFocus onClick={onClose} aria-label="Close seat map" className="shrink-0 rounded-lg border border-white/15 p-2"><X size={18} /></button>
+          <button type="button" autoFocus onClick={showTheatre ? backToMap : onClose}
+            aria-label={showTheatre ? 'Close 3D preview' : 'Close seat map'} className="shrink-0 rounded-lg border border-white/15 p-2"><X size={18} /></button>
         </header>
 
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <button ref={backButton} type="button" onClick={showTheatre ? backToMap : onClose}
+            className="btn-outline px-3 py-2 text-sm">
+            <ArrowLeft size={15} aria-hidden="true" /> {showTheatre ? 'Back to 2D map' : 'Back to showtimes'}
+          </button>
+          {!showTheatre && theatreNavigation && <button ref={modeButton} type="button"
+            onClick={() => { setPopup(null); theatreNavigation.open(show, movie, selected); backButton.current?.focus(); }}
+            className="btn-primary px-3 py-2 text-sm">
+            <Box size={16} aria-hidden="true" /> Explore theatre in 3D
+          </button>}
+        </div>
+        {showTheatre && rows.length > 0 && <Suspense fallback={<p role="status" className="mt-5 text-sm text-white/70">Loading 3D theatre…</p>}>
+          <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={selected}
+            sectionName={zoneNameFor} onBack={backToMap} />
+        </Suspense>}
+        {showTheatre && rows.length === 0 && <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-4">
+          <p role="status" className="text-sm text-white/80">
+            {layout === null ? 'Loading the seat layout…' : '3D is unavailable for this show. The booking provider hasn’t returned a full seat map.'}
+          </p>
+          {layout !== null && <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="btn-outline px-3 py-2 text-sm" onClick={refreshSeats}>
+              <RefreshCw size={15} aria-hidden="true" /> Retry seat map
+            </button>
+            {bookingUrl && <a href={bookingUrl} target="_blank" rel="noopener noreferrer" className="btn-outline px-3 py-2 text-sm">
+              Open {show.platformLabel} <ExternalLink size={15} aria-hidden="true" />
+            </a>}
+          </div>}
+        </div>}
+
+        <div hidden={showTheatre}>
         {layout === null && (
           <div role="status" aria-label="Loading seat map" className="mt-5 animate-pulse space-y-3">
             <div className="h-3 w-40 rounded-full bg-white/10" />
@@ -600,20 +660,16 @@ export default function SeatViewer({ show, onClose, initialPartySize = 2, prefer
             {refreshFailed ? ' Refresh failed. Showing the last successful update.' : ' Availability can change before booking.'}
           </p>
         </>}
+        </div>
       </motion.div>
 
-      <div className="mt-5 flex flex-wrap gap-2">
-        <button className="btn-outline px-3 py-2 text-sm" type="button" disabled={layout === null} onClick={() => {
-          setSelected(null);
-          setPopup(null);
-          setRowIndex(-1);
-          setZoom(1);
-          setRevision((value) => value + 1);
-        }}><RefreshCw size={15} /> Refresh seats</button>
+      {!showTheatre && <div className="mt-5 flex flex-wrap gap-2">
+        <button className="btn-outline px-3 py-2 text-sm" type="button" disabled={layout === null}
+          onClick={refreshSeats}><RefreshCw size={15} /> Refresh seats</button>
         {bookingUrl && <a href={bookingUrl} target="_blank" rel="noopener noreferrer" className="btn-primary px-4 py-2.5 text-sm">
           Open {show.platformLabel} <ExternalLink size={15} />
         </a>}
-      </div>
+      </div>}
     </dialog>
   );
 }

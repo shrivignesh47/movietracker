@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, Bell, ExternalLink } from 'lucide-react';
+import { ArrowUpRight, Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreInitials, ticketPriceBands } from '../showtimeFilters';
 import SeatViewer, { seatMetrics } from './SeatViewer';
 import SeatPreview from './SeatPreview';
+import { TheatreNavigation } from '../theatreNavigation';
 
 const count = 2;
 const ticketPrice = new Intl.NumberFormat('en-IN', {
@@ -81,7 +82,7 @@ export function CardSkeleton() {
   );
 }
 
-export default function BestSeats({ shows, onAlert }) {
+export default function BestSeats({ shows, onAlert, movie }) {
   const [checks, setChecks] = useState(() => new Map());
   const [completedBatch, setCompletedBatch] = useState(null);
   const reducedMotion = useReducedMotion();
@@ -142,16 +143,17 @@ export default function BestSeats({ shows, onAlert }) {
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {ordered.map(([theatre, timings]) => (
         <ShowtimeCard key={theatre} theatre={theatre} timings={timings} reducedMotion={reducedMotion} revealPreviews={revealPreviews}
-          onAlert={onAlert} onCheck={reportCheck} />
+          onAlert={onAlert} onCheck={reportCheck} movie={movie} />
       ))}
     </div>
   </div>;
 }
 
-function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert, onCheck }) {
+function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert, onCheck, movie }) {
   const [selection, setSelection] = useState(null);
   const [result, setResult] = useState(null);
   const [show, setShow] = useState(null);
+  const theatreNavigation = useContext(TheatreNavigation);
   const selectedKey = timings.has(selection) ? selection : timings.keys().next().value;
   const options = timings.get(selectedKey);
   const preferred = pickSeatSession(options);
@@ -240,6 +242,11 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
   const listedPrice = showPrice(session);
   const priceBands = ticketPriceBands(session, readyLayout);
 
+  function openSeats(in3D = false) {
+    setShow({ session, layout: readyLayout });
+    if (in3D) theatreNavigation.open(session, movie, null);
+  }
+
   return <article aria-busy={loading}
     className={'glass-panel flex flex-col gap-4 overflow-hidden p-4 sm:p-5 ' + (best ? 'border-[#ff5a4e]/45' : 'border-accent-500/25')}>
     <header className="flex items-start justify-between gap-3">
@@ -269,7 +276,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
         </p>
       </div>
       {hasPreview
-        ? <motion.button type="button" onClick={() => setShow(session)} aria-haspopup="dialog"
+        ? <motion.button type="button" onClick={() => openSeats()} aria-haspopup="dialog"
             aria-label={`View seats for ${session.theatre} at ${session.time}`}
             className="w-28 shrink-0 rounded-lg transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300 sm:w-44"
             initial={reducedMotion ? false : { opacity: 0, y: 4 }}
@@ -306,13 +313,20 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
         </span>}
         <span className="text-white/45">{session.platformLabel}</span>
       </div>
-      {layout && session.sid ? <button type="button" onClick={() => setShow(session)}
+      <div className="ml-auto flex flex-wrap items-center gap-3">
+      {layout && session.sid ? <button type="button" onClick={() => openSeats()}
         className="flex items-center gap-1 text-sm font-bold text-[#ff5a4e] hover:text-[#ff7a70] focus-visible:outline focus-visible:outline-accent-300">
         View seats <ArrowUpRight size={15} />
       </button> : platformUrl && <a href={platformUrl} target="_blank" rel="noopener noreferrer"
         className="flex items-center gap-1 text-sm font-bold text-[#ff5a4e] hover:text-[#ff7a70]">
         Check on {session.platformLabel} <ExternalLink size={15} />
       </a>}
+      {session.sid && theatreNavigation && <button type="button" onClick={() => openSeats(true)}
+        aria-label={`3D theatre for ${session.theatre} at ${session.time}`}
+        className="flex items-center gap-1.5 rounded-lg border border-accent-400/35 bg-accent-500/10 px-2.5 py-1.5 text-xs font-bold text-accent-200 hover:bg-accent-500/20">
+        <Box size={14} aria-hidden="true" /> 3D theatre
+      </button>}
+      </div>
     </div>
     <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
       {[...timings].map(([key, options]) => (
@@ -331,6 +345,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
         <Bell size={13} /> Set alert
       </button>
     </footer>
-    {show && <SeatViewer key={showtimeKey(show)} show={show} onClose={() => setShow(null)} initialPartySize={count} />}
+    {show && <SeatViewer key={showtimeKey(show.session)} show={show.session} initialLayout={show.layout}
+      movie={movie} onClose={() => setShow(null)} initialPartySize={count} />}
   </article>;
 }
