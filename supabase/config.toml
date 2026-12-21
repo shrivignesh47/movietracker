@@ -43,6 +43,9 @@ verify_jwt = false
 [functions.seat-layout]
 verify_jwt = false
 
+[functions.bookmyshow-seat-layout]
+verify_jwt = false
+
 [functions.verify-payment]
 verify_jwt = false
 

@@ -368,7 +368,8 @@ export async function seatLayout(show, preferences, { signal } = {}) {
       /* The hosted feed handles cases without a running local service. */
     }
   }
-  const response = await EF.post('/seat-layout', request, { timeout: 7000, signal });
+  const path = show.platform === 'bookmyshow' ? '/bookmyshow-seat-layout' : '/seat-layout';
+  const response = await EF.post(path, request, { timeout: 7000, signal });
   return hasAmbiguousGeometry(response.data)
     ? { ...response, data: { available: false, reason: 'ambiguous_geometry' } }
     : response;
