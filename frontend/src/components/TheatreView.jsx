@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Armchair, Film, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
-import { seatMapColumnCount } from '../seatMapGeometry';
-import { theatreSeats, theatreSightline, theatreTrailer, theatreWidth } from '../theatrePreview';
+import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import TheatreYouTubePlayer from './TheatreYouTubePlayer';
 import './theatre-view.css';
@@ -34,7 +33,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [videoError, setVideoError] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const seats = useMemo(() => theatreSeats(rows, screenSide), [rows, screenSide]);
-  const dimensions = useMemo(() => theatreWidth(seatMapColumnCount(rows)), [rows]);
+  const dimensions = useMemo(() => theatreWidth(rows), [rows]);
   const focused = seats.find(({ id }) => id === focusedId);
   const suggested = recommended?.seats.map(({ column, label }) => ({
     id: `${recommended.rowIndex}:${column}`,
@@ -42,7 +41,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   })) || [];
   const sightline = focused && theatreSightline(focused, dimensions.screenWidth);
   const ticketType = focused && (sectionName(focused.section) || 'Seat type unavailable');
-  const trailer = theatreTrailer(movie?.trailer) || theatreTrailer(movie?.fallback_trailer);
+  const trailer = movieTheatreTrailer(movie);
   const title = movie?.title || 'MovieTracker';
 
   useEffect(() => {
@@ -183,7 +182,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           </dl>
         </aside>}
         {!unavailable && <div className="theatre-stage-controls theatre-stage-tools" role="group" aria-label="View controls">
-          <button type="button" className="theatre-tool" aria-label="Face screen"
+          <button type="button" className="theatre-tool" aria-label="Fit screen" title="Fit screen"
             onClick={() => engine.current?.faceScreen()}><Focus size={16} aria-hidden="true" /></button>
           <button type="button" className="theatre-tool" aria-label="Zoom out"
             onClick={() => engine.current?.zoomBy(1.2)}><Minus size={15} aria-hidden="true" /></button>

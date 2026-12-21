@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { FileText, Gavel, AlertTriangle, ArrowRight } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { refundPolicyPath, refundPolicySummary } from '../trackerOffers';
 
 export default function Terms() {
   return (
@@ -111,8 +112,8 @@ export default function Terms() {
               is sold as a one-time purchase at the price shown at checkout.
             </li>
             <li>
-              <strong className="text-white">MovieTracker Plan — ₹99 for 30 days</strong>, covering
-              3 movie trackers. An available plan slot can also cover a separately priced movie.
+              <Link to="/subscription" className="text-accent-400 hover:text-accent-300">Current tracking plans</Link>{' '}
+              display their prices, durations, and included trackers. The selected plan’s terms appear at checkout.
             </li>
             <li>
               We may set per-movie prices for specific blockbuster releases. The exact price is
@@ -137,10 +138,8 @@ export default function Terms() {
         >
           <h2 className="text-lg font-bold font-display text-white mb-3">6. Refunds</h2>
           <p className="text-sm md:text-base text-white/60 leading-relaxed">
-            If an alert never fired and bookings genuinely opened without you being notified, you get
-            a full refund with proof. Once an alert has fired successfully, the purchase is
-            non-refundable. Full details live in our{' '}
-            <Link to="/cancellation-refunds" className="text-accent-400 hover:text-accent-300">
+            {refundPolicySummary} Read the{' '}
+            <Link to={refundPolicyPath} className="text-accent-400 hover:text-accent-300">
               Cancellation &amp; Refunds policy
             </Link>.
           </p>

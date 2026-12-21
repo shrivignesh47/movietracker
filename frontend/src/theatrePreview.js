@@ -1,11 +1,14 @@
-import { seatMapColumnCount, seatMapScreenSpan, seatRowDepths } from './seatMapGeometry.js';
+import { seatMapColumnCount, seatMapScreenBounds, seatMapScreenSpan, seatRowDepths } from './seatMapGeometry.js';
 
 export const THEATRE_SCREEN_Z = -4;
 const COLUMN_PITCH = 0.68;
+const featuredTrailers = { 'avengers-doomsday': 'iUmHyeNfcXo' };
 
-export function theatreWidth(columns) {
-  const seatingWidth = columns * COLUMN_PITCH;
-  return { edge: Math.max(3, seatingWidth / 2) + 1.15, screenWidth: seatingWidth * seatMapScreenSpan };
+export function theatreWidth(rows) {
+  const { first, last } = seatMapScreenBounds(rows);
+  const centre = (first + last) / 2;
+  const edge = Math.max(centre - 1, seatMapColumnCount(rows) - centre) * COLUMN_PITCH;
+  return { edge: Math.max(3, edge) + 1.15, screenWidth: (last - first + 1) * COLUMN_PITCH * seatMapScreenSpan };
 }
 
 export function theatreSightline(seat, screenWidth) {
@@ -22,7 +25,8 @@ export function theatreSightline(seat, screenWidth) {
 
 export function theatreSeats(rows, screenSide) {
   const depths = seatRowDepths(rows, screenSide);
-  const columns = seatMapColumnCount(rows);
+  const { first, last } = seatMapScreenBounds(rows);
+  const centre = (first + last) / 2;
   return rows.flatMap((row, rowIndex) => {
     const distance = depths[rowIndex];
     return row.seats.map((seat) => ({
@@ -30,7 +34,7 @@ export function theatreSeats(rows, screenSide) {
       id: `${rowIndex}:${seat.column}`,
       row: row.label,
       rowIndex,
-      x: (seat.column - (columns + 1) / 2) * COLUMN_PITCH,
+      x: (seat.column - centre) * COLUMN_PITCH,
       y: distance * 0.19,
       z: distance * 1.05,
     }));
@@ -70,4 +74,9 @@ export function theatreTrailer(trailer) {
     }
   }
   return null;
+}
+
+export function movieTheatreTrailer(movie) {
+  return theatreTrailer(movie?.trailer) || theatreTrailer(movie?.fallback_trailer)
+    || theatreTrailer(featuredTrailers[movie?.slug]);
 }

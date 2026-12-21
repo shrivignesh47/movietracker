@@ -246,7 +246,6 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
   const [theaterQuery, setTheaterQuery] = useState('');
   const [language, setLanguage] = useState(listingLanguage);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const hasAsked = useRef(Boolean(listingLanguage));
   const [loading, setLoading] = useState(true);
   const [tgStatus, setTgStatus] = useState(null);
   const [showAlertModal, setShowAlertModal] = useState(false);
@@ -333,11 +332,11 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
       setMovie(merged.movie || doomsday ? {
         ...catalog,
         ...merged.movie,
+        slug,
         title: (doomsday ? catalog.title || 'Avengers: Doomsday' : merged.movie?.title) || fallbackTitle,
         poster_url: portrait || catalog.poster_url || merged.movie?.poster_url,
         fallback_poster_url: portrait ? catalog.poster_url || merged.movie?.poster_url : merged.movie?.poster_url,
         trailer: merged.movie?.trailer || catalog.trailer,
-        fallback_trailer: doomsday ? 'iUmHyeNfcXo' : null,
       } : null);
       setTheaterList(merged.theaters);
       setSuggestions(merged.suggestions);
@@ -390,13 +389,6 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
     }
     return [...byLanguage].map(([name, formats]) => [name, [...formats.values()]]);
   }, [theaterList, languages, doomsday]);
-
-  useEffect(() => {
-    if (!loading && movie && !hasAsked.current && (languageOptions.length > 1 || languageOptions.some(([, formats]) => formats.length > 1))) {
-      hasAsked.current = true;
-      setChooserOpen(true);
-    }
-  }, [languageOptions, loading, movie]);
 
   const cityLabel = prettyCity(cityCode);
 
@@ -631,8 +623,11 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
 
       {languageOptions.length > 0 && <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="btn-outline px-4 py-2.5 text-sm" aria-haspopup="dialog" onClick={() => setChooserOpen(true)}>
-          {[language, format].filter(Boolean).join(' · ') || 'Language & format'} <ChevronDown size={15} />
+          {[language || 'All languages', format || 'All formats'].join(' · ')} <ChevronDown size={15} />
         </button>
+        {(language || format) && <button type="button" className="btn-outline px-3 py-2 text-xs" onClick={() => pickLanguage('', '')}>
+          Clear language and format
+        </button>}
         {chooserOpen && <ShowtimeChooser options={languageOptions} onPick={pickLanguage} onClose={() => setChooserOpen(false)} />}
       </div>}
 
@@ -760,7 +755,10 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
 
             {!loading && visibleTheaters.length > 0 && <p className="text-sm text-white/60">
               {filters.visibleShowCount} {filters.visibleShowCount === 1 ? 'showtime' : 'showtimes'} across {visibleTheaters.length}{' '}
-              {visibleTheaters.length === 1 ? 'theatre' : 'theatres'}{daypart ? ` · ${daypart === 'soon' ? 'Starting soon' : daypart}` : ''}
+              {visibleTheaters.length === 1 ? 'theatre' : 'theatres'}
+              {activeDate && ` · ${new Date(activeDate + 'T00:00:00+05:30').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}`}
+              {` · ${language || 'All languages'} · ${format || 'All formats'}`}
+              {daypart ? ` · ${daypart === 'soon' ? 'Starting soon' : daypart}` : ''}
             </p>}
             {/* Entrance: results slide up & fade when showtimes load */}
             <motion.div key={String(loading)}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { HelpCircle, ChevronDown, ArrowRight } from 'lucide-react';
+import { refundPolicyPath, refundPolicySummary } from '../trackerOffers';
 
 const FAQS = [
   {
@@ -25,7 +26,7 @@ const FAQS = [
   },
   {
     q: 'How much does it cost?',
-    a: 'The Avengers: Doomsday alert has a one-time price shown on the pricing page. The MovieTracker Plan is ₹99 for 30 days and covers 3 movie trackers. See the full breakdown on the pricing page.',
+    a: 'The pricing page lists current tracking packages. You can review your selected movie alert or package price before paying.',
     link: { to: '/pricing', label: 'See pricing' },
   },
   {
@@ -34,12 +35,12 @@ const FAQS = [
   },
   {
     q: 'What is your refund policy?',
-    a: 'If your alert never fired and bookings genuinely opened without you being notified, you get a full refund with proof. Refunds go back to your original payment method within 5–7 working days. Once an alert has fired, the purchase is non-refundable.',
-    link: { to: '/cancellation-refunds', label: 'Read the refund policy' },
+    a: refundPolicySummary,
+    link: { to: refundPolicyPath, label: 'Read the refund policy' },
   },
   {
     q: 'Can I cancel or pause an alert?',
-    a: 'Yes, anytime. Pause or delete any alert from the Alerts page — pausing stops the scans and deleting removes the tracker completely. The ₹99 plan is a one-time payment for 30 days with no auto-renew, so there is nothing to cancel in advance.',
+    a: 'Pause or delete a tracker from Alerts. To end an active plan and stop its trackers, open My Plan.',
   },
   {
     q: 'Does it work on mobile?',

@@ -266,7 +266,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       targetCamera.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36), back * 0.30 - 0.8);
       targetCamera.fov = 48;
     }
-    if (cinemaFraming || seat) {
+    const fitsScreen = cinemaFraming || Boolean(seat);
+    if (fitsScreen) {
       targetCamera.updateMatrixWorld();
       let screenExtent = 0;
       for (const x of [-screenWidth / 2, screenWidth / 2]) {
@@ -284,7 +285,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     viewAngles.y += yaw;
     viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pitch, -1.1, 1.1);
     targetCamera.quaternion.setFromEuler(viewAngles);
-    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 12, 126);
+    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 12, fitsScreen ? 175 : 126);
   }
 
   function render(time) {

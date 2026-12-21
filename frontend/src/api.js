@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { hasInterleavedSections } from './seatMapGeometry';
 import axios from 'axios';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://nnctxsaqjrmpxswhxxbn.supabase.co';
@@ -6,6 +7,14 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishabl
 const edgeFunctionsUrl = `${supabaseUrl}/functions/v1`;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+let recoveryUserId = null;
+export const passwordRecoveryUser = () => recoveryUserId;
+if (window.location.pathname === '/reset-password') {
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') recoveryUserId = session?.user.id ?? null;
+    if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') recoveryUserId = null;
+  });
+}
 
 const EF = axios.create({ baseURL: edgeFunctionsUrl });
 
@@ -36,6 +45,9 @@ export const auth = {
     supabase.auth.signInWithPassword({ email, password }),
   me: () => supabase.auth.getUser(),
   signOut: () => supabase.auth.signOut(),
+  requestPasswordReset: (email) => supabase.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: 'https://movietracker.webuildin.tech/reset-password',
+  }),
   getSession: () => supabase.auth.getSession(),
 };
 
@@ -337,6 +349,8 @@ export async function theaters(source, movieId, cityCode, opts = {}) {
 }
 
 export async function seatLayout(show, preferences, { signal } = {}) {
+  const hasAmbiguousGeometry = (data) => show.platform === 'bookmyshow' &&
+    Array.isArray(data?.rows) && hasInterleavedSections(data.rows);
   const request = {
     platform: show.platform, session_id: show.sid, city: show.city, date: show.date,
     venue_code: show.venueCode, event_code: show.eventCode, movie_title: show.movieTitle,
@@ -348,13 +362,16 @@ export async function seatLayout(show, preferences, { signal } = {}) {
   if (import.meta.env.DEV && show.platform === 'bookmyshow') {
     try {
       const local = await axios.post('/local-seatfinder', request, { timeout: 23000, signal });
-      if (local.data?.available) return local;
+      if (local.data?.available && !hasAmbiguousGeometry(local.data)) return local;
     } catch (error) {
       if (signal?.aborted) throw error;
       /* The hosted feed handles cases without a running local service. */
     }
   }
-  return EF.post('/seat-layout', request, { timeout: 7000, signal });
+  const response = await EF.post('/seat-layout', request, { timeout: 7000, signal });
+  return hasAmbiguousGeometry(response.data)
+    ? { ...response, data: { available: false, reason: 'ambiguous_geometry' } }
+    : response;
 }
 
 // ============================================

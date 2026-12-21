@@ -49,17 +49,38 @@ export function mappedSeatCounts(seats) {
   return { available, unknown, total: seats.length };
 }
 
+function listedTiers(session) {
+  return String(session.tiers ?? '').split(' · ').flatMap((tier) => {
+    const match = tier.match(/^(.+?)\s+₹([\d,]+(?:\.\d+)?)(?:\s*\((\d+)\/(\d+)\))?\s*$/);
+    if (!match) return [];
+    const price = Number(match[2].replace(/,/g, ''));
+    const available = match[3] == null || Number(match[3]) > Number(match[4]) ? null : Number(match[3]);
+    return Number.isFinite(price) && price > 0 ? [{ label: match[1], price, available }] : [];
+  });
+}
+
+export function seatPricesForShow(show, layout) {
+  const key = (name) => String(name ?? '').trim().toLowerCase()
+    .replace(/\s*\+\s*3d$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const candidates = new Map();
+  for (const tier of [...(layout?.availability?.sections ?? []), ...listedTiers(show)]) {
+    const label = key(tier.label);
+    if (!label || !Number.isFinite(tier.price) || tier.price < 0) continue;
+    if (!candidates.has(label)) candidates.set(label, new Set());
+    candidates.get(label).add(tier.price);
+  }
+  return (seat) => {
+    if (Number.isFinite(seat.price) && seat.price >= 0) return seat.price;
+    const matching = candidates.get(key(seat.section));
+    return matching?.size === 1 ? matching.values().next().value : null;
+  };
+}
+
 export function ticketPriceBands(session, layout) {
   const validPrice = (price) => Number.isFinite(price) && price > 0;
   const sections = (layout?.availability?.sections ?? []).filter(({ price }) => validPrice(price));
   const seats = (layout?.rows ?? []).flatMap((row) => row.seats).filter(({ price }) => validPrice(price));
-  const listed = [...new Set(String(session.tiers ?? '').split(' · '))].flatMap((tier) => {
-    const match = tier.match(/₹([\d,]+(?:\.\d+)?)(?:\s*\((\d+)\/(\d+)\))?\s*$/);
-    if (!match) return [];
-    const price = Number(match[1].replace(/,/g, ''));
-    const available = match[2] == null || Number(match[2]) > Number(match[3]) ? null : Number(match[2]);
-    return validPrice(price) ? [{ price, available }] : [];
-  });
+  const listed = [...new Map(listedTiers(session).map((tier) => [JSON.stringify(tier), tier])).values()];
   if (layout?.rows?.length) {
     const byPrice = new Map([...sections, ...listed].map(({ price }) => [price, []]));
     // Listing prices may be rounded. Prefer the map's exact prices and layout section prices.

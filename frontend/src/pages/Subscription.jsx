@@ -5,7 +5,7 @@ import { checkout, plans as planApi, supabase } from '../api';
 import submitPayment from '../submitPayment';
 import { toast } from 'react-hot-toast';
 import usePublicPricing from '../usePublicPricing';
-import { availablePackages } from '../trackerOffers';
+import { refundPolicyPath } from '../trackerOffers';
 import CampaignPreferences from '../components/CampaignPreferences';
 
 const amount = (paise) => new Intl.NumberFormat('en-IN', {
@@ -18,7 +18,7 @@ const date = (value) => new Intl.DateTimeFormat('en-IN', {
 export default function Subscription() {
   const [searchParams] = useSearchParams();
   const { hash } = useLocation();
-  const { packages = availablePackages(), planVisible, freeAccess } = usePublicPricing();
+  const { packages, planVisible, freeAccess, loading: pricingLoading, failed: pricingFailed } = usePublicPricing();
   const [selected, setSelected] = useState(searchParams.get('checkout') === '1');
   const [packageId, setPackageId] = useState(searchParams.get('package') || '');
   const selectedPackage = packages.find((item) => item.id === packageId) ?? packages[0];
@@ -180,6 +180,7 @@ export default function Subscription() {
     <div className="mx-auto max-w-5xl py-9 md:py-14">
       <h1 className="text-4xl font-black tracking-tight">MovieTracker plans</h1>
       <p className="mt-2 max-w-xl text-sm text-white/65">Choose a plan to track booking openings at your favourite theatres.</p>
+      <Link to={refundPolicyPath} className="mt-2 inline-block text-sm text-accent-300 underline">Cancellation and refund eligibility</Link>
 
       <div className={`mt-7 grid items-start gap-6 ${account ? 'md:grid-cols-2' : 'max-w-lg'}`}>
         <section aria-labelledby="available-plans-heading">
@@ -203,7 +204,10 @@ export default function Subscription() {
             </button> : account === null ? <Link to={'/login?from=' + encodeURIComponent('/subscription?checkout=1&package=' + item.id)} className="btn-primary px-4 py-2.5 text-sm">
               Sign in to select <ArrowRight size={16} />
             </Link> : null}
-          </article>)}</div> : <p className="text-sm text-white/60">There are no plans available to purchase right now.</p>}
+          </article>)}</div> : <p role="status" className="text-sm text-white/60">
+            {pricingLoading ? 'Loading published plans…' : pricingFailed ? 'Published plans are temporarily unavailable.'
+              : 'There are no plans available to purchase right now.'}
+          </p>}
         </section>
 
         {account && <section aria-labelledby="your-plans-heading">

@@ -35,6 +35,20 @@ export function seatMapRows(source = []) {
   return rows;
 }
 
+export function hasInterleavedSections(rows) {
+  return rows.some(({ seats }) => {
+    const runs = [];
+    for (const seat of [...seats].sort((a, b) => a.column - b.column)) {
+      const section = seat.section?.trim().toLowerCase();
+      if (!section || runs.at(-1) === section) continue;
+      runs.push(section);
+    }
+    // Two repeated section runs on one row are ambiguous without distinct
+    // physical rows. Ordinary aisles inside a single section remain valid.
+    return runs.length === 4 && runs[0] === runs[2] && runs[1] === runs[3];
+  });
+}
+
 export function physicalRowPositions(rows) {
   let position = 0;
   return rows.map((row, index) => {
@@ -50,6 +64,15 @@ export function seatMapColumnCount(rows) {
   ), 0);
 }
 
+export function seatMapScreenBounds(rows) {
+  const occupiedRows = rows.filter(({ seats }) => seats?.length);
+  if (!occupiedRows.length) return { first: 1, last: 1 };
+  const median = (values) => values.sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)];
+  return {
+    first: median(occupiedRows.map(({ seats }) => seats.reduce((min, seat) => Math.min(min, seat.column), Infinity))),
+    last: median(occupiedRows.map(({ seats }) => seats.reduce((max, seat) => Math.max(max, seat.column), 0))),
+  };
+}
 
 export function seatRowDepths(rows, screenSide) {
   const positions = physicalRowPositions(rows);

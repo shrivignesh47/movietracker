@@ -6,6 +6,10 @@ export function availablePackages(settings = {}) {
   ];
 }
 
+export const formatPlanPrice = (paise) => '₹' + (paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+export const refundPolicyPath = '/cancellation-refunds';
+export const refundPolicySummary = 'A missed paid alert may qualify for a refund if matching bookings opened.';
+
 export const featuredMovies = [{
   id: 'doomsday', title: 'Avengers: Doomsday', active: true,
   release_at: '2026-12-17T00:00:00+05:30',

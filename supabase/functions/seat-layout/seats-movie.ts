@@ -34,24 +34,47 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
     }
     if (typeof row?.label !== "string" || !row.label.trim() ||
         !Array.isArray(row.seats) || row.seats.length > 150) continue;
-    const seen = new Set<number>();
+    const physicalRows = new Map<number | null, any[]>();
+    const seen = new Set<string>();
+    const labels = new Set<string>();
+    const geometry = rowGeometry(row, spacerRows);
+    let unspecifiedCount = 0;
     const seats = row.seats.flatMap((seat: any) => {
       const column = physicalSeatColumn(seat);
-      if (typeof seat?.label !== "string" || !seat.label.trim() ||
-          column === null || seen.has(column)) return [];
-      seen.add(column);
+      if (typeof seat?.label !== "string" || !seat.label.trim() || column === null) return [];
+      const explicitIndex = [seat.physical_row_index, seat.grid_row_index].find(
+        (value) => Number.isInteger(value) && value >= 0 && value <= 300,
+      );
+      if (explicitIndex == null) unspecifiedCount++;
+      const index = explicitIndex ?? geometry.row_index;
+      const coordinate = JSON.stringify([index, column]);
+      const identity = seat.label.trim().replace(/^0+(?=\d)/, "").toUpperCase();
+      const label = JSON.stringify([index, seat.area_id ?? null, identity]);
+      // A repeated seat within the same section and physical row is ambiguous.
+      // Reject the map rather than spreading it sideways or dropping seats.
+      if (seen.has(coordinate) || labels.has(label)) return [null];
+      seen.add(coordinate);
+      labels.add(label);
       const area: any = areas.get(seat.area_id);
-      return [{
+      const normalized = {
         label: seat.label.slice(0, 20), column, ...seatAisles(seat),
         block: typeof seat.area_id === "string" ? seat.area_id.slice(0, 30) : null,
         status: seat.status === "available" && seat.sellable === true ? "available" : "unavailable",
         section: typeof area?.name === "string" ? area.name.slice(0, 40) : null,
         price: Number.isFinite(area?.price) && area.price >= 0 ? area.price : null,
-      }];
+      };
+      if (!physicalRows.has(index)) physicalRows.set(index, []);
+      physicalRows.get(index)!.push(normalized);
+      return [normalized];
     });
-    if (!seats.length) continue;
-    rows.push({ label: row.label.slice(0, 20), ...rowGeometry(row, spacerRows), seats });
-    spacerRows = 0;
+    if (seats.includes(null) || seats.length !== row.seats.length ||
+        (physicalRows.size > 1 && unspecifiedCount > 0)) return null;
+    let gap_before = geometry.gap_before;
+    for (const [row_index, physicalSeats] of [...physicalRows].sort(([a], [b]) => (a ?? 0) - (b ?? 0))) {
+      rows.push({ label: row.label.slice(0, 20), gap_before, row_index, seats: physicalSeats });
+      gap_before = 0;
+      spacerRows = 0;
+    }
   }
   const count = rows.reduce((total, row) => total + row.seats.length, 0);
   if (!count || (Number.isInteger(map.counts?.total) && map.counts.total !== count)) return null;

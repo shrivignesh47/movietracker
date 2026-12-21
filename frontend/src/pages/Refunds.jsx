@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { RotateCcw, CheckCircle, XCircle, Mail, ArrowRight, AlertTriangle } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { refundPolicySummary } from '../trackerOffers';
 
 export default function Refunds() {
   return (
@@ -31,10 +32,9 @@ export default function Refunds() {
               Pausing stops the scans; deleting removes the tracker completely.
             </li>
             <li>
-              The <strong className="text-white">MovieTracker Plan (₹99 / 30 days)</strong> is a
-              one-time payment with <strong className="text-white">no auto-renewal</strong>. When the
-              paid access period ends, it simply stops — cancel by not renewing. There is nothing to cancel in
-              advance and no recurring charge to worry about.
+              Tracking plans are one-time payments. You can end an active plan from{' '}
+              <Link to="/subscription" className="text-accent-400 hover:text-accent-300">My Plan</Link>.
+              Cancelling ends its trackers and does not automatically issue a refund.
             </li>
             <li>Unlinking Telegram (send /disconnect in the bot) stops alerts without deleting your trackers.</li>
           </ul>
@@ -51,9 +51,7 @@ export default function Refunds() {
             <CheckCircle size={18} className="text-green-400" /> When you get a refund
           </h2>
           <p className="text-sm md:text-base text-white/60 leading-relaxed mb-3">
-            If your alert <strong className="text-white">never fired</strong> — meaning bookings
-            genuinely opened at your theatre/city and you received no Telegram alert — you get a{' '}
-            <strong className="text-white">full refund</strong>.
+            {refundPolicySummary} Send the booking evidence and tracker details below so we can review delivery.
           </p>
           <p className="text-sm md:text-base text-white/60 leading-relaxed mb-3">
             <strong className="text-white">How to prove it:</strong>
@@ -132,8 +130,8 @@ export default function Refunds() {
           <h2 className="text-lg font-bold font-display text-white mb-3">Plan-specific terms</h2>
           <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed">
             <li>
-              <strong className="text-white">MovieTracker Plan — ₹99 / 30 days</strong> covers 3
-              movie trackers. One-time payment, no auto-renew.
+              See <Link to="/subscription" className="text-accent-400 hover:text-accent-300">current plans</Link>{' '}
+              for each package’s price, duration, and tracker limits.
             </li>
             <li>
               <strong className="text-white">Avengers: Doomsday alert with a one-time payment</strong>{' '}
@@ -143,16 +141,14 @@ export default function Refunds() {
               A missed alert on a plan is eligible for review when bookings opened within the active tracking window. Include the plan payment ID when contacting support.
             </li>
             <li>
-              Per-movie prices set by the superadmin for specific releases follow the same refund
-              rule: full refund if the alert never fires.
+              Paid alerts for other individual releases follow the same eligibility criteria.
             </li>
           </ul>
         </motion.section>
 
         <p className="text-sm text-white/60 leading-relaxed mb-4">
           <AlertTriangle size={14} className="text-accent-400 inline mr-1.5 -mt-0.5" />
-          Remember: MovieTracker is a notification service. We don&rsquo;t sell tickets or hold seats,
-          and alerts are best-effort — which is exactly why a never-fired alert is always refunded.
+          MovieTracker provides booking notifications. Ticket cancellations are handled by your booking provider.
         </p>
 
         <div className="flex flex-wrap gap-3 mb-6">

@@ -1,6 +1,6 @@
 import submitPayment from '../submitPayment';
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   X, Bell, Calendar, Send, CheckCircle, RefreshCw,
   ExternalLink, Sparkles, Bot, Film, IndianRupee, ShieldCheck,
@@ -14,6 +14,7 @@ import CitySearch from './CitySearch';
 import { toast } from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { dayparts, todayISO } from '../showtimeFilters';
+import { refundPolicyPath, refundPolicySummary } from '../trackerOffers';
 
 const cityMoviesCache = new Map();
 const cityTheatersCache = new Map();
@@ -702,10 +703,24 @@ export default function AlertModal({
 
   const cityLabel = cityName || (cityCode ? cityCode.charAt(0).toUpperCase() + cityCode.slice(1) : '');
 
+  const guestDialogRef = useRef(null);
+  const isGuestOverlay = !user;
+  useLayoutEffect(() => {
+    const dialog = guestDialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [open, isGuestOverlay]);
+  const Overlay = isGuestOverlay ? 'dialog' : 'div';
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md">
+        <Overlay ref={isGuestOverlay ? guestDialogRef : undefined}
+          aria-label={isGuestOverlay ? 'Booking alert' : undefined}
+          onCancel={isGuestOverlay ? (event) => { event.preventDefault(); onClose(); } : undefined}
+          className={isGuestOverlay
+            ? 'fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-white backdrop:bg-black/80 backdrop:backdrop-blur-md open:flex items-end justify-center sm:items-center sm:p-4'
+            : 'fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md'}>
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -835,7 +850,7 @@ export default function AlertModal({
                   </button>
                 </div>
                 <p className="text-[11px] text-white/40 mt-4">
-                  Refund if an alert never fires · one Telegram chat per account
+                  {refundPolicySummary} <Link to={refundPolicyPath} onClick={onClose} className="underline">Refund policy</Link>
                 </p>
               </div>
             ) : (
@@ -1241,7 +1256,8 @@ export default function AlertModal({
                       </div>
 
                       <p className="text-[11px] text-white/40">
-                        Secure checkout · UPI, cards or net banking. Refund if the alert never fires.
+                        Secure checkout · UPI, cards or net banking.{' '}
+                        <Link to={refundPolicyPath} className="underline">{refundPolicySummary}</Link>
                       </p>
                     </div>
                   ) : quote?.mode === 'plan_required' ? (
@@ -1318,13 +1334,13 @@ export default function AlertModal({
                     <ShieldCheck size={13} className="text-green-400 shrink-0" />
                     {quote?.mode === 'plan_slot'
                       ? 'Scanned every minute · pause or delete anytime'
-                      : 'Secure checkout · alert created after payment · refund if it never fires'}
+                      : <>Secure checkout · alert created after payment · <Link to={refundPolicyPath} className="underline">Refund eligibility</Link></>}
                   </p>
                 </div>
               </form>
             )}
           </motion.div>
-        </div>
+        </Overlay>
       )}
     </AnimatePresence>
   );

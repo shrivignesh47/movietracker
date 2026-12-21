@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Rocket, Check, Tag, ShieldCheck, ArrowRight, HelpCircle, Flame } from 'lucide-react';
 import usePublicPricing from '../usePublicPricing';
 import { motion } from 'framer-motion';
+import { formatPlanPrice, refundPolicyPath, refundPolicySummary } from '../trackerOffers';
 
 const DOOMSDAY_POINTS = [
   'First-day-first-show monitoring for Avengers: Doomsday',
@@ -9,18 +10,16 @@ const DOOMSDAY_POINTS = [
   'Theatre + language targeting',
   'Instant Telegram alert when bookings open',
   'One-time payment — no subscription',
-  'Full refund if the alert never fires',
 ];
 
 const PLAN_POINTS = [
   'All features: dual-platform scans, minute-by-minute checks, Telegram alerts',
   'Manual renewal',
   'Coupon codes accepted at checkout',
-  'Refund if an alert never fires',
 ];
 
 export default function Pricing() {
-  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, packages, planVisible, freeAccess, loading, failed } = usePublicPricing();
   return (
     <div className="min-h-screen">
       <div className="max-w-4xl mx-auto py-10 md:py-16">
@@ -69,31 +68,35 @@ export default function Pricing() {
             <Link to="/?alert=doomsday" className="btn-primary w-full">Set my Doomsday alert</Link>
           </motion.div>
 
-          {planVisible && <motion.div
+          {freeAccess && <p className="glass-panel p-6 text-emerald-300">Tracking is currently free for everyone.</p>}
+          {!freeAccess && !planVisible && (loading || failed) && <p role="status" className="glass-panel p-6 text-white/65">
+            {loading ? 'Loading published plans…' : 'Published plans are temporarily unavailable.'}
+          </p>}
+          {planVisible && packages.map((item) => <motion.div key={item.id}
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
             className="glass-panel p-6 md:p-8 rounded-3xl relative"
           >
             <span className="badge bg-white/5 text-white/60 border-white/10 absolute -top-3 left-6 md:left-8">
-              EVERYDAY PLAN
+              TRACKING PLAN
             </span>
             <div className="w-11 h-11 rounded-2xl bg-accent-500/15 text-accent-400 border border-accent-500/30 flex items-center justify-center mb-4 mt-2">
               <ShieldCheck size={20} />
             </div>
-            <h2 className="text-lg font-bold font-display text-white mb-1">MovieTracker Plan</h2>
+            <h2 className="text-lg font-bold font-display text-white mb-1">{item.name}</h2>
             <p className="text-sm text-white/50 mb-4">For fans tracking more than one release</p>
             <p className="text-4xl font-black font-display text-white mb-1">
-              {plan} <span className="text-sm font-bold text-white/50">for {planDays} days</span>
+              {formatPlanPrice(item.price_paise)} <span className="text-sm font-bold text-white/50">for {item.days} days</span>
             </p>
-            <p className="text-xs text-white/50 mb-5">{planTrackers} movie trackers included.</p>
+            <p className="text-xs text-white/50 mb-5">{item.movies} movies · 3 trackers per movie</p>
             <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-6">
               {PLAN_POINTS.map((p, i) => (
                 <li key={i}>{p}</li>
               ))}
             </ul>
-            <Link to="/subscription" className="btn-primary w-full">Get the plan</Link>
-          </motion.div>}
+            <Link to={`/subscription?checkout=1&package=${encodeURIComponent(item.id)}`} className="btn-primary w-full">View plan</Link>
+          </motion.div>)}
         </div>
 
         {/* notes */}
@@ -119,9 +122,8 @@ export default function Pricing() {
           <div className="flex items-start gap-3">
             <ShieldCheck size={17} className="text-accent-400 mt-0.5 shrink-0" />
             <p className="text-sm md:text-base text-white/60 leading-relaxed">
-              <strong className="text-white">Refund if an alert never fires</strong> — contact us
-              with proof and get a full refund within 5–7 working days. See the{' '}
-              <Link to="/cancellation-refunds" className="text-accent-400 hover:text-accent-300">
+              {refundPolicySummary} See the{' '}
+              <Link to={refundPolicyPath} className="text-accent-400 hover:text-accent-300">
                 Cancellation &amp; Refunds policy
               </Link>
               .

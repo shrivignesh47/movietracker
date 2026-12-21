@@ -4,8 +4,8 @@ import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'l
 import { motion, AnimatePresence } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { seatMapColumnCount, seatMapRows, seatMapScreenSpan, seatRowDepths } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, mappedSeatCounts, showtimeKey, ticketPriceBands } from '../showtimeFilters';
+import { seatMapColumnCount, seatMapRows, seatMapScreenBounds, seatMapScreenSpan, seatRowDepths } from '../seatMapGeometry';
+import { bookMyShowSeatUrl, mappedSeatCounts, seatPricesForShow, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import SeatPreview from './SeatPreview';
 import { TheatreNavigation } from '../theatreNavigation';
 
@@ -60,6 +60,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const [dragging, setDragging] = useState(false);
   const [hint, setHint] = useState(true);
   const [zoom, setZoom] = useState(1);
+  const [fitWidth, setFitWidth] = useState(null);
+  const [jumpRow, setJumpRow] = useState(null);
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
   const [revision, setRevision] = useState(0);
@@ -112,7 +114,12 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     };
   }, [show, requestKey, revision, initialPartySize, preferences?.centreOnly, preferences?.skipFront]);
 
-  const rows = useMemo(() => seatMapRows(layout?.rows), [layout?.rows]);
+  const rows = useMemo(() => {
+    const priceFor = seatPricesForShow(show, layout);
+    return seatMapRows(layout?.rows).map((row) => ({
+      ...row, seats: row.seats.map((seat) => ({ ...seat, price: priceFor(seat) })),
+    }));
+  }, [layout, show]);
   const depths = seatRowDepths(rows, layout?.screen_side);
   const rowSpan = Math.max(depths[0] ?? 0, depths.at(-1) ?? 0) + 1;
   const summary = rows.length === 0 ? layout?.summary : null;
@@ -122,14 +129,21 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const showAvailability = layout?.availability;
   const layoutOnly = allSeats.length > 0 && allSeats.every((seat) => seat.status === 'unknown');
   const mapped = mappedSeatCounts(allSeats);
-  const priceBands = ticketPriceBands(show, layout);
+  const priceBands = ticketPriceBands(show, rows.length ? { ...layout, rows } : layout);
   const columns = seatMapColumnCount(rows);
 
   // Zoom drives the seat cell size; the row-label column tracks the widest label
   // so codes like "EL · A" never wrap onto two lines.
-  const seatPx = Math.max(18, Math.round(28 * zoom));
   const maxLabelLen = rows.reduce((max, row) => Math.max(max, String(row.label ?? '').length), 1);
-  const labelPx = Math.max(36, Math.round(maxLabelLen * 7 * Math.min(zoom, 1.2) + 16));
+  const labelPx = fitWidth ? 29 : Math.max(36, Math.round(maxLabelLen * 7 * Math.min(zoom, 1.2) + 16));
+  const gap = fitWidth ? 1 : 4;
+  const seatPx = fitWidth ? Math.max(1, Math.min(28, (fitWidth - labelPx - columns * gap) / Math.max(1, columns)))
+    : Math.max(18, Math.round(28 * zoom));
+  const gridStyle = {
+    gridTemplateColumns: labelPx + 'px repeat(' + Math.max(1, columns) + ', ' + seatPx + 'px)',
+    columnGap: gap,
+  };
+  const { first: screenFirst, last: screenLast } = seatMapScreenBounds(rows);
 
   // The screen line is always drawn at the bottom, so rows render in display
   // order — front row last, sitting right above the line. `displayIndex` maps a
@@ -139,9 +153,9 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const renderOrder = dataScreenAtBottom ? visibleIdx : [...visibleIdx].reverse();
   const screen = (
     <div className="mt-4 mb-1 grid gap-1"
-      style={{ gridTemplateColumns: labelPx + 'px repeat(' + Math.max(1, columns) + ', ' + seatPx + 'px)' }}>
+      style={gridStyle}>
       <span aria-hidden="true" />
-      <div className="flex flex-col items-center py-2" style={{ gridColumn: '2 / -1' }}>
+      <div className="flex flex-col items-center py-2" style={{ gridColumn: `${screenFirst + 1} / ${screenLast + 2}` }}>
         <div aria-hidden="true" style={{ width: `${seatMapScreenSpan * 100}%` }}
           className="h-5 rounded-[50%] border-b-4 border-accent-400 bg-gradient-to-t from-accent-500/25 to-transparent" />
         <span className="mt-2 text-[10px] font-bold uppercase tracking-[0.25em] text-accent-200">Screen this way</span>
@@ -173,6 +187,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   }
 
   function applyZoom(value, anchor = captureAnchor(), clientX = anchor?.clientX, clientY = anchor?.clientY) {
+    setFitWidth(null);
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 100) / 100));
     if (next === zoomRef.current) return;
     zoomAnchorRef.current = anchor && { ...anchor, clientX, clientY };
@@ -180,6 +195,29 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     setPopup(null);
     setZoom(next);
   }
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!fitWidth || !scroller) return;
+    const fit = () => setFitWidth(scroller.clientWidth - 24);
+    const observer = new ResizeObserver(fit);
+    observer.observe(scroller);
+    scroller.scrollLeft = 0;
+    return () => observer.disconnect();
+  }, [Boolean(fitWidth), showTheatre]);
+
+  useLayoutEffect(() => {
+    if (!jumpRow) return;
+    const scroller = scrollerRef.current;
+    const seats = [jumpRow.seats[0], jumpRow.seats.at(-1)].map(({ column }) =>
+      scroller?.querySelector(`[data-seat-key="${jumpRow.rowIndex}:${column}"]`)?.getBoundingClientRect());
+    if (scroller && seats.every(Boolean)) {
+      const bounds = scroller.getBoundingClientRect();
+      scroller.scrollLeft += (seats[0].left + seats[1].right - bounds.left - bounds.right) / 2;
+      scroller.scrollTop += (seats[0].top + seats[0].bottom - bounds.top - bounds.bottom) / 2;
+    }
+    setJumpRow(null);
+  }, [jumpRow]);
 
   useLayoutEffect(() => {
     const anchor = zoomAnchorRef.current;
@@ -497,6 +535,17 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
             ))}
           </div>
 
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="btn-outline min-h-10 px-3 py-1 text-xs" aria-pressed={Boolean(fitWidth)}
+              onClick={() => setFitWidth(fitWidth ? null : scrollerRef.current.clientWidth - 24)}>
+              {fitWidth ? 'Exit fit map' : 'Fit map'}
+            </button>
+            {recommended && <button type="button" className="btn-outline min-h-10 px-3 py-1 text-xs"
+              onClick={() => { setFitWidth(null); setRowIndex(-1); setJumpRow(recommended); setPopup(null); }}>
+              Jump to suggested seats
+            </button>}
+          </div>
+
           {/* Toolbar: filters left, zoom right */}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {!layoutOnly && (
@@ -563,26 +612,20 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
               <div className="min-w-max">
                 {renderOrder.map((actual, position) => {
                   const row = rows[actual];
-                  // Price-zone divider: render — ₹price SECTION — above the first row of each zone
-                  const zone = row.seats[0]?.section;
                   const previous = rows[renderOrder[position - 1]];
-                  const zonePrice = row.seats.find((seat) => seat.section === zone && Number.isFinite(seat.price))?.price;
-                  const previousPrice = previous?.seats.find((seat) => seat.section === zone && Number.isFinite(seat.price))?.price;
-                  const newZone = zone && (zone !== previous?.seats[0]?.section || zonePrice !== previousPrice);
-                  // AreaDesc may be a short code ("EL") — expand it to the section name ("ELITE")
-                  const zoneName = zoneNameFor(zone);
+                  const zones = [...new Map(row.seats.filter((seat) => seat.section)
+                    .map((seat) => [JSON.stringify([seat.section, seat.price]), seat])).values()];
+                  const newZones = zones.filter(({ section, price }) =>
+                    !previous?.seats.some((seat) => seat.section === section && seat.price === price));
                   return <Fragment key={actual}>
-                    {newZone && <div className="my-2 flex items-center gap-3" aria-label={`${zoneName} section`}>
-                      <span className="h-px max-w-[120px] flex-1 bg-[#2b2b2b]" />
-                      <span className="whitespace-nowrap text-xs font-semibold tracking-wide text-white/75">
-                        <span className="uppercase">{zoneName}</span>
-                        {Number.isFinite(zonePrice) && <b className="ml-2 text-white">{seatPrice.format(zonePrice)}</b>}
-                      </span>
-                      <span className="h-px max-w-[120px] flex-1 bg-[#2b2b2b]" />
+                    {newZones.length > 0 && <div className="my-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-white/75">
+                      {newZones.map(({ section, price }) => <span key={JSON.stringify([section, price])}>
+                        {zoneNameFor(section)} {Number.isFinite(price) && <b className="ml-1 text-white">{seatPrice.format(price)}</b>}
+                      </span>)}
                     </div>}
                   <div className="grid items-center gap-1"
                     style={{
-                      gridTemplateColumns: labelPx + 'px repeat(' + columns + ', ' + seatPx + 'px)',
+                      ...gridStyle,
                       marginTop: position > 0 ? 4 + (dataScreenAtBottom ? row.gap_before : previous.gap_before) * (seatPx + 4) : 0,
                     }}>
                     <span className="sticky left-0 z-10 self-stretch content-center whitespace-nowrap bg-[#111114] pr-2 text-right text-[11px] font-semibold text-white/70">
@@ -600,7 +643,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       return <button key={seat.column} type="button"
                         aria-label={details} aria-pressed={chosen}
                         data-seat-key={actual + ':' + seat.column}
-                        style={{ gridColumn: seat.column + 1, height: seatPx, fontSize: zoom < 0.85 ? 9 : 10 }}
+                        style={{ gridColumn: seat.column + 1, height: fitWidth ? Math.max(8, seatPx) : seatPx,
+                          fontSize: fitWidth && seatPx < 14 ? 0 : zoom < 0.85 ? 9 : 10 }}
                         onClick={() => toggleSeat(actual, seat.column, row, seat)}
                         onPointerEnter={(event) => {
                           if (event.pointerType !== 'mouse' || dragging) return;
