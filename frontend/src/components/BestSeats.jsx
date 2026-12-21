@@ -284,9 +284,17 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
           <SeatPreview rows={rows} best={best} summary={summary} screenSide={layout?.screen_side}
             className="block h-auto w-full" />
         </motion.button>
-        : loading && <div aria-hidden="true" className="flex aspect-[8/5] w-24 shrink-0 items-center overflow-hidden rounded-xl bg-white/5 px-3 sm:w-36">
-          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-            <div className="progress-sweep h-full w-1/3 rounded-full bg-accent-400 motion-reduce:animate-none" />
+        : loading && <div role="status" aria-label={'Fetching seat layout for ' + session.theatre}
+            className="flex aspect-[8/5] w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.045] sm:w-36">
+          <div aria-hidden="true" className="flex flex-col items-center gap-2">
+            <span className="grid h-7 w-7 place-items-center rounded-full border border-accent-400/25 bg-accent-500/10 sm:h-8 sm:w-8">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent-300/25 border-t-accent-300 motion-reduce:animate-none sm:h-[18px] sm:w-[18px]" />
+            </span>
+            <span className="grid grid-cols-8 gap-1 opacity-70">
+              {Array.from({ length: 16 }, (_, index) => <span key={index}
+                className="h-1.5 w-1.5 animate-pulse rounded-[2px] bg-white/15 motion-reduce:animate-none"
+                style={{ animationDelay: `${index * 45}ms` }} />)}
+            </span>
           </div>
         </div>}
     </div>
