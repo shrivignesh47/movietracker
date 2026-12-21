@@ -91,9 +91,26 @@ function SharedTheatre({ search }) {
   const loading = identity && !expired && result?.identity !== identity;
   const booking = identity && bookMyShowSeatUrl(identity);
   return <main className="grid min-h-dvh place-content-center gap-4 px-5 text-center">
-    <p role="status">{loading ? 'Loading this showtime…' : !identity
+    {loading ? <div role="status" aria-label="Loading selected show" className="mx-auto w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.035] p-5 text-left">
+      <div className="flex items-center gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-accent-400/30 bg-accent-500/10">
+          <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-accent-300/30 border-t-accent-300 motion-reduce:animate-none" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-white/90">Loading selected show</p>
+          <p className="text-xs text-white/55">Finding the matching theatre and seats…</p>
+        </div>
+      </div>
+      <div aria-hidden="true" className="mt-5 space-y-2 rounded-xl border border-white/10 bg-black/25 p-3">
+        {[0, 1, 2, 3].map((row) => <div key={row} className="flex justify-center gap-1.5">
+          {Array.from({ length: row % 2 ? 11 : 9 }, (_, seat) => <span key={seat}
+            className="h-4 w-4 animate-pulse rounded border border-white/10 bg-white/[0.07] motion-reduce:animate-none"
+            style={{ animationDelay: `${(row * 9 + seat) * 35}ms` }} />)}
+        </div>)}
+      </div>
+    </div> : <p role="status">{!identity
       ? "Open a showtime’s seat map to explore its theatre in 3D."
-      : expired ? 'This show date has passed.' : 'This showtime is no longer available or could not be loaded.'}</p>
+      : expired ? 'This show date has passed.' : 'This showtime is no longer available or could not be loaded.'}</p>}
     <Link to={back} className="btn-outline px-4 py-2 text-sm">{identity?.slug ? 'Back to movie' : 'Browse movies'}</Link>
     {booking && !expired && !loading && <a href={booking} className="btn-outline px-4 py-2 text-sm">Open BookMyShow</a>}
   </main>;

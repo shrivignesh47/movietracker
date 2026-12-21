@@ -25,6 +25,32 @@ const seatLegend = [
   { id: 'selected', label: 'Selected', style: 'border-orange-300 bg-orange-400 text-orange-950' },
 ];
 
+function SeatMapLoading({ theatre, immersive = false }) {
+  return <div role="status" aria-label={'Loading seat map for ' + theatre}
+    className={'mt-5 rounded-2xl border border-white/10 bg-black/20 p-4 sm:p-5 ' + (immersive ? 'min-h-[45vh]' : '')}>
+    <div className="flex items-center gap-3">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-accent-400/30 bg-accent-500/10">
+        <RefreshCw size={19} aria-hidden="true" className="animate-spin text-accent-300 motion-reduce:animate-none" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold text-white/90">Fetching live seats</p>
+        <p className="truncate text-xs text-white/55">Preparing the map for {theatre}</p>
+      </div>
+      <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent-300 motion-reduce:animate-none" aria-hidden="true" />
+    </div>
+    <div aria-hidden="true" className="mt-5 space-y-2.5 rounded-xl border border-white/10 bg-[#0c0c10] p-3 sm:p-4">
+      <div className="mx-auto mb-4 h-1.5 w-2/5 rounded-full bg-accent-400/30" />
+      {[0, 1, 2, 3, 4].map((row) => <div key={row} className="flex items-center justify-center gap-1.5">
+        <span className="mr-1 h-3 w-5 rounded bg-white/[0.07]" />
+        {Array.from({ length: row === 0 || row === 4 ? 10 : 14 }, (_, seat) =>
+          <span key={seat} className="h-4 w-4 shrink-0 animate-pulse rounded-[4px] border border-white/10 bg-white/[0.07] motion-reduce:animate-none sm:h-5 sm:w-5"
+            style={{ animationDelay: `${(row * 7 + seat) * 35}ms` }} />)}
+      </div>)}
+    </div>
+    <p className="mt-3 text-center text-xs text-white/45">Seat data can take a moment to arrive.</p>
+  </div>;
+}
+
 /** Rough sightline maths for the seat popup: metres, degrees, view quality. */
 export function seatMetrics(rowCount, columns, screenAtBottom, rowIndex, column) {
   const rowsFromScreen = screenAtBottom ? rowCount - 1 - rowIndex : rowIndex;
@@ -472,9 +498,11 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
             recommended={recommended ?? recommendSeats(rows, 1, { ...preferences, screenSide: layout.screen_side })}
             sectionName={zoneNameFor} onBack={backToMap} />
         </Suspense>}
-        {showTheatre && rows.length === 0 && <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-4">
+        {showTheatre && rows.length === 0 && (layout === null
+          ? <SeatMapLoading theatre={show.theatre} immersive />
+          : <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-4">
           <p role="status" className="text-sm text-white/80">
-            {layout === null ? 'Loading the seat layout…' : '3D is unavailable for this show. The booking provider hasn’t returned a full seat map.'}
+            3D is unavailable for this show. The booking provider hasn’t returned a full seat map.
           </p>
           {layout !== null && <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="btn-outline px-3 py-2 text-sm" onClick={refreshSeats}>
@@ -484,24 +512,10 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
               Open {show.platformLabel} <ExternalLink size={15} aria-hidden="true" />
             </a>}
           </div>}
-        </div>}
+        </div>)}
 
         <div hidden={showTheatre}>
-        {layout === null && (
-          <div role="status" aria-label="Loading seat map" className="mt-5 animate-pulse space-y-3">
-            <div className="h-3 w-40 rounded-full bg-white/10" />
-            <div className="h-2.5 w-56 rounded-full bg-white/[0.06]" />
-            <div className="grid gap-2.5 rounded-xl border border-white/10 bg-black/25 p-3">
-              {[90, 74, 58].map((width, index) => (
-                <div key={index} className="flex items-center gap-1.5">
-                  <div className="h-5 w-8 rounded-md bg-white/[0.07]" />
-                  <div className="h-5 rounded-md bg-white/10" style={{ width: width + '%' }} />
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-white/45">Checking seat availability…</p>
-          </div>
-        )}
+        {layout === null && <SeatMapLoading theatre={show.theatre} />}
         {layout === false && <div className="mt-5 rounded-xl border border-white/10 bg-black/20 p-4">
           <h3 className="font-semibold">Seat map unavailable</h3>
           <p className="mt-1 text-sm text-white/65">Open the booking platform to see current availability.</p>
