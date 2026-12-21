@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeSeatsMovieLayout } from '../../supabase/functions/seat-layout/seats-movie.ts';
+import { fetchSeatsMovieLayout, normalizeSeatsMovieLayout } from '../../supabase/functions/seat-layout/seats-movie.ts';
 import { recommendSeats } from '../src/seatRecommendations.js';
 import { hasInterleavedSections, seatMapRows, seatMapScreenBounds } from '../src/seatMapGeometry.js';
 import { bookMyShowSeatUrl, seatPricesForShow } from '../src/showtimeFilters.js';
@@ -76,4 +76,20 @@ test('share URL round-trips show identity and validates the booking date', () =>
   assert.match(bookMyShowSeatUrl(restored), /MCTC\/11718\/20261221$/);
   url.searchParams.set('date', '2026-02-31');
   assert.equal(theatrePreviewIdentity(url.search), null);
+});
+
+test('a transient upstream miss is retried once for the same full show identity', async () => {
+  const fetchedAt = new Date().toISOString();
+  const payload = fixture([seat('A01', 'a', 0, 1)]);
+  payload.meta.fetched_at = fetchedAt;
+  const requested = [];
+  const layout = await fetchSeatsMovieLayout(new URL('https://seats.movie/api/layout/MCTC/11718'), show, async (url) => {
+    requested.push(String(url));
+    return requested.length === 1
+      ? new Response('', { status: 503 })
+      : Response.json(payload);
+  });
+  assert.equal(requested.length, 2);
+  assert.equal(layout?.available, true);
+  assert.equal(layout?.rows[0].seats[0].label, 'A01');
 });

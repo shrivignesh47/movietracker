@@ -1,4 +1,4 @@
-import { layoutUrl, normalizeSeatsMovieLayout, seatsMovieLayoutUrl } from "../seat-layout/seats-movie.ts";
+import { fetchSeatsMovieLayout, layoutUrl, seatsMovieLayoutUrl } from "../seat-layout/seats-movie.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -32,11 +32,8 @@ Deno.serve(async (request) => {
     ? Deno.env.get("BOOKMYSHOW_SEAT_FEED_URL") : undefined;
   try {
     const url = layoutUrl(configuredFeed || seatsMovieLayoutUrl, show);
-    const reply = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
-    if (reply.ok) {
-      const layout = normalizeSeatsMovieLayout(await reply.json(), show);
-      if (layout) return json(layout);
-    }
+    const layout = await fetchSeatsMovieLayout(url, show);
+    if (layout) return json(layout);
   } catch {
     // The frontend retains the exact provider booking page for this show.
   }

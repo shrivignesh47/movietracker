@@ -369,7 +369,8 @@ export async function seatLayout(show, preferences, { signal } = {}) {
     }
   }
   const path = show.platform === 'bookmyshow' ? '/bookmyshow-seat-layout' : '/seat-layout';
-  const response = await EF.post(path, request, { timeout: 7000, signal });
+  // The BMS layout function may retry once while the upstream show snapshot warms.
+  const response = await EF.post(path, request, { timeout: show.platform === 'bookmyshow' ? 16000 : 7000, signal });
   return hasAmbiguousGeometry(response.data)
     ? { ...response, data: { available: false, reason: 'ambiguous_geometry' } }
     : response;

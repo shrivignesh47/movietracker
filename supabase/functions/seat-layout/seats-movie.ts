@@ -84,3 +84,24 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
     screen_side: map.screen_side === "top" ? "top" : "bottom", rows,
   };
 }
+
+/**
+ * Fetch a live layout with one bounded retry. The upstream can respond before
+ * its per-show snapshot is warm; a single retry avoids turning that transient
+ * miss into a dead-end 3D view while keeping the request bounded.
+ */
+export async function fetchSeatsMovieLayout(url: URL, show: Show, fetcher = fetch) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const reply = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(6500) });
+      if (reply.ok) {
+        const layout = normalizeSeatsMovieLayout(await reply.json(), show);
+        if (layout) return layout;
+      }
+    } catch {
+      // Retry one upstream timeout or transient error, then fail closed.
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return null;
+}
