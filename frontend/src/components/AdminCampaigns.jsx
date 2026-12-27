@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Mail, Send } from 'lucide-react';
 import { emailCampaigns } from '../api';
+import { campaignFields, campaignTemplates } from '../campaignTemplates';
 
 const segments = {
-  all: 'All opted-in customers',
+  all: 'Registered accounts opted in to offers',
   checkout: 'Started checkout without paying',
   inactive: 'Signed up without setting an alert',
   paid: 'Recent paying customers',
@@ -19,6 +20,11 @@ export default function AdminCampaigns() {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [templateId, setTemplateId] = useState('');
+  const [details, setDetails] = useState({});
+  const template = campaignTemplates.find(([id]) => id === templateId);
+  const fields = template ? [...new Set([...template.slice(2).join(' ').matchAll(/\{(\w+)\}/g)]
+    .map(([, field]) => field))] : [];
 
   async function request(input) {
     const { data, error } = await emailCampaigns(input);
@@ -63,26 +69,62 @@ export default function AdminCampaigns() {
     }
   }
 
-  const edit = (patch) => { setPreview(null); setDraft({ ...draft, ...patch }); };
+  const edit = (patch) => {
+    setPreview(null);
+    setDraft((previous) => ({ ...previous, ...patch }));
+  };
+
+  function applyTemplate() {
+    const fill = (value) => value.replace(/\{(\w+)\}/g, (_, field) => details[field].trim());
+    const subject = fill(template[2]).replace(/[\r\n]+/g, ' ');
+    const message = fill(template[3]);
+    if (subject.length > 120 || message.length > 3600) {
+      setFeedback('Shorten the template details to fit the subject and message limits.');
+      return;
+    }
+    edit({ subject, message });
+    setFeedback('Template applied. Review the subject and message before queueing.');
+  }
   return <div className="grid gap-5 xl:grid-cols-2">
     <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
+      <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
+        <label className="block text-sm">Campaign template
+          <select className="glass-input mt-1" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+            <option value="">Write your own</option>
+            {campaignTemplates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        {template && <>
+          {fields.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
+            {fields.map((field) => <label className="text-sm" key={field}>{campaignFields[field][0]}
+              <input className="glass-input mt-1" value={details[field] ?? ''} maxLength={field === 'link' ? 1000 : 100}
+                placeholder={campaignFields[field][1]}
+                onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />
+            </label>)}
+          </div>}
+          <button type="button" className="btn-outline" disabled={fields.some((field) => !details[field]?.trim())}
+            onClick={applyTemplate}>Use template</button>
+        </>}
+      </fieldset>
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
         <label className="text-sm">Audience
-          <select className="glass-input mt-1" value={draft.segment} onChange={(event) => edit({ segment: event.target.value })}>
+          <select className="glass-input mt-1" value={draft.segment} disabled={busy}
+            onChange={(event) => edit({ segment: event.target.value, days: draft.days || 30 })}>
             {Object.entries(segments).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
         <label className="text-sm">Lookback days
-          <input type="number" className="glass-input mt-1" min="1" max="90" required value={draft.days}
+          <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy || draft.segment === 'all'} value={draft.days}
             onChange={(event) => edit({ days: Number(event.target.value) })} />
         </label>
       </div>
+      <p className="text-xs text-white/60">Recipients are drawn from verified account emails that opted in. Preview shows the eligible count.</p>
       <label className="block text-sm">Subject
-        <input className="glass-input mt-1" required maxLength={120} value={draft.subject} onChange={(event) => edit({ subject: event.target.value })} />
+        <input className="glass-input mt-1" required maxLength={120} disabled={busy} value={draft.subject} onChange={(event) => edit({ subject: event.target.value })} />
       </label>
       <label className="block text-sm">Message
-        <textarea rows={6} className="glass-input mt-1" required maxLength={3600} value={draft.message} onChange={(event) => edit({ message: event.target.value })} />
+        <textarea rows={6} className="glass-input mt-1" required maxLength={3600} disabled={busy} value={draft.message} onChange={(event) => edit({ message: event.target.value })} />
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={busy || !draft.days} className="btn-outline" onClick={() => run('preview')}>Preview audience</button>
