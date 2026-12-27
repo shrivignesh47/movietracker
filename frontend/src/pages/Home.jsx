@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Bell, Zap, MapPin, Languages, Timer, Shield, ArrowRight,
@@ -13,6 +13,8 @@ import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
 
 import { featuredMovies } from '../trackerOffers';
+import { regionalFeatures } from '../regionalFeatures';
+import { matchMovie, movieSlug, openMovie } from '../movieNavigation';
 
 function ReleaseCountdown({ releaseAt }) {
   const [now, setNow] = useState(Date.now);
@@ -72,11 +74,34 @@ const FEATURES = [
 
 export default function Home() {
   const navigate = useNavigate();
-  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible, featured = featuredMovies, freeAccess } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible, featured: manual = featuredMovies, featureMode, freeAccess } = usePublicPricing();
   const [params, setParams] = useSearchParams();
   const [slide, setSlide] = useState(0);
+  const [catalogue, setCatalogue] = useState(null);
+  const [regional, setRegional] = useState(null);
+  const city = catalogue?.city ?? getBrowseCity();
+  useEffect(() => {
+    if (featureMode !== 'trending' || !catalogue?.list?.length) return;
+    let active = true;
+    function refresh() {
+      regionalFeatures(catalogue.city.code, catalogue.list).then((movies) => {
+        if (active) setRegional({ catalogue, movies });
+      });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 5 * 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [catalogue, featureMode]);
+  const featured = useMemo(() => {
+    if (featureMode === 'hidden') return [];
+    if (featureMode === 'trending' && regional?.catalogue === catalogue && regional?.movies.length) return regional.movies;
+    return manual;
+  }, [featureMode, regional, catalogue, manual]);
   const feature = featured[slide % featured.length];
-  const promoMovie = featured.find((movie) => movie.id === params.get('alert'));
+  const promoMovie = [...featured, ...manual, ...(regional?.catalogue === catalogue ? regional?.movies ?? [] : [])]
+    .find((movie) => movie.id === params.get('alert'));
+  const promoListing = promoMovie?.source_movie_id ? promoMovie
+    : promoMovie && matchMovie(catalogue?.list ?? [], movieSlug(promoMovie.title));
   const promoOpen = Boolean(promoMovie);
   useEffect(() => {
     if (featured.length < 2 || promoOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -118,15 +143,20 @@ export default function Home() {
                 onError={(event) => { event.currentTarget.hidden = true; }} />}
             </div>
             <div className="min-w-0">
-              <p className="mb-3 text-xs font-bold uppercase tracking-widest text-rose-300">First-day booking alerts</p>
+              <p className="mb-3 text-xs font-bold uppercase tracking-widest text-rose-300">
+                {feature.regional ? `Trending in ${city.name}` : 'First-day booking alerts'}
+              </p>
               <h1 id="movie-feature" className="font-display text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-7xl">
                 {feature.title}
               </h1>
-              <p className="mb-3 mt-5 flex items-center gap-2 text-sm font-semibold text-white/85">
+              {feature.release_at && <><p className="mb-3 mt-5 flex items-center gap-2 text-sm font-semibold text-white/85">
                 <CalendarDays className="shrink-0 text-rose-300" size={17} aria-hidden="true" />
                 India release <time dateTime={feature.release_at}>{new Date(feature.release_at).toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' })}</time>
               </p>
-              <ReleaseCountdown key={feature.id + feature.release_at} releaseAt={feature.release_at} />
+              <ReleaseCountdown key={feature.id + feature.release_at} releaseAt={feature.release_at} /></>}
+              {feature.regional && <p className="mt-4 text-sm font-semibold text-rose-200">
+                {[feature.rating && `★ ${feature.rating.toFixed(1)}/10`, feature.busy > 0 && 'Seats filling at select shows'].filter(Boolean).join(' · ')}
+              </p>}
               <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/70 sm:text-base">
                 Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.
               </p>
@@ -139,8 +169,8 @@ export default function Home() {
                 <button type="button" onClick={() => setPromoOpen(true)} className="btn-primary justify-center px-5 py-3 text-sm">
                   <Bell size={17} /> Set booking alert <ArrowRight size={17} />
                 </button>
-                <button type="button" onClick={scrollToTracker} className="btn-outline px-5 py-3 text-sm">
-                  Browse movies <ChevronDown size={16} />
+                <button type="button" onClick={feature.regional ? () => openMovie(navigate, city.code, feature) : scrollToTracker} className="btn-outline px-5 py-3 text-sm">
+                  {feature.regional ? 'See showtimes' : 'Browse movies'} <ChevronDown size={16} />
                 </button>
               </div>
             </div>
@@ -171,7 +201,7 @@ export default function Home() {
         </div>
       </section>
 
-      <TrackerSection />
+      <TrackerSection onCatalogue={setCatalogue} />
 
       {/* ================= LIVE HYPE ================= */}
       <HypeMeter />
@@ -285,7 +315,9 @@ export default function Home() {
       <AlertModal
         open={promoOpen}
         onClose={() => setPromoOpen(false)}
-        initial={{ movieTitle: promoMovie?.title || '', cityCode: getBrowseCity().code, cityName: getBrowseCity().name }}
+        initial={{ movieTitle: promoMovie?.title || '', cityCode: city.code, cityName: city.name,
+          source: promoListing?.source, sourceMovieId: promoListing?.source_movie_id, slug: promoListing?.slug,
+          altSourceMovieId: promoListing?.alt_movie_id, altSlug: promoListing?.alt_slug }}
         showCity
         prebooking
         tgStatus={tgStatus}

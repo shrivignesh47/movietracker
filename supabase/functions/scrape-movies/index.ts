@@ -206,7 +206,7 @@ function parseDistrictMovies(html: string, cityCode: string): any[] {
   }
 
   // --- layer 3: JSON-LD ItemList (name/URL/poster fallback) ---------------
-  const ld = new Map<string, { name: string; slug: string; image: string | null }>();
+  const ld = new Map<string, { name: string; slug: string; image: string | null; rating: number | null }>();
   const scriptRe = /<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi;
   while ((m = scriptRe.exec(html))) {
     let data: any;
@@ -216,11 +216,13 @@ function parseDistrictMovies(html: string, cityCode: string): any[] {
       continue;
     }
     const items = Array.isArray(data?.itemListElement) ? data.itemListElement : [];
-    for (const item of items) {
+    for (const entry of items) {
+      const item = entry?.item ?? entry;
       const url: string = item?.url ?? "";
       const mt = url.match(/\/movies\/([a-z0-9-]+)-movie-tickets-(MV\d+)/i);
       if (mt && item?.name && !ld.has(mt[2])) {
-        ld.set(mt[2], { name: String(item.name), slug: mt[1], image: item.image || null });
+        ld.set(mt[2], { name: String(item.name), slug: mt[1], image: item.image || null,
+          rating: aggregateRating(item.aggregateRating) });
       }
     }
   }
@@ -279,6 +281,7 @@ function parseDistrictMovies(html: string, cityCode: string): any[] {
       slug,
       title,
       poster_url: card?.poster ?? md?.image ?? list?.image ?? null,
+      rating: list?.rating ?? null,
       language,
       genre: md?.genres?.length ? md.genres.join(", ") : null,
       duration: md?.duration ?? null,
@@ -373,6 +376,7 @@ async function scrapeBookMyShow(cityCode: string) {
           slug: movieSlug,
           title: String(title).trim(),
           poster_url: card?.image?.url ?? null,
+          rating: aggregateRating(card?.aggregateRating ?? card?.analytics?.aggregateRating),
           language: langRaw ? bmsTitleCase(langRaw) : null,
           genre: genreRaw ? genreRaw.split("|").filter(Boolean).map(bmsTitleCase).join(", ") : null,
           duration: null,
@@ -597,6 +601,7 @@ function mergeMovieLists(bmsList: any[], districtList: any[]) {
       hit.alt_movie_id = m.source_movie_id;
       hit.alt_slug = m.slug ?? null;
       if (!hit.poster_url) hit.poster_url = m.poster_url ?? null;
+      if (hit.rating == null) hit.rating = m.rating ?? null;
       if (!hit.language && m.language) hit.language = m.language;
       if (!hit.genre && m.genre) hit.genre = m.genre;
       if (!hit.duration && m.duration) hit.duration = m.duration;
@@ -612,4 +617,11 @@ function mergeMovieLists(bmsList: any[], districtList: any[]) {
   }
 
   return { movies: out, folded };
+}
+
+function aggregateRating(input: any): number | null {
+  const value = Number(input?.ratingValue);
+  const best = Number(input?.bestRating ?? 5);
+  if (!Number.isFinite(value) || !Number.isFinite(best) || value <= 0 || best <= 0 || value > best) return null;
+  return Math.round(value / best * 100) / 10;
 }

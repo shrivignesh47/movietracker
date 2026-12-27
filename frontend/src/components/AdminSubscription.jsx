@@ -22,6 +22,7 @@ export default function AdminSubscription({ featured = false }) {
         entries: featured ? (data.featured_movies ?? featuredMovies).map((movie) => ({
           ...movie, release_at: releaseInput(movie.release_at),
         })) : availablePackages(data),
+        featureMode: data.featured_movie_mode ?? 'manual',
         free: data.tracker_free_access === true,
         visible: data.plan_visible !== false,
         booster: (data.tracker_booster_paise ?? 1000) / 100,
@@ -42,13 +43,16 @@ export default function AdminSubscription({ featured = false }) {
       const now = new Date().toISOString();
       if (featured) {
         const entries = config.entries.map((movie) => ({
-          ...movie, title: movie.title.trim(), poster_url: movie.poster_url.trim(),
-          release_at: new Date(movie.release_at.slice(0, 16) + ':00+05:30').toISOString(),
+          ...movie, title: movie.title.trim(), poster_url: (movie.poster_url ?? '').trim(),
+          release_at: movie.release_at ? new Date(movie.release_at.slice(0, 16) + ':00+05:30').toISOString() : null,
         }));
         if (entries.some(({ poster_url }) => poster_url && new URL(poster_url).protocol !== 'https:')) {
           throw new Error('Use HTTPS poster URLs.');
         }
-        const { error } = await settings.set('featured_movies', entries);
+        const { error } = await supabase.from('settings').upsert([
+          { key: 'featured_movies', value: entries, updated_at: now },
+          { key: 'featured_movie_mode', value: config.featureMode, updated_at: now },
+        ], { onConflict: 'key' });
         if (error) throw error;
       } else {
         if (config.entries.some((entry) => entry.movie_titles?.split(/\r?\n/)
@@ -97,7 +101,18 @@ export default function AdminSubscription({ featured = false }) {
           value={config.extraMovie} onChange={(event) => setConfig({ ...config, extraMovie: event.target.value })} />
       </label>
     </section>}
-    {featured && <p className="text-sm text-white/65">Visible movies appear in this order. Release times use India Standard Time.</p>}
+    {featured && <section className="admin-card space-y-3 p-5">
+      <label className="block text-sm">Homepage card
+        <select className="glass-input mt-1" value={config.featureMode}
+          onChange={(event) => setConfig({ ...config, featureMode: event.target.value })}>
+          <option value="manual">Choose featured movies</option>
+          <option value="trending">Show regional trends automatically</option>
+          <option value="hidden">Hide featured card</option>
+        </select>
+      </label>
+      <p className="text-sm text-white/65">In automatic mode, the card uses the visitor’s selected city, showtime availability and ratings when provided. The list below is the fallback.</p>
+      <p className="text-sm text-white/65">Visible movies rotate in this order. Release times use India Standard Time.</p>
+    </section>}
     {config.entries.map((entry, index) => <section key={entry.id} className="admin-card space-y-3 p-5">
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex min-w-48 flex-1 items-center gap-3 text-sm">{featured ? 'Movie' : 'Package'}
@@ -114,10 +129,10 @@ export default function AdminSubscription({ featured = false }) {
       </div>
       {featured ? <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">Poster URL
-          <input type="url" className="glass-input mt-1" value={entry.poster_url} onChange={(event) => edit(entry.id, { poster_url: event.target.value })} />
+          <input type="url" className="glass-input mt-1" value={entry.poster_url ?? ''} onChange={(event) => edit(entry.id, { poster_url: event.target.value })} />
         </label>
         <label className="text-sm">Release time (IST)
-          <input type="datetime-local" required className="glass-input mt-1" value={entry.release_at}
+          <input type="datetime-local" className="glass-input mt-1" value={entry.release_at}
             onChange={(event) => edit(entry.id, { release_at: event.target.value })} />
         </label>
       </div> : <div className="grid gap-3 sm:grid-cols-3">

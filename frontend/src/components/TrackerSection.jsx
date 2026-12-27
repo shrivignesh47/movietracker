@@ -62,7 +62,7 @@ function moviePath(cityCode, movie) {
   return '/movies/' + encodeURIComponent(movie.source) + '/' + encodeURIComponent(movie.source_movie_id) + '?' + query;
 }
 
-export default function TrackerSection() {
+export default function TrackerSection({ onCatalogue }) {
   const navigate = useNavigate();
   const [city, setCity] = useState(getBrowseCity);
   const [cityOpen, setCityOpen] = useState(false);
@@ -131,6 +131,9 @@ export default function TrackerSection() {
   }, [city.code, retry]);
 
   const current = result?.city === city.code && result.retry === retry ? result : null;
+  useEffect(() => {
+    onCatalogue?.({ city, list: current?.list });
+  }, [onCatalogue, city, current]);
   const catalogue = useMemo(() => (current?.list || []).filter((movie) =>
     release === 'all' || (release === 'upcoming' ? movie.release_status === 'upcoming' : movie.release_status !== 'upcoming')),
   [current, release]);

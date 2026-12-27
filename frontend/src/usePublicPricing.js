@@ -31,6 +31,7 @@ export default function usePublicPricing() {
             freeAccess: config.data.tracker_free_access === true,
             packages,
             featured: (config.data.featured_movies ?? featuredMovies).filter((item) => item.active),
+            featureMode: config.data.featured_movie_mode ?? 'manual',
           }),
         }));
       }).catch(() => {
