@@ -100,8 +100,8 @@ export default function Home() {
   const feature = featured[slide % featured.length];
   const promoMovie = [...featured, ...manual, ...(regional?.catalogue === catalogue ? regional?.movies ?? [] : [])]
     .find((movie) => movie.id === params.get('alert'));
-  const promoListing = promoMovie?.source_movie_id ? promoMovie
-    : promoMovie && matchMovie(catalogue?.list ?? [], movieSlug(promoMovie.title));
+  const promoListing = promoMovie && (matchMovie(catalogue?.list ?? [], promoMovie.slug || movieSlug(promoMovie.title),
+    promoMovie.source_movie_id) || (promoMovie.source_movie_id ? promoMovie : null));
   const promoOpen = Boolean(promoMovie);
   useEffect(() => {
     if (featured.length < 2 || promoOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -160,7 +160,7 @@ export default function Home() {
               <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/70 sm:text-base">
                 Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.
               </p>
-              {!freeAccess && feature.id === 'doomsday' && doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
+              {!freeAccess && movieSlug(feature.title) === 'avengers-doomsday' && doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
                 {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
                 <span className="text-2xl font-black text-white">{doomsday}</span>
                 <span className="text-xs text-white/65">one-time alert</span>

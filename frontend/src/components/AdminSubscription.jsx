@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { settings, supabase } from '../api';
+import { movies, settings, supabase } from '../api';
 import { availablePackages, featuredMovies } from '../trackerOffers';
+import CitySearch from './CitySearch';
+import { getBrowseCity } from './TrackerSection';
+
+const movieKey = (movie) => movie.source_movie_id ? `${movie.source}:${movie.source_movie_id}` : '';
 
 function releaseInput(value) {
   const time = Date.parse(value);
@@ -13,6 +17,27 @@ export default function AdminSubscription({ featured = false }) {
   const [config, setConfig] = useState(null);
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [city, setCity] = useState(getBrowseCity);
+  const [catalogue, setCatalogue] = useState(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!featured) return;
+    let active = true;
+    const key = city.code;
+    movies('both', key).then(({ data }) => {
+      if (!active) return;
+      const valid = (data?.movies ?? []).filter((movie) => movieKey(movie) && movie.title);
+      const options = [...new Map(valid.map((movie) => [movieKey(movie), movie])).values()]
+        .sort((a, b) => a.title.localeCompare(b.title));
+      setCatalogue({ key, retry, options, failed: Boolean(data?.blocked && !options.length) });
+    }).catch(() => {
+      if (active) setCatalogue({ key, retry, options: [], failed: true });
+    });
+    return () => { active = false; };
+  }, [featured, city.code, retry]);
+  const current = catalogue?.key === city.code && catalogue.retry === retry ? catalogue : null;
+  const options = current?.options ?? [];
   useEffect(() => {
     let current = true;
     settings.get().then(({ data, error }) => {
@@ -36,12 +61,28 @@ export default function AdminSubscription({ featured = false }) {
     setConfig((previous) => ({ ...previous, entries: previous.entries.map((entry) => entry.id === id ? { ...entry, ...patch } : entry) }));
   }
 
+  function selectMovie(id, key) {
+    const movie = options.find((item) => movieKey(item) === key);
+    if (!movie) return;
+    edit(id, {
+      title: movie.title,
+      poster_url: movie.poster_url?.startsWith('https://') ? movie.poster_url : '',
+      release_at: /^\d{4}-\d{2}-\d{2}$/.test(movie.release_date ?? '') ? `${movie.release_date}T00:00` : '',
+      source: movie.source,
+      source_movie_id: movie.source_movie_id,
+      slug: movie.slug ?? null,
+      alt_movie_id: movie.alt_movie_id ?? null,
+      alt_slug: movie.alt_slug ?? null,
+    });
+  }
+
   async function save(event) {
     event.preventDefault();
     setSaving(true);
     try {
       const now = new Date().toISOString();
       if (featured) {
+        if (config.entries.some((movie) => !movie.title?.trim())) throw new Error('Select a movie for each card.');
         const entries = config.entries.map((movie) => ({
           ...movie, title: movie.title.trim(), poster_url: (movie.poster_url ?? '').trim(),
           release_at: movie.release_at ? new Date(movie.release_at.slice(0, 16) + ':00+05:30').toISOString() : null,
@@ -112,12 +153,30 @@ export default function AdminSubscription({ featured = false }) {
       </label>
       <p className="text-sm text-white/65">In automatic mode, the card uses the visitor’s selected city, showtime availability and ratings when provided. The list below is the fallback.</p>
       <p className="text-sm text-white/65">Visible movies rotate in this order. Release times use India Standard Time.</p>
+      <div className="max-w-sm">
+        <CitySearch source="both" value={city.code} label={city.name} placeholder="Search catalogue city"
+          onChange={(code, name) => { if (code) setCity({ code, name }); }} />
+      </div>
+      {!current && <p role="status" className="text-sm text-white/65">Loading movies for {city.name}…</p>}
+      {current && !options.length && <div className="flex flex-wrap items-center gap-3 text-sm text-white/65">
+        <p role="status">{current.failed ? 'Could not load movies.' : 'No movies listed for this city.'}</p>
+        <button type="button" className="btn-outline px-3 py-1.5" onClick={() => setRetry((value) => value + 1)}>Retry</button>
+      </div>}
     </section>}
     {config.entries.map((entry, index) => <section key={entry.id} className="admin-card space-y-3 p-5">
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex min-w-48 flex-1 items-center gap-3 text-sm">{featured ? 'Movie' : 'Package'}
-          <input className="glass-input" required maxLength={90} value={featured ? entry.title : entry.name}
-            onChange={(event) => edit(entry.id, { [featured ? 'title' : 'name']: event.target.value })} />
+          {featured ? <select className="glass-input" required disabled={!options.length}
+            value={options.some((movie) => movieKey(movie) === movieKey(entry)) ? movieKey(entry) : entry.title ? 'saved' : ''}
+            onChange={(event) => selectMovie(entry.id, event.target.value)}>
+            <option value="" disabled>Select a movie</option>
+            {entry.title && <option value="saved" disabled>{entry.title} (saved)</option>}
+            {options.map((movie) => <option key={movieKey(movie)} value={movieKey(movie)}
+              disabled={config.entries.some((other) => other.id !== entry.id && movieKey(other) === movieKey(movie))}>
+              {movie.title}{movie.language ? ` · ${movie.language}` : ''}
+            </option>)}
+          </select> : <input className="glass-input" required maxLength={90} value={entry.name}
+            onChange={(event) => edit(entry.id, { name: event.target.value })} />}
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={entry.active} onChange={(event) => edit(entry.id, { active: event.target.checked })} /> Visible
@@ -128,9 +187,11 @@ export default function AdminSubscription({ featured = false }) {
           setConfig({ ...config, entries: config.entries.filter((item) => item.id !== entry.id) })}><Trash2 size={15} /></button>
       </div>
       {featured ? <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Poster URL
-          <input type="url" className="glass-input mt-1" value={entry.poster_url ?? ''} onChange={(event) => edit(entry.id, { poster_url: event.target.value })} />
-        </label>
+        <div className="flex items-center gap-3 text-sm text-white/65">
+          {entry.poster_url ? <img key={entry.poster_url} src={entry.poster_url} alt="" className="h-20 w-14 rounded-lg object-contain bg-black/30"
+            onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+          <span>{entry.poster_url ? 'Catalogue poster' : 'No poster available'}</span>
+        </div>
         <label className="text-sm">Release time (IST)
           <input type="datetime-local" className="glass-input mt-1" value={entry.release_at}
             onChange={(event) => edit(entry.id, { release_at: event.target.value })} />
