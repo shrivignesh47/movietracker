@@ -40,6 +40,9 @@ export default function TheatreYouTubePlayer({ src, title, onEnd, onError }) {
     frame.title = title;
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
     frame.allow = 'autoplay; encrypted-media';
+    // Playback is controlled by MovieTracker's Stop button. Prevent pointer
+    // hover over the cross-origin player from exposing its overlay controls.
+    frame.style.pointerEvents = 'none';
     container.append(frame);
 
     let player;

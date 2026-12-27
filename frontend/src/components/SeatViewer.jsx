@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -7,7 +7,7 @@ import { recommendSeats } from '../seatRecommendations';
 import { seatMapColumnCount, seatMapRows, seatMapScreenBounds, seatMapScreenSpan, seatRowDepths } from '../seatMapGeometry';
 import { bookMyShowSeatUrl, mappedSeatCounts, seatPricesForShow, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import SeatPreview from './SeatPreview';
-import { TheatreNavigation } from '../theatreNavigation';
+import './theatre-view.css';
 
 const TheatreView = lazy(() => import('./TheatreView'));
 
@@ -66,7 +66,7 @@ export function seatMetrics(rowCount, columns, screenAtBottom, rowIndex, column)
   return { distance: Math.round(distance), viewAngle, offAngle, quality };
 }
 
-export default function SeatViewer({ show, movie, onClose, initialSeat = null, initialLayout, initialPartySize = 2, preferences }) {
+export default function SeatViewer({ show, movie, onClose, initialSeat = null, initialLayout, initialPartySize = 2, initial3D = false, preferences }) {
   const dialogRef = useRef(null);
   const scrollerRef = useRef(null);
   const zoomAnchorRef = useRef(null);
@@ -76,8 +76,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const [rowIndex, setRowIndex] = useState(-1);
   const [selected, setSelected] = useState(initialSeat?.selectedForMap === false ? null : initialSeat);
   const [inspected, setInspected] = useState(initialSeat);
-  const theatreNavigation = useContext(TheatreNavigation);
-  const showTheatre = theatreNavigation?.active;
+  const [showTheatre, setShowTheatre] = useState(initial3D);
   const modeButton = useRef(null);
   const backButton = useRef(null);
   const [highlight, setHighlight] = useState(null);
@@ -431,8 +430,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   };
 
   function backToMap() {
-    theatreNavigation.back();
-    requestAnimationFrame(() => modeButton.current?.focus());
+    setShowTheatre(false);
+    requestAnimationFrame(() => modeButton.current?.focus({ preventScroll: true }));
   }
 
   useLayoutEffect(() => {
@@ -487,13 +486,18 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           <button type="button" onClick={onClose} className="btn-outline px-3 py-2 text-sm">
             <ArrowLeft size={15} aria-hidden="true" /> Back to showtimes
           </button>
-          {theatreNavigation && <button ref={modeButton} type="button"
-            onClick={() => { setPopup(null); theatreNavigation.open(show, movie, inspected || selected); }}
+          <button ref={modeButton} type="button"
+            onClick={() => { setPopup(null); setShowTheatre(true); }}
             className="btn-primary px-3 py-2 text-sm">
             <Box size={16} aria-hidden="true" /> Explore theatre in 3D
-          </button>}
+          </button>
         </div>}
-        {showTheatre && rows.length > 0 && <Suspense fallback={<p role="status" className="mt-5 text-sm text-white/70">Loading 3D theatre…</p>}>
+        {showTheatre && rows.length > 0 && <Suspense fallback={<div className="theatre-load-preview" role="status">
+          <SeatPreview rows={rows} best={recommended} screenSide={layout?.screen_side}
+            label="Selected show seat map while the 3D view loads" className="theatre-load-preview-map" />
+          <span className="theatre-load-spinner" aria-hidden="true" />
+          <span>Preparing theatre view</span>
+        </div>}>
           <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={inspected || selected}
             recommended={recommended ?? recommendSeats(rows, 1, { ...preferences, screenSide: layout.screen_side })}
             sectionName={zoneNameFor} onBack={backToMap} />

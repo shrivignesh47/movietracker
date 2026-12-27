@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { TheatreNavigation, theatrePreviewIdentity, theatrePreviewPath } from './theatreNavigation';
+import { theatrePreviewIdentity } from './theatreNavigation';
 import { movies, theaters } from './api';
 import { matchMovie } from './movieNavigation';
 import { bookMyShowSeatUrl, todayISO } from './showtimeFilters';
@@ -33,12 +33,9 @@ import Subscription from './pages/Subscription';
 // No login wall: browsing the tracker is open to everyone.
 // Sign-in is required to CREATE an alert (and to manage one).
 function RestoredTheatre({ preview }) {
-  const [active, setActive] = useState(true);
   const navigate = useNavigate();
-  return <TheatreNavigation.Provider value={{ active, open: () => setActive(true), back: () => setActive(false) }}>
-    <SeatViewer show={preview.show} movie={preview.movie} initialSeat={preview.initialSeat}
-      onClose={() => navigate(preview.theatreFrom, { replace: true, state: preview.theatreFrom.state })} />
-  </TheatreNavigation.Provider>;
+  return <SeatViewer show={preview.show} movie={preview.movie} initialSeat={preview.initialSeat} initial3D
+    onClose={() => navigate(preview.theatreFrom, { replace: true, state: preview.theatreFrom.state })} />;
 }
 
 function SharedTheatre({ search }) {
@@ -118,23 +115,10 @@ function SharedTheatre({ search }) {
 
 export default function App() {
   const location = useLocation();
-  const navigate = useNavigate();
-  const initialLocationKey = useRef(location.key);
   const preview = location.pathname === '/theatre-preview' && location.state?.show ? location.state : null;
-  const restored = preview && location.key === initialLocationKey.current;
-  const from = preview && !restored && preview.theatreFrom;
-  const theatreNavigation = {
-    active: Boolean(from),
-    open: (show, movie, initialSeat) => navigate(theatrePreviewPath(show, movie?.slug ||
-      (/^\/movies\/[^/]+\/([a-z0-9-]+)$/i.exec(location.pathname)?.[1])), {
-      state: { theatreFrom: location, show, movie, initialSeat },
-    }),
-    back: () => navigate(-1),
-  };
   return (
-    <TheatreNavigation.Provider value={theatreNavigation}>
-    <Routes location={from || location}>
-      <Route path="/theatre-preview" element={restored ? <RestoredTheatre preview={preview} />
+    <Routes>
+      <Route path="/theatre-preview" element={preview ? <RestoredTheatre preview={preview} />
         : <SharedTheatre search={location.search} />} />
       <Route element={<Layout />}>
         {/* Open tracker experience */}
@@ -172,6 +156,5 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
-    </TheatreNavigation.Provider>
   );
 }

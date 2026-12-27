@@ -1,4 +1,4 @@
-import { seatMapColumnCount, seatMapScreenBounds, seatMapScreenSpan, seatRowDepths } from './seatMapGeometry.js';
+import { seatMapColumnCount, seatMapScreenBounds, seatRowDepths } from './seatMapGeometry.js';
 
 export const THEATRE_SCREEN_Z = -4;
 const COLUMN_PITCH = 0.68;
@@ -8,7 +8,10 @@ export function theatreWidth(rows) {
   const { first, last } = seatMapScreenBounds(rows);
   const centre = (first + last) / 2;
   const edge = Math.max(centre - 1, seatMapColumnCount(rows) - centre) * COLUMN_PITCH;
-  return { edge: Math.max(3, edge) + 1.15, screenWidth: (last - first + 1) * COLUMN_PITCH * seatMapScreenSpan };
+  // The feed contains the physical seat grid, but no measured screen size.
+  // Derive a wide auditorium screen from the median seating span so it scales
+  // with each theatre layout instead of using one fixed world-space width.
+  return { edge: Math.max(3, edge) + 1.15, screenWidth: (last - first + 1) * COLUMN_PITCH * 0.92 };
 }
 
 export function theatreSightline(seat, screenWidth) {

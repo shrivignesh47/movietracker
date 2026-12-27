@@ -4,6 +4,8 @@ import { THEATRE_SCREEN_Z as screenZ } from './theatrePreview.js';
 
 const chairColors = { available: '#293a61', unavailable: '#222940', unknown: '#333247' };
 const labelColors = { available: '#a3f0ca', unavailable: '#f5aabc', unknown: '#d2c6e4' };
+const SCREEN_PIXEL_WIDTH = 960;
+const SCREEN_PIXEL_HEIGHT = 540;
 
 function coveGlow() {
   const canvas = document.createElement('canvas');
@@ -91,7 +93,9 @@ function buildHall(seats, { edge, screenWidth }) {
   const hall = new THREE.Group();
   const back = Math.max(0, ...seats.map(({ z }) => z));
   const rise = Math.max(0, ...seats.map(({ y }) => y));
-  const screenHeight = screenWidth * 9 / 16;
+  // A broad cinema screen follows the width inferred from the actual seat grid.
+  // The provider feed does not include measured physical screen dimensions.
+  const screenHeight = screenWidth * SCREEN_PIXEL_HEIGHT / SCREEN_PIXEL_WIDTH;
   const screenY = screenHeight / 2 + 0.85;
   const box = new THREE.BoxGeometry();
   const carpet = new THREE.MeshStandardMaterial({ color: '#10121a', roughness: 0.97 });
@@ -181,8 +185,11 @@ function buildHall(seats, { edge, screenWidth }) {
   const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 10, 8), fabric, occupied.length);
   const bodies = new THREE.InstancedMesh(new RoundedBoxGeometry(0.32, 0.36, 0.22, 1, 0.08), fabric, occupied.length);
   const legs = new THREE.InstancedMesh(new RoundedBoxGeometry(0.115, 0.14, 0.29, 1, 0.05), fabric, occupied.length * 2);
-  heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   occupied.forEach((seat, i) => {
+    sample.rotation.set(0, 0, 0);
+    sample.position.set(seat.x, seat.y + 0.93, seat.z + 0.03);
+    sample.updateMatrix();
+    heads.setMatrixAt(i, sample.matrix);
     sample.rotation.set(0, 0, 0);
     sample.position.set(seat.x, seat.y + 0.68, seat.z + 0.045);
     sample.updateMatrix();
@@ -197,23 +204,13 @@ function buildHall(seats, { edge, screenWidth }) {
     heads.setColorAt(i, color.set(['#d7a68c', '#ae765e', '#8c584b', '#bd9278'][i % 4]));
   });
   hall.add(heads, bodies, legs);
-  function animateAudience(time) {
-    occupied.forEach((seat, i) => {
-      const shift = Math.sin(time * 0.0013 + i * 1.9);
-      sample.position.set(seat.x + shift * 0.026, seat.y + 0.93 + shift * 0.009, seat.z + 0.03);
-      sample.rotation.set(0, 0, shift * 0.12);
-      sample.updateMatrix();
-      heads.setMatrixAt(i, sample.matrix);
-    });
-    heads.instanceMatrix.needsUpdate = true;
-  }
-  animateAudience(0);
-  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, occupied, animateAudience };
+  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY };
 }
 
-export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
-  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady) {
+  const mobile = window.matchMedia('(max-width: 700px), (pointer: coarse)').matches;
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !mobile, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.15 : 1.4));
   renderer.domElement.className = 'theatre-canvas';
   stage.append(renderer.domElement);
   const scene = new THREE.Scene();
@@ -236,6 +233,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   let seats = [];
   let world;
   let focusedId;
+  let seatPopup;
+  let seatPopupId;
+  const popupPoint = new THREE.Vector3();
   let frame = 0;
   let lastFrame = 0;
   let lastRendered = 0;
@@ -246,9 +246,12 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   let pitch = 0;
   let zoom = 1;
   let drag;
+  let pinch;
+  const activePointers = new Map();
   let ignoreClick = false;
   let cinemaFraming = false;
   let lightsDimmed = false;
+  let hasRendered = false;
 
   function positionCamera() {
     if (!world) return;
@@ -285,7 +288,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     viewAngles.y += yaw;
     viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pitch, -1.1, 1.1);
     targetCamera.quaternion.setFromEuler(viewAngles);
-    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 12, fitsScreen ? 175 : 126);
+    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 25, fitsScreen ? 105 : 82);
   }
 
   function render(time) {
@@ -309,20 +312,47 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       || camera.quaternion.angleTo(targetCamera.quaternion) > 0.002
       || Math.abs(camera.fov - targetCamera.fov) > 0.05
       || Math.abs(houseLights.intensity - lightLevel) > 0.025;
-    const animatedAudience = !motion.matches && world.occupied.length > 0;
-    if (animatedAudience) world.animateAudience(time);
     renderer.render(scene, camera);
     // Project the DOM player onto the same plane as the WebGL screen frame.
     screenTransform.copy(viewport).multiply(camera.projectionMatrix)
       .multiply(camera.matrixWorldInverse).multiply(screenPlane);
     screenElement.style.transform = `matrix3d(${screenTransform.elements.join(',')})`;
+    positionSeatPopup();
+    if (!hasRendered) {
+      hasRendered = true;
+      onReady?.();
+    }
     lastRendered = time;
     needsRender = false;
-    if (cameraMoving || animatedAudience) schedule();
+    if (cameraMoving) schedule();
   }
 
   function schedule() {
     if (!frame) frame = requestAnimationFrame(render);
+  }
+
+  function positionSeatPopup() {
+    if (!seatPopup || !seatPopupId || !world) return;
+    const seat = seats.find(({ id }) => id === seatPopupId);
+    if (!seat) { seatPopup.style.display = 'none'; return; }
+    popupPoint.set(seat.x, seat.y + 1.1, seat.z).project(camera);
+    if (popupPoint.z < -1 || popupPoint.z > 1 || Math.abs(popupPoint.x) > 1 || Math.abs(popupPoint.y) > 1) {
+      seatPopup.style.display = 'none';
+      return;
+    }
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    const x = (popupPoint.x + 1) * width / 2;
+    const y = (1 - popupPoint.y) * height / 2;
+    const popupWidth = seatPopup.offsetWidth;
+    const popupHeight = seatPopup.offsetHeight;
+    let left = x + 12;
+    if (left + popupWidth > width - 8) left = x - popupWidth - 12;
+    let top = y - popupHeight - 12;
+    if (top < 8) top = y + 12;
+    seatPopup.style.left = `${THREE.MathUtils.clamp(left, 8, Math.max(8, width - popupWidth - 8))}px`;
+    seatPopup.style.top = `${THREE.MathUtils.clamp(top, 8, Math.max(8, height - popupHeight - 8))}px`;
+    seatPopup.style.display = 'block';
   }
 
   function resize() {
@@ -351,7 +381,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     if (hit) onSeat(seats[hit.instanceId].id);
   }
   function zoomBy(factor) {
-    zoom = THREE.MathUtils.clamp(zoom * factor, 0.55, 1.35);
+    zoom = THREE.MathUtils.clamp(zoom * factor, 0.76, 1.24);
     positionCamera();
     needsRender = true;
     schedule();
@@ -365,27 +395,63 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
     schedule();
   }
   function pointerDown(event) {
-    if (event.button !== 0 || !event.isPrimary || screenElement.contains(event.target) || event.target.closest('button')) return;
+    if (event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)
+      || screenElement.contains(event.target) || event.target.closest('button')) return;
     ignoreClick = false;
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
+    if (event.pointerType === 'touch' && activePointers.size > 1) {
+      const pair = [...activePointers.values()].slice(-2);
+      pinch = { distance: Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y), zoom };
+      drag = null;
+      ignoreClick = true;
+      try { stage.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional on older browsers. */ }
+      return;
+    }
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw, pitch };
+    try { stage.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional on older browsers. */ }
   }
   function pointerMove(event) {
+    const point = activePointers.get(event.pointerId);
+    if (point) activePointers.set(event.pointerId, { ...point, x: event.clientX, y: event.clientY });
+    if (pinch && activePointers.size > 1) {
+      const pair = [...activePointers.values()].slice(-2);
+      const distance = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
+      if (pinch.distance > 0 && distance > 0) {
+        zoom = THREE.MathUtils.clamp(pinch.zoom * pinch.distance / distance, 0.76, 1.24);
+        snap = true;
+        positionCamera();
+        needsRender = true;
+        schedule();
+      }
+      return;
+    }
     if (!drag || event.pointerId !== drag.id) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
     if (!ignoreClick && Math.hypot(dx, dy) < 6) return;
     if (!ignoreClick) {
       ignoreClick = true;
-      stage.setPointerCapture(event.pointerId);
     }
-    yaw = THREE.MathUtils.clamp(drag.yaw + dx * 0.004, -0.85, 0.85);
-    pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.004, -0.55, 0.55);
+    yaw = THREE.MathUtils.clamp(drag.yaw + dx * 0.0035, -0.62, 0.62);
+    pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.0035, -0.38, 0.38);
+    // Follow finger movement immediately; easing on every pointer event makes
+    // the camera feel like it is trailing behind on mobile devices.
+    snap = true;
     positionCamera();
     needsRender = true;
     schedule();
   }
   function pointerUp(event) {
+    activePointers.delete(event.pointerId);
     if (drag?.id === event.pointerId) drag = null;
+    if (pinch) {
+      pinch = null;
+      drag = null;
+      ignoreClick = true;
+    }
+  }
+  function contextMenu(event) {
+    event.preventDefault();
   }
   function wheel(event) {
     if (screenElement.contains(event.target)) return;
@@ -402,8 +468,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       faceScreen();
     } else if (direction) {
       event.preventDefault();
-      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.85, 0.85);
-      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.55, 0.55);
+      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.62, 0.62);
+      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.38, 0.38);
       positionCamera();
       needsRender = true;
       schedule();
@@ -417,20 +483,28 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
   stage.addEventListener('lostpointercapture', pointerUp);
   stage.addEventListener('wheel', wheel, { passive: false });
   stage.addEventListener('keydown', keyDown);
+  stage.addEventListener('contextmenu', contextMenu);
   return {
     setSeats(nextSeats, dimensions) {
       if (world) disposeHall(world.hall);
       seats = nextSeats;
       world = buildHall(seats, dimensions);
       scene.add(world.hall);
-      const scale = world.screenWidth / 640;
-      screenPlane.set(scale, 0, 0, -320 * scale, 0, -scale, 0, world.screenY + 180 * scale,
+      const scale = world.screenWidth / SCREEN_PIXEL_WIDTH;
+      screenPlane.set(scale, 0, 0, -SCREEN_PIXEL_WIDTH / 2 * scale, 0, -scale, 0, world.screenY + SCREEN_PIXEL_HEIGHT / 2 * scale,
         0, 0, 1, screenZ, 0, 0, 0, 1);
       resize();
     },
     focus(id) {
       focusedId = id;
       faceScreen();
+    },
+    setSeatPopup(element, id) {
+      seatPopup = element;
+      seatPopupId = id;
+      if (seatPopup) seatPopup.style.display = 'none';
+      needsRender = true;
+      schedule();
     },
     faceScreen,
     setCinemaFraming(enabled) {
@@ -456,6 +530,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat) {
       stage.removeEventListener('lostpointercapture', pointerUp);
       stage.removeEventListener('wheel', wheel);
       stage.removeEventListener('keydown', keyDown);
+      stage.removeEventListener('contextmenu', contextMenu);
       cancelAnimationFrame(frame);
       if (world) disposeHall(world.hall);
       screenElement.remove();

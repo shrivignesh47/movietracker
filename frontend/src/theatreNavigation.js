@@ -1,7 +1,3 @@
-import { createContext } from 'react';
-
-export const TheatreNavigation = createContext(null);
-
 const fields = ['platform', 'city', 'date', 'venueCode', 'eventCode', 'sid', 'slug'];
 
 export function theatrePreviewPath(show, slug) {

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Armchair, Film, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
+import { Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import TheatreYouTubePlayer from './TheatreYouTubePlayer';
-import './theatre-view.css';
 
 const priceFormat = new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', minimumFractionDigits: 0,
@@ -14,6 +13,7 @@ const seatStates = { available: 'Available', unavailable: 'Already filled', unkn
 export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack }) {
   const stage = useRef(null);
   const videoLayer = useRef(null);
+  const seatPopup = useRef(null);
   const engine = useRef(null);
   const [screen] = useState(() => {
     const element = document.createElement('div');
@@ -24,11 +24,11 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [focusedId, setFocusedId] = useState(() => initialSeat
     ? `${initialSeat.rowIndex}:${initialSeat.column}`
     : firstPick ? `${recommended.rowIndex}:${firstPick.column}` : '');
-  const [hallView, setHallView] = useState(!focusedId);
+  const [hallView, setHallView] = useState(true);
+  const [sceneReady, setSceneReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [trailerVisible, setTrailerVisible] = useState(!initialSeat);
   const [cinemaFraming, setCinemaFraming] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -50,7 +50,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     const loseContext = () => setUnavailable(true);
     let scene;
     try {
-      scene = createTheatreScene(element, videoLayer.current, screen, chooseSeat);
+      scene = createTheatreScene(element, videoLayer.current, screen, chooseSeat, () => setSceneReady(true));
       engine.current = scene;
     } catch {
       setUnavailable(true);
@@ -64,11 +64,17 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   }, [screen, unavailable]);
 
   useEffect(() => {
-    engine.current?.setSeats(seats, dimensions);
+    if (!engine.current || !seats.length) return;
+    try {
+      engine.current.setSeats(seats, dimensions);
+    } catch {
+      setUnavailable(true);
+    }
   }, [seats, dimensions]);
 
   useEffect(() => {
     engine.current?.focus(hallView ? undefined : focused?.id);
+    engine.current?.setSeatPopup(seatPopup.current, hallView ? focused?.id : undefined);
   }, [focused?.id, hallView]);
 
   useEffect(() => {
@@ -87,13 +93,11 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
 
   function chooseSeat(id) {
     setFocusedId(id);
-    setHallView(!id);
-    if (id) {
-      setPlaying(false);
-      setTrailerVisible(false);
-      setCinemaFraming(false);
-    }
+    setHallView(true);
+    setCinemaFraming(false);
   }
+
+  function viewFromSeat() { if (focused) setHallView(false); }
 
   function showHall() {
     setHallView(true);
@@ -113,6 +117,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   function startTrailer() {
     setHallView(!focused);
     setCinemaFraming(true);
+    setVideoError(false);
     setPlaying(true);
   }
 
@@ -141,20 +146,22 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
             onClick={() => setCinemaFraming((enabled) => !enabled)}>
             <Monitor size={15} aria-hidden="true" /> Cinema view
           </button>
-          {!trailerVisible && trailer && !videoError && <button type="button" className="theatre-tool"
-            onClick={() => setTrailerVisible(true)} disabled={unavailable}>
-            <Film size={15} aria-hidden="true" /> Show trailer
-          </button>}
         </div>
       </div>
 
-      <div className="theatre-stage" ref={stage} tabIndex={unavailable ? -1 : 0}
+        <div className="theatre-stage" ref={stage} tabIndex={unavailable ? -1 : 0}
         role="group" aria-label="Auditorium, use arrow keys to look around and Home to face the screen">
         <div className="theatre-video-layer" ref={videoLayer} />
+        {!unavailable && !sceneReady && <div className="theatre-scene-loading" role="status" aria-label="Loading the theatre seat map">
+          <SeatPreview rows={rows} best={recommended} screenSide={screenSide}
+            label="Seat map preview while the 3D theatre loads" className="theatre-scene-loading-map" />
+          <span className="theatre-load-spinner" aria-hidden="true" />
+          <span>Loading theatre seats</span>
+        </div>}
         {!unavailable && <div className="theatre-stage-top">
           <div className="theatre-stage-controls" role="group" aria-label="Camera position">
             <button type="button" className="theatre-tool" aria-pressed={!hallView} disabled={!focused}
-              onClick={() => chooseSeat(focusedId)}><Armchair size={15} aria-hidden="true" /> From seat</button>
+              onClick={viewFromSeat}><Armchair size={15} aria-hidden="true" /> From seat</button>
             <button type="button" className="theatre-tool" aria-pressed={hallView && !cinemaFraming}
               onClick={showHall}>Whole hall</button>
           </div>
@@ -164,7 +171,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
               onClick={() => chooseSeat(id)}>{label}</button>)}
           </div>}
         </div>}
-        {!unavailable && focused && !hallView && <aside className="theatre-seat-overlay" aria-label="Selected seat details">
+        {!unavailable && focused && <aside ref={seatPopup} className="theatre-seat-overlay" aria-label="Selected seat details">
           <div className="theatre-seat-overlay-heading">
             <strong>Row {focused.row} · Seat {focused.label}</strong>
             {seatStates[focused.status] && <span className={`theatre-seat-state theatre-seat-state-${focused.status}`}>
@@ -193,8 +200,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
             {fullscreen ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}
           </button>}
         </div>}
-        {playing && <button type="button" className="theatre-playback-stop" onClick={stopTrailer}>
-          <Square size={13} aria-hidden="true" /> Stop trailer
+        {playing && <button type="button" className="theatre-playback-stop" aria-label="Stop movie preview" title="Stop preview" onClick={stopTrailer}>
+          <Square size={14} aria-hidden="true" />
         </button>}
         {fullscreenError && <p className="theatre-stage-notice" role="status">This browser couldn’t open fullscreen.</p>}
         {unavailable && <div className="theatre-no-webgl" role="status">
@@ -210,9 +217,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           <span><i className="theatre-swatch theatre-swatch-unknown" /> Unverified</span>
         </div>
         <p className="text-xs text-white/55">Seat layout from the map. Screen size and sightlines are estimated.</p>
-        {videoError && <p role="status" className="text-xs text-white/60">This trailer could not play.</p>}
-        {(playing || videoError) && trailer?.externalUrl && <a className="theatre-trailer-link" href={trailer.externalUrl}
-          target="_blank" rel="noopener noreferrer">Open on YouTube <ArrowUpRight size={13} aria-hidden="true" /></a>}
+        {videoError && <p role="status" className="text-xs text-white/60">Preview playback is unavailable.</p>}
       </div>}
 
       {!unavailable && createPortal(
@@ -220,17 +225,10 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           ? <TheatreYouTubePlayer title={`${title} trailer`} src={trailer.src} onEnd={stopTrailer} onError={markTrailerError} />
           : <video aria-label={`${title} trailer`} src={trailer.src} autoPlay playsInline
             onEnded={stopTrailer} onError={markTrailerError} />)
-          : trailerVisible && trailer && !videoError ? (
-            <button type="button" className="theatre-screen-play" aria-label={`Play ${title} trailer`}
-              onClick={startTrailer}>
-              {(trailer.thumbnail || movie?.poster_url) && <img src={trailer.thumbnail || movie.poster_url} alt=""
-                onError={(event) => { event.currentTarget.hidden = true; }} />}
-              <span className="theatre-screen-play-icon"><Play size={34} fill="currentColor" aria-hidden="true" /></span>
-              <span className="theatre-screen-caption">{title} trailer</span>
-            </button>
-          ) : trailerVisible ? <div className="theatre-screen-title"><strong>{title}</strong>
-            <span>{videoError ? 'Playback unavailable' : 'Trailer unavailable'}</span>
-          </div> : <div className="theatre-screen-idle" aria-hidden="true" />,
+          : <div className="theatre-screen-idle">
+            {trailer && <button type="button" className="theatre-screen-play-icon" aria-label={`Play ${title} preview`}
+              title="Play preview" onClick={startTrailer}><Play size={27} fill="currentColor" aria-hidden="true" /></button>}
+          </div>,
         screen,
       )}
     </section>
