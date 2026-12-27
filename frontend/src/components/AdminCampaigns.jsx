@@ -73,27 +73,32 @@ export default function AdminCampaigns() {
   }
   useEffect(() => { load().catch((error) => setFeedback(error.message)); }, []);
 
+  async function sendRemaining(id, remaining) {
+    while (remaining > 0) {
+      const { counts: next } = await request({ action: 'send', id });
+      setCounts(next);
+      const queued = next.queued ?? 0;
+      if (queued >= remaining) throw new Error('Sending paused. Refresh the campaign before continuing.');
+      remaining = queued;
+    }
+    setFeedback('Sending finished. Review the delivery results in Campaign activity.');
+  }
+
   async function run(action) {
     setBusy(true);
     setFeedback('');
     try {
       if (action === 'preview') setPreview(await request({ action, ...draft }));
-      else if (action === 'queue') {
+      else if (action === 'start') {
         const { id } = await request({ action, ...draft, poster_url: showMovieFields ? poster : null });
         setSelected(id);
+        const { counts: next } = await request({ action: 'status', id });
+        setCounts(next);
         await load();
-        setCounts((await request({ action: 'status', id })).counts);
-        setFeedback('Campaign queued. Review the audience before sending.');
+        if (!next.queued) throw new Error('No eligible recipients remained when sending started.');
+        await sendRemaining(id, next.queued);
       } else if (action === 'send') {
-        let remaining = counts.queued;
-        while (remaining > 0) {
-          const { counts: next } = await request({ action, id: selected });
-          setCounts(next);
-          const queued = next.queued ?? 0;
-          if (queued >= remaining) throw new Error('Sending paused. Refresh the campaign before continuing.');
-          remaining = queued;
-        }
-        setFeedback('Queue processed. Review the delivery outcomes above.');
+        await sendRemaining(selected, counts.queued);
       } else {
         setCounts((await request({ action, id: selected })).counts);
       }
@@ -118,12 +123,16 @@ export default function AdminCampaigns() {
       return;
     }
     edit({ subject, message });
-    setFeedback('Template applied. Review the subject and message before queueing.');
+    setFeedback('Template applied. Review the subject and message before sending.');
   }
   return <div className={hasCampaigns
     ? 'grid min-w-0 items-start gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,26rem),1fr))]'
     : 'max-w-3xl'}>
-    <form className="admin-card min-w-0 space-y-4 p-3 sm:p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
+    <form className="admin-card min-w-0 space-y-4 p-3 sm:p-5" onSubmit={(event) => {
+      event.preventDefault();
+      if (busy || !ready || !preview?.count) return;
+      if (window.confirm(`Send this campaign to the selected audience? Preview found ${preview.count} recipients.`)) run('start');
+    }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
       <fieldset className="min-w-0 space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
         <label className="block text-sm">Campaign template
@@ -197,14 +206,16 @@ export default function AdminCampaigns() {
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={busy || !draft.days} className="btn-outline" onClick={() => run('preview')}>Preview audience</button>
-        <button type="submit" disabled={busy || !preview?.count} className="btn-primary">Queue campaign</button>
+        <button type="submit" disabled={busy || !ready || !preview?.count} className="btn-primary">
+          <Send size={15} /> {busy ? 'Working…' : 'Send campaign'}
+        </button>
         {preview && <p className="text-sm text-white/70">{preview.count} recipients</p>}
       </div>
+      {history && !ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
       {!hasCampaigns && <p role="status" className="text-sm text-white/70 empty:hidden">{feedback}</p>}
     </form>
     {hasCampaigns && <section className="admin-card min-w-0 space-y-4 p-3 sm:p-5">
       <h3 className="font-bold">Campaign activity</h3>
-      {!ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
       <label className="block text-sm">Campaign
         <select className="glass-input mt-1 min-w-0 max-w-full truncate" value={selected} disabled={busy} onChange={(event) => {
           setSelected(event.target.value);
@@ -226,7 +237,7 @@ export default function AdminCampaigns() {
           const audience = history?.find((item) => item.id === selected)?.segment === 'account_notice'
             ? 'verified account holders' : 'opted-in recipients';
           if (window.confirm(`Send this campaign to up to ${counts.queued} ${audience}?`)) run('send');
-        }}><Send size={15} /> {busy ? 'Processing…' : 'Send campaign'}</button>
+        }}><Send size={15} /> {busy ? 'Processing…' : 'Resume sending'}</button>
       </div>}
       <p role="status" className="text-sm text-white/70">{feedback}</p>
     </section>}

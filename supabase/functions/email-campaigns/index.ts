@@ -28,10 +28,13 @@ Deno.serve(async (request) => {
       return json({ campaigns: data, smtp_ready: Boolean(relay),
         campaign_posters: relay ? await relaySupportsPosters(relay) : false, account_notices: true });
     }
-    if (input.action === "preview" || input.action === "queue") {
+    if (["preview", "queue", "start"].includes(input.action)) {
       if (!["all", "inactive", "checkout", "paid", "account_notice"].includes(input.segment) ||
           !Number.isSafeInteger(input.days) || input.days < 1 || input.days > 90) {
         return json({ error: "Choose an audience and a lookback from 1 to 90 days." }, 400);
+      }
+      if (input.action === "start" && !bookingEmailConfig()) {
+        return json({ error: "Campaign email relay is not configured." }, 503);
       }
       if (input.action === "preview") {
         const { count, error } = await db.rpc("campaign_audience", { p_segment: input.segment, p_days: input.days },
@@ -81,7 +84,7 @@ Deno.serve(async (request) => {
               method: "POST", redirect: "error", signal: AbortSignal.timeout(11000),
               headers: { Authorization: "Bearer " + config.token, "Content-Type": "application/json" },
               body: JSON.stringify({ id: job.id, recipient: job.recipient, subject: campaign.subject,
-                message, poster_url: inlinePoster }),
+                message, poster_url: inlinePoster, campaign: true }),
             });
             const result = await response.json().catch(() => null);
             if (response.ok && result?.outcome === "accepted") outcome = "accepted";
