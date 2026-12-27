@@ -35,6 +35,7 @@ export default function AdminCampaigns() {
   const cityCode = city?.code ?? defaultCity.code;
   const choices = catalogue?.code === cityCode ? catalogue.movies : null;
   const notice = draft.segment === 'account_notice';
+  const hasCampaigns = Boolean(history?.length);
   const poster = movie?.poster_url?.startsWith('https://') ? movie.poster_url : null;
   const templates = notice ? accountNoticeTemplates : campaignTemplates;
   const template = templates.find(([id]) => id === templateId);
@@ -114,7 +115,7 @@ export default function AdminCampaigns() {
     edit({ subject, message });
     setFeedback('Template applied. Review the subject and message before queueing.');
   }
-  return <div className="grid gap-5 xl:grid-cols-2">
+  return <div className={hasCampaigns ? 'grid gap-5 xl:grid-cols-2' : 'max-w-3xl'}>
     <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
       <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
@@ -191,12 +192,12 @@ export default function AdminCampaigns() {
         <button type="submit" disabled={busy || !preview?.count || (!notice && poster && !postersSupported)} className="btn-primary">Queue campaign</button>
         {preview && <p className="text-sm text-white/70">{preview.count} recipients</p>}
       </div>
+      {!hasCampaigns && <p role="status" className="text-sm text-white/70 empty:hidden">{feedback}</p>}
     </form>
-    <section className="admin-card space-y-4 p-5">
+    {hasCampaigns && <section className="admin-card space-y-4 p-5">
       <h3 className="font-bold">Campaign activity</h3>
-      {history && !ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
-      {history?.length === 0 && <p className="text-sm text-white/65">Queued campaigns will appear here.</p>}
-      {history?.length > 0 && <label className="block text-sm">Campaign
+      {!ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
+      <label className="block text-sm">Campaign
         <select className="glass-input mt-1" value={selected} disabled={busy} onChange={(event) => {
           setSelected(event.target.value);
           setCounts(null);
@@ -204,7 +205,7 @@ export default function AdminCampaigns() {
           <option value="">Select a campaign</option>
           {history.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.subject} · {campaign.audience_size}</option>)}
         </select>
-      </label>}
+      </label>
       {counts && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {outcomes.map((outcome) => <div key={outcome} className="rounded-lg border border-white/10 bg-white/5 p-2">
           <dt className="text-xs capitalize text-white/60">{outcome}</dt><dd className="font-bold">{counts[outcome] ?? 0}</dd>
@@ -219,6 +220,6 @@ export default function AdminCampaigns() {
         }}><Send size={15} /> {busy ? 'Processing…' : 'Send campaign'}</button>
       </div>}
       <p role="status" className="text-sm text-white/70">{feedback}</p>
-    </section>
+    </section>}
   </div>;
 }
