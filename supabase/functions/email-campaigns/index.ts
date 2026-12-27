@@ -45,7 +45,7 @@ Deno.serve(async (request) => {
         return json({ error: "Enter a subject and a message up to 3,600 characters." }, 400);
       }
       const posterUrl = input.poster_url;
-      if (posterUrl != null && (input.segment === "account_notice" || !validPoster(posterUrl))) {
+      if (posterUrl != null && !validPoster(posterUrl)) {
         return json({ error: "Choose a valid HTTPS movie poster for the campaign." }, 400);
       }
       const { data, error } = await db.rpc("queue_email_campaign", {
@@ -64,13 +64,14 @@ Deno.serve(async (request) => {
         .select("subject,message,segment,poster_url").eq("id", input.id).maybeSingle();
       if (campaignError) throw campaignError;
       if (!campaign) return json({ error: "Campaign not found." }, 404);
-      if (campaign.poster_url && !await relaySupportsPosters(config)) {
-        return json({ error: "The email relay does not support campaign posters yet." }, 503);
-      }
+      const posterUrl = campaign.poster_url;
+      const inlinePoster = posterUrl && await relaySupportsPosters(config) ? posterUrl : null;
       const { data: jobs, error } = await db.rpc("claim_email_campaign_batch", { p_campaign: input.id });
       if (error) throw error;
-      const message = campaign.segment === "account_notice" ? campaign.message
+      const body = campaign.segment === "account_notice" ? campaign.message
         : campaign.message + "\n\nManage offer emails: " + siteOrigin() + "/subscription#email-preferences";
+      const posterLink = posterUrl && !inlinePoster ? "\n\nMovie poster: " + posterUrl : "";
+      const message = body.length + posterLink.length <= 4000 ? body + posterLink : body;
       await Promise.all(jobs.map(async (job: { id: string; recipient: string | null }) => {
         let outcome = "skipped";
         if (job.recipient) {
@@ -80,7 +81,7 @@ Deno.serve(async (request) => {
               method: "POST", redirect: "error", signal: AbortSignal.timeout(11000),
               headers: { Authorization: "Bearer " + config.token, "Content-Type": "application/json" },
               body: JSON.stringify({ id: job.id, recipient: job.recipient, subject: campaign.subject,
-                message, poster_url: campaign.poster_url }),
+                message, poster_url: inlinePoster }),
             });
             const result = await response.json().catch(() => null);
             if (response.ok && result?.outcome === "accepted") outcome = "accepted";

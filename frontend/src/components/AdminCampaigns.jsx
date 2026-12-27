@@ -38,12 +38,12 @@ export default function AdminCampaigns() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const cityCode = city?.code ?? defaultCity.code;
   const choices = catalogue?.code === cityCode ? catalogue.movies : null;
-  const notice = draft.segment === 'account_notice';
+  const allSignups = draft.segment === 'account_notice';
   const hasCampaigns = Boolean(history?.length);
   const poster = movie?.poster_url?.startsWith('https://') ? movie.poster_url : null;
   const promotion = campaignTemplates.find(([id]) => id === templateId);
   const template = promotion ?? accountNoticeTemplates.find(([id]) => id === templateId);
-  const showMovieFields = notice ? Boolean(promotion) : !template || Boolean(promotion);
+  const showMovieFields = !template || Boolean(promotion);
   const fields = template ? [...new Set([...template.slice(2).join(' ').matchAll(/\{(\w+)\}/g)]
     .map(([, field]) => field))].filter((field) => field !== 'movie' && field !== 'city') : [];
 
@@ -79,7 +79,7 @@ export default function AdminCampaigns() {
     try {
       if (action === 'preview') setPreview(await request({ action, ...draft }));
       else if (action === 'queue') {
-        const { id } = await request({ action, ...draft, poster_url: notice ? null : poster });
+        const { id } = await request({ action, ...draft, poster_url: showMovieFields ? poster : null });
         setSelected(id);
         await load();
         setCounts((await request({ action: 'status', id })).counts);
@@ -117,11 +117,8 @@ export default function AdminCampaigns() {
       setFeedback('Shorten the template details to fit the subject and message limits.');
       return;
     }
-    const switchToOffers = notice && Boolean(promotion);
-    edit({ subject, message, ...(switchToOffers ? { segment: 'all' } : {}) });
-    setFeedback(switchToOffers
-      ? 'Template applied to the opted-in audience. Preview recipients before queueing.'
-      : 'Template applied. Review the subject and message before queueing.');
+    edit({ subject, message });
+    setFeedback('Template applied. Review the subject and message before queueing.');
   }
   return <div className={hasCampaigns
     ? 'grid min-w-0 items-start gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,26rem),1fr))]'
@@ -160,7 +157,7 @@ export default function AdminCampaigns() {
         </label> : <button type="button" className="btn-outline" onClick={() => setPickerOpen(true)}>Choose a movie</button>}
         {poster && <div className="flex items-center gap-3 text-sm">
           <img src={poster} alt={`${movie.title} poster`} className="h-20 w-14 rounded object-contain" />
-          <span>{postersSupported ? 'Poster included in the email' : 'Poster delivery is unavailable. Clear the movie to queue without it.'}</span>
+          <span>{postersSupported ? 'Poster included in the email' : 'The email uses a poster link if the relay can’t display the image.'}</span>
         </div>}</>}
         {template && <>
           {fields.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
@@ -172,33 +169,25 @@ export default function AdminCampaigns() {
           </div>}
           <button type="button" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
             className="btn-outline max-w-full whitespace-normal text-left" onClick={applyTemplate}>
-            {notice && promotion ? 'Use template for opted-in customers' : 'Use template'}
+            Use template
           </button>
         </>}
       </fieldset>
-      <div className={notice || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]'}>
+      <div className={allSignups || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]'}>
         <label className="text-sm">Audience
           <select className="glass-input mt-1" value={draft.segment} disabled={busy}
-            onChange={(event) => {
-              const segment = event.target.value;
-              const changingPurpose = notice !== (segment === 'account_notice');
-              if (changingPurpose) {
-                setTemplateId('');
-                setFeedback('');
-              }
-              edit({ segment, days: draft.days || 30, ...(changingPurpose ? { subject: '', message: '' } : {}) });
-            }}>
+            onChange={(event) => edit({ segment: event.target.value, days: draft.days || 30 })}>
             {Object.entries(segments).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            {accountNotices && <option value="account_notice">All verified signups · account notices</option>}
+            {accountNotices && <option value="account_notice">All verified signups</option>}
           </select>
         </label>
-        {!notice && draft.segment !== 'all' && <label className="text-sm">Lookback days
+        {!allSignups && draft.segment !== 'all' && <label className="text-sm">Lookback days
           <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy} value={draft.days}
             onChange={(event) => edit({ days: Number(event.target.value) })} />
         </label>}
       </div>
-      <p className="text-xs text-white/60">{notice
-        ? 'Use for account or service notices. This audience includes verified users who opted out of offers.'
+      <p className="text-xs text-white/60">{allSignups
+        ? 'Includes all registered accounts with a verified email, including users who opted out of offers.'
         : 'Recipients are drawn from verified account emails that opted in. Preview shows the eligible count.'}</p>
       <label className="block text-sm">Subject
         <input className="glass-input mt-1" required maxLength={120} disabled={busy} value={draft.subject} onChange={(event) => edit({ subject: event.target.value })} />
@@ -208,7 +197,7 @@ export default function AdminCampaigns() {
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={busy || !draft.days} className="btn-outline" onClick={() => run('preview')}>Preview audience</button>
-        <button type="submit" disabled={busy || !preview?.count || (!notice && poster && !postersSupported)} className="btn-primary">Queue campaign</button>
+        <button type="submit" disabled={busy || !preview?.count} className="btn-primary">Queue campaign</button>
         {preview && <p className="text-sm text-white/70">{preview.count} recipients</p>}
       </div>
       {!hasCampaigns && <p role="status" className="text-sm text-white/70 empty:hidden">{feedback}</p>}
