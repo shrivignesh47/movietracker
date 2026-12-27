@@ -13,6 +13,10 @@ const segments = {
   paid: 'Recent paying customers',
 };
 const outcomes = ['queued', 'sending', 'accepted', 'failed', 'uncertain', 'skipped'];
+const menuLabel = (value) => {
+  const text = String(value ?? '');
+  return text.length > 44 ? text.slice(0, 41).trimEnd() + '…' : text;
+};
 
 export default function AdminCampaigns() {
   const [draft, setDraft] = useState({ segment: 'all', days: 30, subject: '', message: '' });
@@ -119,10 +123,12 @@ export default function AdminCampaigns() {
       ? 'Template applied to the opted-in audience. Preview recipients before queueing.'
       : 'Template applied. Review the subject and message before queueing.');
   }
-  return <div className={hasCampaigns ? 'grid gap-5 xl:grid-cols-2' : 'max-w-3xl'}>
-    <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
+  return <div className={hasCampaigns
+    ? 'grid min-w-0 items-start gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,26rem),1fr))]'
+    : 'max-w-3xl'}>
+    <form className="admin-card min-w-0 space-y-4 p-3 sm:p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
-      <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
+      <fieldset className="min-w-0 space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
         <label className="block text-sm">Campaign template
           <select className="glass-input mt-1" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
             <option value="">Write your own</option>
@@ -137,15 +143,17 @@ export default function AdminCampaigns() {
         {showMovieFields && <><CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
           onChange={(code, name) => { setCity(code ? { code, name } : null); setPreview(null); }} />
         {pickerOpen ? <label className="block text-sm">Movie (optional)
-          <select className="glass-input mt-1" value={movie?.source_movie_id ?? ''} onChange={(event) => {
+          <select className="glass-input mt-1 min-w-0 max-w-full truncate" title={movie?.title}
+            value={movie?.source_movie_id ?? ''} onChange={(event) => {
             setMovie(choices?.find((item) => item.source_movie_id === event.target.value) ?? null);
             setPreview(null);
           }}>
             <option value="">No movie selected</option>
             {movie && !choices?.some((item) => item.source_movie_id === movie.source_movie_id) &&
-              <option value={movie.source_movie_id}>{movie.title}</option>}
-            {choices?.map((item) => <option key={item.source_movie_id} value={item.source_movie_id}>{item.title}</option>)}
+              <option value={movie.source_movie_id}>{menuLabel(movie.title)}</option>}
+            {choices?.map((item) => <option key={item.source_movie_id} value={item.source_movie_id}>{menuLabel(item.title)}</option>)}
           </select>
+          {movie && <span className="mt-1 block break-words text-xs text-white/80">{movie.title}</span>}
           <span className="text-xs text-white/60">{choices
             ? choices.length ? `Catalogue for ${city?.name ?? defaultCity.name}` : 'No movies loaded for this city.'
             : 'Loading movies…'}</span>
@@ -162,11 +170,13 @@ export default function AdminCampaigns() {
                 onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />
             </label>)}
           </div>}
-          <button type="button" className="btn-outline" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
-            onClick={applyTemplate}>{notice && promotion ? 'Use template for opted-in customers' : 'Use template'}</button>
+          <button type="button" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
+            className="btn-outline max-w-full whitespace-normal text-left" onClick={applyTemplate}>
+            {notice && promotion ? 'Use template for opted-in customers' : 'Use template'}
+          </button>
         </>}
       </fieldset>
-      <div className={notice || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[1fr_8rem]'}>
+      <div className={notice || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]'}>
         <label className="text-sm">Audience
           <select className="glass-input mt-1" value={draft.segment} disabled={busy}
             onChange={(event) => {
@@ -203,18 +213,19 @@ export default function AdminCampaigns() {
       </div>
       {!hasCampaigns && <p role="status" className="text-sm text-white/70 empty:hidden">{feedback}</p>}
     </form>
-    {hasCampaigns && <section className="admin-card space-y-4 p-5">
+    {hasCampaigns && <section className="admin-card min-w-0 space-y-4 p-3 sm:p-5">
       <h3 className="font-bold">Campaign activity</h3>
       {!ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
       <label className="block text-sm">Campaign
-        <select className="glass-input mt-1" value={selected} disabled={busy} onChange={(event) => {
+        <select className="glass-input mt-1 min-w-0 max-w-full truncate" value={selected} disabled={busy} onChange={(event) => {
           setSelected(event.target.value);
           setCounts(null);
         }}>
           <option value="">Select a campaign</option>
-          {history.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.subject} · {campaign.audience_size}</option>)}
+          {history.map((campaign) => <option key={campaign.id} value={campaign.id}>{menuLabel(campaign.subject)} · {campaign.audience_size}</option>)}
         </select>
       </label>
+      {selected && <p className="break-words text-sm text-white/80">{history.find((item) => item.id === selected)?.subject}</p>}
       {counts && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {outcomes.map((outcome) => <div key={outcome} className="rounded-lg border border-white/10 bg-white/5 p-2">
           <dt className="text-xs capitalize text-white/60">{outcome}</dt><dd className="font-bold">{counts[outcome] ?? 0}</dd>
