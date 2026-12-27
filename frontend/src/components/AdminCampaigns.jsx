@@ -37,13 +37,14 @@ export default function AdminCampaigns() {
   const notice = draft.segment === 'account_notice';
   const hasCampaigns = Boolean(history?.length);
   const poster = movie?.poster_url?.startsWith('https://') ? movie.poster_url : null;
-  const templates = notice ? accountNoticeTemplates : campaignTemplates;
-  const template = templates.find(([id]) => id === templateId);
+  const promotion = campaignTemplates.find(([id]) => id === templateId);
+  const template = promotion ?? accountNoticeTemplates.find(([id]) => id === templateId);
+  const showMovieFields = notice ? Boolean(promotion) : !template || Boolean(promotion);
   const fields = template ? [...new Set([...template.slice(2).join(' ').matchAll(/\{(\w+)\}/g)]
     .map(([, field]) => field))].filter((field) => field !== 'movie' && field !== 'city') : [];
 
   useEffect(() => {
-    if (!pickerOpen || notice) return;
+    if (!pickerOpen || !showMovieFields) return;
     let active = true;
     movies('both', cityCode).then(({ data }) => {
       if (active) setCatalogue({ code: cityCode, movies: (data?.movies ?? [])
@@ -52,7 +53,7 @@ export default function AdminCampaigns() {
       if (active) setCatalogue({ code: cityCode, movies: [] });
     });
     return () => { active = false; };
-  }, [pickerOpen, notice, cityCode]);
+  }, [pickerOpen, showMovieFields, cityCode]);
 
   async function request(input) {
     const { data, error } = await emailCampaigns(input);
@@ -112,20 +113,28 @@ export default function AdminCampaigns() {
       setFeedback('Shorten the template details to fit the subject and message limits.');
       return;
     }
-    edit({ subject, message });
-    setFeedback('Template applied. Review the subject and message before queueing.');
+    const switchToOffers = notice && Boolean(promotion);
+    edit({ subject, message, ...(switchToOffers ? { segment: 'all' } : {}) });
+    setFeedback(switchToOffers
+      ? 'Template applied to the opted-in audience. Preview recipients before queueing.'
+      : 'Template applied. Review the subject and message before queueing.');
   }
   return <div className={hasCampaigns ? 'grid gap-5 xl:grid-cols-2' : 'max-w-3xl'}>
     <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
       <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
-        <label className="block text-sm">{notice ? 'Account notice template' : 'Campaign template'}
+        <label className="block text-sm">Campaign template
           <select className="glass-input mt-1" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
             <option value="">Write your own</option>
-            {templates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            <optgroup label="Account notices">
+              {accountNoticeTemplates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </optgroup>
+            <optgroup label="Movies and offers">
+              {campaignTemplates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </optgroup>
           </select>
         </label>
-        {!notice && <><CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
+        {showMovieFields && <><CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
           onChange={(code, name) => { setCity(code ? { code, name } : null); setPreview(null); }} />
         {pickerOpen ? <label className="block text-sm">Movie (optional)
           <select className="glass-input mt-1" value={movie?.source_movie_id ?? ''} onChange={(event) => {
@@ -154,7 +163,7 @@ export default function AdminCampaigns() {
             </label>)}
           </div>}
           <button type="button" className="btn-outline" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
-            onClick={applyTemplate}>Use template</button>
+            onClick={applyTemplate}>{notice && promotion ? 'Use template for opted-in customers' : 'Use template'}</button>
         </>}
       </fieldset>
       <div className={notice || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[1fr_8rem]'}>
