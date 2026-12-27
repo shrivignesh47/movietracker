@@ -3,6 +3,18 @@ import { Buffer } from 'node:buffer';
 
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const htmlEscape = (text) => text.replace(/[&<>"']/g, (char) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+function safePoster(value) {
+  if (typeof value !== 'string' || value.length > 2000) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function bookingEmail(request, env, createTransport) {
   const reply = (status, body) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -14,12 +26,16 @@ export async function bookingEmail(request, env, createTransport) {
     return reply(401, { outcome: 'unauthorized' });
   }
   if (request.method !== 'POST' && request.method !== 'GET') return reply(405, { outcome: 'invalid' });
-  const { id, recipient, message, subject } = request.method === 'POST'
+  if (request.method === 'GET' && new URL(request.url).searchParams.get('capabilities') === '1') {
+    return reply(200, { campaign_posters: true });
+  }
+  const { id, recipient, message, subject, poster_url: posterUrl } = request.method === 'POST'
     ? (await request.json().catch(() => null) ?? {}) : {};
+  const poster = safePoster(posterUrl);
   if (request.method === 'POST' &&
       (typeof id !== 'string' || !uuidPattern.test(id) ||
       typeof recipient !== 'string' || recipient.length > 254 || !emailPattern.test(recipient) ||
-      typeof message !== 'string' || !message.trim() || message.length > 4000 ||
+      typeof message !== 'string' || !message.trim() || message.length > 4000 || (posterUrl != null && !poster) ||
       (subject != null && (typeof subject !== 'string' || !subject.trim() || subject.length > 120 || /[\r\n]/.test(subject))))) {
     return reply(400, { outcome: 'invalid' });
   }
@@ -36,7 +52,9 @@ export async function bookingEmail(request, env, createTransport) {
     const result = await transport.sendMail({
       from: { name: 'MovieTracker', address: user }, to: { address: recipient, name: '' },
       messageId: `<${id}@movietracker.webuildin.tech>`,
-      subject: subject ?? 'MovieTracker booking alert', text: message,
+      subject: subject ?? 'MovieTracker booking alert',
+      text: poster ? `Movie poster: ${poster}\n\n${message}` : message,
+      ...(poster && { html: `<div style="font-family:Arial,sans-serif;line-height:1.5"><img src="${htmlEscape(poster)}" alt="Movie poster" width="240" style="max-width:100%;height:auto"><p>${htmlEscape(message).replace(/\r?\n/g, '<br>')}</p></div>` }),
     });
     return reply(200, { outcome: 'accepted', message_id: result.messageId });
   } catch (error) {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Mail, Send } from 'lucide-react';
-import { emailCampaigns } from '../api';
-import { campaignFields, campaignTemplates } from '../campaignTemplates';
+import { emailCampaigns, movies } from '../api';
+import { campaignFields, campaignTemplates, fillCampaignTemplate } from '../campaignTemplates';
+import { movieSlug } from '../movieNavigation';
+import CitySearch from './CitySearch';
+import { getBrowseCity } from './TrackerSection';
 
 const segments = {
   all: 'Registered accounts opted in to offers',
@@ -18,13 +21,36 @@ export default function AdminCampaigns() {
   const [preview, setPreview] = useState(null);
   const [counts, setCounts] = useState(null);
   const [ready, setReady] = useState(false);
+  const [accountNotices, setAccountNotices] = useState(false);
+  const [postersSupported, setPostersSupported] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [details, setDetails] = useState({});
+  const [city, setCity] = useState(null);
+  const [defaultCity] = useState(getBrowseCity);
+  const [catalogue, setCatalogue] = useState(null);
+  const [movie, setMovie] = useState(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const cityCode = city?.code ?? defaultCity.code;
+  const choices = catalogue?.code === cityCode ? catalogue.movies : null;
+  const notice = draft.segment === 'account_notice';
+  const poster = movie?.poster_url?.startsWith('https://') ? movie.poster_url : null;
   const template = campaignTemplates.find(([id]) => id === templateId);
   const fields = template ? [...new Set([...template.slice(2).join(' ').matchAll(/\{(\w+)\}/g)]
-    .map(([, field]) => field))] : [];
+    .map(([, field]) => field))].filter((field) => field !== 'movie' && field !== 'city') : [];
+
+  useEffect(() => {
+    if (!pickerOpen || notice) return;
+    let active = true;
+    movies('both', cityCode).then(({ data }) => {
+      if (active) setCatalogue({ code: cityCode, movies: (data?.movies ?? [])
+        .filter((item) => item.title && item.source_movie_id).sort((a, b) => a.title.localeCompare(b.title)) });
+    }).catch(() => {
+      if (active) setCatalogue({ code: cityCode, movies: [] });
+    });
+    return () => { active = false; };
+  }, [pickerOpen, notice, cityCode]);
 
   async function request(input) {
     const { data, error } = await emailCampaigns(input);
@@ -35,6 +61,8 @@ export default function AdminCampaigns() {
     const data = await request({ action: 'history' });
     setHistory(data.campaigns);
     setReady(data.smtp_ready);
+    setAccountNotices(data.account_notices === true);
+    setPostersSupported(data.campaign_posters === true);
   }
   useEffect(() => { load().catch((error) => setFeedback(error.message)); }, []);
 
@@ -44,7 +72,7 @@ export default function AdminCampaigns() {
     try {
       if (action === 'preview') setPreview(await request({ action, ...draft }));
       else if (action === 'queue') {
-        const { id } = await request({ action, ...draft });
+        const { id } = await request({ action, ...draft, poster_url: notice ? null : poster });
         setSelected(id);
         await load();
         setCounts((await request({ action: 'status', id })).counts);
@@ -75,9 +103,9 @@ export default function AdminCampaigns() {
   };
 
   function applyTemplate() {
-    const fill = (value) => value.replace(/\{(\w+)\}/g, (_, field) => details[field].trim());
-    const subject = fill(template[2]).replace(/[\r\n]+/g, ' ');
-    const message = fill(template[3]);
+    const { subject, message } = fillCampaignTemplate(template, {
+      ...details, movie: movie?.title, city: city?.name, cityCode, slug: movie?.slug || movieSlug(movie?.title),
+    });
     if (subject.length > 120 || message.length > 3600) {
       setFeedback('Shorten the template details to fit the subject and message limits.');
       return;
@@ -88,13 +116,33 @@ export default function AdminCampaigns() {
   return <div className="grid gap-5 xl:grid-cols-2">
     <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
-      <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
+      {!notice && <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
         <label className="block text-sm">Campaign template
           <select className="glass-input mt-1" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
             <option value="">Write your own</option>
             {campaignTemplates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
+        <CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
+          onChange={(code, name) => { setCity(code ? { code, name } : null); setPreview(null); }} />
+        {pickerOpen ? <label className="block text-sm">Movie (optional)
+          <select className="glass-input mt-1" value={movie?.source_movie_id ?? ''} onChange={(event) => {
+            setMovie(choices?.find((item) => item.source_movie_id === event.target.value) ?? null);
+            setPreview(null);
+          }}>
+            <option value="">No movie selected</option>
+            {movie && !choices?.some((item) => item.source_movie_id === movie.source_movie_id) &&
+              <option value={movie.source_movie_id}>{movie.title}</option>}
+            {choices?.map((item) => <option key={item.source_movie_id} value={item.source_movie_id}>{item.title}</option>)}
+          </select>
+          <span className="text-xs text-white/60">{choices
+            ? choices.length ? `Catalogue for ${city?.name ?? defaultCity.name}` : 'No movies loaded for this city.'
+            : 'Loading movies…'}</span>
+        </label> : <button type="button" className="btn-outline" onClick={() => setPickerOpen(true)}>Choose a movie</button>}
+        {poster && <div className="flex items-center gap-3 text-sm">
+          <img src={poster} alt={`${movie.title} poster`} className="h-20 w-14 rounded object-contain" />
+          <span>{postersSupported ? 'Poster included in the email' : 'Poster delivery is unavailable. Clear the movie to queue without it.'}</span>
+        </div>}
         {template && <>
           {fields.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
             {fields.map((field) => <label className="text-sm" key={field}>{campaignFields[field][0]}
@@ -103,23 +151,29 @@ export default function AdminCampaigns() {
                 onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />
             </label>)}
           </div>}
-          <button type="button" className="btn-outline" disabled={fields.some((field) => !details[field]?.trim())}
+          <button type="button" className="btn-outline" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
             onClick={applyTemplate}>Use template</button>
         </>}
-      </fieldset>
+      </fieldset>}
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
         <label className="text-sm">Audience
           <select className="glass-input mt-1" value={draft.segment} disabled={busy}
-            onChange={(event) => edit({ segment: event.target.value, days: draft.days || 30 })}>
+            onChange={(event) => {
+              const segment = event.target.value;
+              edit({ segment, days: draft.days || 30, ...(segment === 'account_notice' ? { subject: '', message: '' } : {}) });
+            }}>
             {Object.entries(segments).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            {accountNotices && <option value="account_notice">All verified signups · account notices</option>}
           </select>
         </label>
         <label className="text-sm">Lookback days
-          <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy || draft.segment === 'all'} value={draft.days}
+          <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy || notice || draft.segment === 'all'} value={draft.days}
             onChange={(event) => edit({ days: Number(event.target.value) })} />
         </label>
       </div>
-      <p className="text-xs text-white/60">Recipients are drawn from verified account emails that opted in. Preview shows the eligible count.</p>
+      <p className="text-xs text-white/60">{notice
+        ? 'Use for account or service notices. This audience includes verified users who opted out of offers.'
+        : 'Recipients are drawn from verified account emails that opted in. Preview shows the eligible count.'}</p>
       <label className="block text-sm">Subject
         <input className="glass-input mt-1" required maxLength={120} disabled={busy} value={draft.subject} onChange={(event) => edit({ subject: event.target.value })} />
       </label>
@@ -128,7 +182,7 @@ export default function AdminCampaigns() {
       </label>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" disabled={busy || !draft.days} className="btn-outline" onClick={() => run('preview')}>Preview audience</button>
-        <button type="submit" disabled={busy || !preview?.count} className="btn-primary">Queue campaign</button>
+        <button type="submit" disabled={busy || !preview?.count || (!notice && poster && !postersSupported)} className="btn-primary">Queue campaign</button>
         {preview && <p className="text-sm text-white/70">{preview.count} recipients</p>}
       </div>
     </form>
@@ -152,7 +206,9 @@ export default function AdminCampaigns() {
       {selected && <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} className="btn-outline" onClick={() => run('status')}>Refresh status</button>
         <button type="button" disabled={busy || !ready || !counts?.queued} className="btn-primary" onClick={() => {
-          if (window.confirm(`Send this campaign to up to ${counts.queued} opted-in recipients?`)) run('send');
+          const audience = history.find((item) => item.id === selected)?.segment === 'account_notice'
+            ? 'verified account holders' : 'opted-in recipients';
+          if (window.confirm(`Send this campaign to up to ${counts.queued} ${audience}?`)) run('send');
         }}><Send size={15} /> {busy ? 'Processing…' : 'Send campaign'}</button>
       </div>}
       <p role="status" className="text-sm text-white/70">{feedback}</p>

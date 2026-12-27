@@ -24,10 +24,12 @@ Deno.serve(async (request) => {
       const { data, error } = await db.from("email_campaigns").select("id,subject,segment,audience_size,created_at")
         .order("created_at", { ascending: false }).limit(30);
       if (error) throw error;
-      return json({ campaigns: data, smtp_ready: Boolean(bookingEmailConfig()) });
+      const relay = bookingEmailConfig();
+      return json({ campaigns: data, smtp_ready: Boolean(relay),
+        campaign_posters: relay ? await relaySupportsPosters(relay) : false, account_notices: true });
     }
     if (input.action === "preview" || input.action === "queue") {
-      if (!["all", "inactive", "checkout", "paid"].includes(input.segment) ||
+      if (!["all", "inactive", "checkout", "paid", "account_notice"].includes(input.segment) ||
           !Number.isSafeInteger(input.days) || input.days < 1 || input.days > 90) {
         return json({ error: "Choose an audience and a lookback from 1 to 90 days." }, 400);
       }
@@ -42,8 +44,13 @@ Deno.serve(async (request) => {
       if (!subject || subject.length > 120 || /[\r\n]/.test(subject) || !message || message.length > 3600) {
         return json({ error: "Enter a subject and a message up to 3,600 characters." }, 400);
       }
+      const posterUrl = input.poster_url;
+      if (posterUrl != null && (input.segment === "account_notice" || !validPoster(posterUrl))) {
+        return json({ error: "Choose a valid HTTPS movie poster for the campaign." }, 400);
+      }
       const { data, error } = await db.rpc("queue_email_campaign", {
         p_subject: subject, p_message: message, p_segment: input.segment, p_days: input.days,
+        p_poster_url: posterUrl ?? null,
       });
       if (error) throw error;
       return json({ id: data });
@@ -54,12 +61,16 @@ Deno.serve(async (request) => {
       const config = bookingEmailConfig();
       if (!config) return json({ error: "Campaign email relay is not configured." }, 503);
       const { data: campaign, error: campaignError } = await db.from("email_campaigns")
-        .select("subject,message").eq("id", input.id).maybeSingle();
+        .select("subject,message,segment,poster_url").eq("id", input.id).maybeSingle();
       if (campaignError) throw campaignError;
       if (!campaign) return json({ error: "Campaign not found." }, 404);
+      if (campaign.poster_url && !await relaySupportsPosters(config)) {
+        return json({ error: "The email relay does not support campaign posters yet." }, 503);
+      }
       const { data: jobs, error } = await db.rpc("claim_email_campaign_batch", { p_campaign: input.id });
       if (error) throw error;
-      const message = campaign.message + "\n\nManage offer emails: " + siteOrigin() + "/subscription#email-preferences";
+      const message = campaign.segment === "account_notice" ? campaign.message
+        : campaign.message + "\n\nManage offer emails: " + siteOrigin() + "/subscription#email-preferences";
       await Promise.all(jobs.map(async (job: { id: string; recipient: string | null }) => {
         let outcome = "skipped";
         if (job.recipient) {
@@ -68,7 +79,8 @@ Deno.serve(async (request) => {
             const response = await fetch(config.endpoint, {
               method: "POST", redirect: "error", signal: AbortSignal.timeout(11000),
               headers: { Authorization: "Bearer " + config.token, "Content-Type": "application/json" },
-              body: JSON.stringify({ id: job.id, recipient: job.recipient, subject: campaign.subject, message }),
+              body: JSON.stringify({ id: job.id, recipient: job.recipient, subject: campaign.subject,
+                message, poster_url: campaign.poster_url }),
             });
             const result = await response.json().catch(() => null);
             if (response.ok && result?.outcome === "accepted") outcome = "accepted";
@@ -88,3 +100,28 @@ Deno.serve(async (request) => {
     return json({ error: "Could not complete the campaign request." }, 500);
   }
 });
+
+function validPoster(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 2000) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+async function relaySupportsPosters(config: { endpoint: string; token: string }): Promise<boolean> {
+  try {
+    const url = new URL(config.endpoint);
+    url.searchParams.set("capabilities", "1");
+    const response = await fetch(url, {
+      headers: { Authorization: "Bearer " + config.token },
+      redirect: "error",
+      signal: AbortSignal.timeout(2500),
+    });
+    return response.ok && (await response.json()).campaign_posters === true;
+  } catch {
+    return false;
+  }
+}

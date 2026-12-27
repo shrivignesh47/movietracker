@@ -33,10 +33,34 @@ export const campaignTemplates = [
 ];
 
 export const campaignFields = {
-  movie: ['Movie name', 'e.g. Irandu Vaanam'],
-  city: ['City', 'e.g. Coimbatore'],
-  link: ['Movie or showtimes link', 'https://…'],
+  link: ['Movie or showtimes link (optional)', 'https://…'],
   offer: ['Offer', 'e.g. 25% off'],
   code: ['Offer code', 'e.g. MOVIE25'],
   deadline: ['Offer end date and time', 'e.g. 31 December, 11:59 PM IST'],
 };
+
+const genericCopy = {
+  open: ['New movie tickets are open', 'Check the latest showtimes and book through your preferred ticketing platform.'],
+  hurry: ['Hurry! Find your next show', 'Check seats early for the best chance of getting your preferred time and seats together.'],
+  recommend: ['Find your next movie', 'Looking for a cinema outing? See what’s playing near you.'],
+  weekend: ['Find a movie for this weekend', 'Compare weekend showtimes and pick a time that works for everyone.'],
+  release: ['Explore new releases', 'Find a new movie playing today and choose your cinema.'],
+  'new-shows': ['Check the latest showtimes', 'Take another look if your preferred movie or showtime wasn’t available earlier.'],
+  alert: ['Waiting for movie tickets?', 'Choose a movie and theatre and get notified when matching bookings open.'],
+  'movie-offer': ['Get {offer} on a booking alert', 'Use {code} at checkout for {offer} on an eligible booking alert. Offer ends {deadline}.'],
+  seats: ['See the seats before you book', 'Open a showtime to compare seats where a live seat map is available.'],
+};
+
+export function fillCampaignTemplate(template, { movie, city, cityCode, slug, ...details }) {
+  const [, , title, body] = template;
+  const link = details.link?.trim() || (movie && cityCode && slug
+    ? `https://movietracker.webuildin.tech/movies/${encodeURIComponent(cityCode)}/${encodeURIComponent(slug)}` : browse);
+  const fallback = !movie && genericCopy[template[0]];
+  const values = { ...details, movie, city, link };
+  const fill = (value) => (city ? value : value.replace(/ in \{city\}/g, ''))
+    .replace(/\{(\w+)\}/g, (_, field) => values[field]?.trim() ?? '');
+  return {
+    subject: fill(fallback?.[0] || title).replace(/[\r\n]+/g, ' '),
+    message: fill(fallback ? fallback[1] + '\n\n{link}' : body),
+  };
+}
