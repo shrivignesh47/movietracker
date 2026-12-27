@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Mail, Send } from 'lucide-react';
 import { emailCampaigns, movies } from '../api';
-import { campaignFields, campaignTemplates, fillCampaignTemplate } from '../campaignTemplates';
+import { accountNoticeTemplates, campaignFields, campaignTemplates, fillCampaignTemplate } from '../campaignTemplates';
 import { movieSlug } from '../movieNavigation';
 import CitySearch from './CitySearch';
 import { getBrowseCity } from './TrackerSection';
@@ -16,7 +16,7 @@ const outcomes = ['queued', 'sending', 'accepted', 'failed', 'uncertain', 'skipp
 
 export default function AdminCampaigns() {
   const [draft, setDraft] = useState({ segment: 'all', days: 30, subject: '', message: '' });
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(null);
   const [selected, setSelected] = useState('');
   const [preview, setPreview] = useState(null);
   const [counts, setCounts] = useState(null);
@@ -36,7 +36,8 @@ export default function AdminCampaigns() {
   const choices = catalogue?.code === cityCode ? catalogue.movies : null;
   const notice = draft.segment === 'account_notice';
   const poster = movie?.poster_url?.startsWith('https://') ? movie.poster_url : null;
-  const template = campaignTemplates.find(([id]) => id === templateId);
+  const templates = notice ? accountNoticeTemplates : campaignTemplates;
+  const template = templates.find(([id]) => id === templateId);
   const fields = template ? [...new Set([...template.slice(2).join(' ').matchAll(/\{(\w+)\}/g)]
     .map(([, field]) => field))].filter((field) => field !== 'movie' && field !== 'city') : [];
 
@@ -116,14 +117,14 @@ export default function AdminCampaigns() {
   return <div className="grid gap-5 xl:grid-cols-2">
     <form className="admin-card space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); run('queue'); }}>
       <h3 className="flex items-center gap-2 font-bold"><Mail size={18} /> Compose campaign</h3>
-      {!notice && <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
-        <label className="block text-sm">Campaign template
+      <fieldset className="space-y-3 rounded-xl border border-white/10 p-3" disabled={busy}>
+        <label className="block text-sm">{notice ? 'Account notice template' : 'Campaign template'}
           <select className="glass-input mt-1" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
             <option value="">Write your own</option>
-            {campaignTemplates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            {templates.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
+        {!notice && <><CitySearch source="both" value={city?.code ?? ''} label={city?.name ?? ''} placeholder="City (optional)"
           onChange={(code, name) => { setCity(code ? { code, name } : null); setPreview(null); }} />
         {pickerOpen ? <label className="block text-sm">Movie (optional)
           <select className="glass-input mt-1" value={movie?.source_movie_id ?? ''} onChange={(event) => {
@@ -142,11 +143,11 @@ export default function AdminCampaigns() {
         {poster && <div className="flex items-center gap-3 text-sm">
           <img src={poster} alt={`${movie.title} poster`} className="h-20 w-14 rounded object-contain" />
           <span>{postersSupported ? 'Poster included in the email' : 'Poster delivery is unavailable. Clear the movie to queue without it.'}</span>
-        </div>}
+        </div>}</>}
         {template && <>
           {fields.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
             {fields.map((field) => <label className="text-sm" key={field}>{campaignFields[field][0]}
-              <input className="glass-input mt-1" value={details[field] ?? ''} maxLength={field === 'link' ? 1000 : 100}
+              <input className="glass-input mt-1" value={details[field] ?? ''} maxLength={['link', 'update'].includes(field) ? 1000 : 100}
                 placeholder={campaignFields[field][1]}
                 onChange={(event) => setDetails({ ...details, [field]: event.target.value })} />
             </label>)}
@@ -154,22 +155,27 @@ export default function AdminCampaigns() {
           <button type="button" className="btn-outline" disabled={fields.some((field) => field !== 'link' && !details[field]?.trim())}
             onClick={applyTemplate}>Use template</button>
         </>}
-      </fieldset>}
-      <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
+      </fieldset>
+      <div className={notice || draft.segment === 'all' ? 'grid gap-3' : 'grid gap-3 sm:grid-cols-[1fr_8rem]'}>
         <label className="text-sm">Audience
           <select className="glass-input mt-1" value={draft.segment} disabled={busy}
             onChange={(event) => {
               const segment = event.target.value;
-              edit({ segment, days: draft.days || 30, ...(segment === 'account_notice' ? { subject: '', message: '' } : {}) });
+              const changingPurpose = notice !== (segment === 'account_notice');
+              if (changingPurpose) {
+                setTemplateId('');
+                setFeedback('');
+              }
+              edit({ segment, days: draft.days || 30, ...(changingPurpose ? { subject: '', message: '' } : {}) });
             }}>
             {Object.entries(segments).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             {accountNotices && <option value="account_notice">All verified signups · account notices</option>}
           </select>
         </label>
-        <label className="text-sm">Lookback days
-          <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy || notice || draft.segment === 'all'} value={draft.days}
+        {!notice && draft.segment !== 'all' && <label className="text-sm">Lookback days
+          <input type="number" className="glass-input mt-1" min="1" max="90" required disabled={busy} value={draft.days}
             onChange={(event) => edit({ days: Number(event.target.value) })} />
-        </label>
+        </label>}
       </div>
       <p className="text-xs text-white/60">{notice
         ? 'Use for account or service notices. This audience includes verified users who opted out of offers.'
@@ -188,8 +194,9 @@ export default function AdminCampaigns() {
     </form>
     <section className="admin-card space-y-4 p-5">
       <h3 className="font-bold">Campaign activity</h3>
-      {!ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
-      <label className="block text-sm">Campaign
+      {history && !ready && <p className="text-sm text-amber-300">Email relay is unavailable.</p>}
+      {history?.length === 0 && <p className="text-sm text-white/65">Queued campaigns will appear here.</p>}
+      {history?.length > 0 && <label className="block text-sm">Campaign
         <select className="glass-input mt-1" value={selected} disabled={busy} onChange={(event) => {
           setSelected(event.target.value);
           setCounts(null);
@@ -197,7 +204,7 @@ export default function AdminCampaigns() {
           <option value="">Select a campaign</option>
           {history.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.subject} · {campaign.audience_size}</option>)}
         </select>
-      </label>
+      </label>}
       {counts && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {outcomes.map((outcome) => <div key={outcome} className="rounded-lg border border-white/10 bg-white/5 p-2">
           <dt className="text-xs capitalize text-white/60">{outcome}</dt><dd className="font-bold">{counts[outcome] ?? 0}</dd>
@@ -206,7 +213,7 @@ export default function AdminCampaigns() {
       {selected && <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} className="btn-outline" onClick={() => run('status')}>Refresh status</button>
         <button type="button" disabled={busy || !ready || !counts?.queued} className="btn-primary" onClick={() => {
-          const audience = history.find((item) => item.id === selected)?.segment === 'account_notice'
+          const audience = history?.find((item) => item.id === selected)?.segment === 'account_notice'
             ? 'verified account holders' : 'opted-in recipients';
           if (window.confirm(`Send this campaign to up to ${counts.queued} ${audience}?`)) run('send');
         }}><Send size={15} /> {busy ? 'Processing…' : 'Send campaign'}</button>

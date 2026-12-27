@@ -32,11 +32,26 @@ export const campaignTemplates = [
     'Open a {movie} showtime in {city} to check seat availability and compare seats where a live map is available.\n\n{link}'],
 ];
 
+export const accountNoticeTemplates = [
+  ['account-welcome', 'Welcome to MovieTracker', 'Welcome to MovieTracker',
+    'Your MovieTracker account is ready. Sign in to manage your booking alerts, connected Telegram account, and email preferences.\n\n' + browse],
+  ['service-update', 'Service update', 'MovieTracker service update',
+    'We’re writing to let you know about an update to MovieTracker.\n\n{update}\n\n' + browse],
+  ['maintenance', 'Scheduled maintenance', 'Scheduled MovieTracker maintenance',
+    'MovieTracker maintenance is scheduled for {maintenanceWindow}. Some features may be temporarily unavailable during this window.\n\n{update}'],
+  ['service-restored', 'Service restored', 'MovieTracker service restored',
+    'The affected MovieTracker service is available again.\n\n{update}\n\nYou can review your alerts here: ' + alerts],
+  ['account-settings', 'Account settings reminder', 'Review your MovieTracker alert settings',
+    'Sign in to review your active alerts and check where notifications are sent. You can make changes from My Alerts.\n\n' + alerts],
+];
+
 export const campaignFields = {
   link: ['Movie or showtimes link (optional)', 'https://…'],
   offer: ['Offer', 'e.g. 25% off'],
   code: ['Offer code', 'e.g. MOVIE25'],
   deadline: ['Offer end date and time', 'e.g. 31 December, 11:59 PM IST'],
+  update: ['Details to share', 'Describe the change and who it affects'],
+  maintenanceWindow: ['Maintenance window (include time zone)', 'e.g. 7 January, 1–2 AM IST'],
 };
 
 const genericCopy = {
