@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
@@ -84,6 +84,7 @@ export function CardSkeleton() {
 export default function BestSeats({ shows, onAlert, movie }) {
   const [checks, setChecks] = useState(() => new Map());
   const [completedBatch, setCompletedBatch] = useState(null);
+  const touchedBatch = useRef(null);
   const reducedMotion = useReducedMotion();
   const theatres = useMemo(() => {
     const grouped = new Map();
@@ -101,10 +102,7 @@ export default function BestSeats({ shows, onAlert, movie }) {
       if (!status && !current) return previous;
       if (current?.timings === timings && current.status === status) return previous;
       const next = new Map(previous);
-      if (status) next.set(theatre, {
-        timings, status,
-        hasPreview: status === 'preview' || (status === 'loading' && current?.timings === timings && current.hasPreview),
-      });
+      if (status) next.set(theatre, { timings, status });
       else next.delete(theatre);
       return next;
     });
@@ -117,17 +115,19 @@ export default function BestSeats({ shows, onAlert, movie }) {
   const pending = statuses.filter((status) => status === 'loading').length;
   const checked = statuses.filter((status) => status === 'preview' || status === 'checked').length;
   const progress = pending ? checked / (checked + pending) * 100 : 0;
-  const revealPreviews = pending === 0 || completedBatch === theatres;
+  const revealPreviews = pending === 0 || completedBatch?.theatres === theatres;
   useLayoutEffect(() => {
-    if (pending === 0) setCompletedBatch(theatres);
-  }, [pending, theatres]);
-  const ordered = revealPreviews
-    ? [...theatres].sort((a, b) => Number(Boolean(checkFor(b).hasPreview)) - Number(Boolean(checkFor(a).hasPreview)))
-    : theatres;
+    if (pending > 0 || completedBatch?.theatres === theatres) return;
+    // Sort once per list. Later checks, or a timing already picked, must not move cards.
+    const rank = (entry) => Number(checkFor(entry).status === 'preview');
+    setCompletedBatch({ theatres, ordered: touchedBatch.current === theatres
+      ? theatres : [...theatres].sort((a, b) => rank(b) - rank(a)) });
+  });
+  const ordered = completedBatch?.theatres === theatres ? completedBatch.ordered : theatres;
 
   return <div className="space-y-3">
     <div className="space-y-2 text-xs text-white/65 empty:hidden" role="status">
-      {pending > 0 && <>
+      {!revealPreviews && <>
         <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
           <span>Checking seat maps…</span>
           <span>{checked} of {checked + pending} checked</span>
@@ -142,16 +142,20 @@ export default function BestSeats({ shows, onAlert, movie }) {
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {ordered.map(([theatre, timings]) => (
         <ShowtimeCard key={theatre} theatre={theatre} timings={timings} reducedMotion={reducedMotion} revealPreviews={revealPreviews}
-          onAlert={onAlert} onCheck={reportCheck} movie={movie} />
+          onAlert={onAlert} onCheck={reportCheck} onPick={() => { touchedBatch.current = theatres; }} movie={movie} />
       ))}
     </div>
   </div>;
 }
 
-function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert, onCheck, movie }) {
+function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert, onCheck, onPick, movie }) {
   const [selection, setSelection] = useState(null);
   const [result, setResult] = useState(null);
   const [show, setShow] = useState(null);
+  const card = useRef(null);
+  const footer = useRef(null);
+  const pinned = useRef(null);
+  const [minHeight, setMinHeight] = useState(null);
   const selectedKey = timings.has(selection) ? selection : timings.keys().next().value;
   const options = timings.get(selectedKey);
   const preferred = pickSeatSession(options);
@@ -246,11 +250,37 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
   const listedPrice = showPrice(session);
   const priceBands = ticketPriceBands(session, readyLayout);
 
+  // Hold the card's height so the timing buttons stay put while new seats load.
+  useEffect(() => {
+    if (minHeight === null) return;
+    const release = () => setMinHeight(null);
+    window.addEventListener('resize', release);
+    return () => window.removeEventListener('resize', release);
+  }, [minHeight]);
+
+  const footerPosition = () => footer.current.getBoundingClientRect().top + window.scrollY;
+
+  // If the new timing needs a taller card, scroll by the difference so the buttons do not move.
+  useLayoutEffect(() => {
+    if (pinned.current === null) return;
+    const position = footerPosition();
+    window.scrollBy({ top: position - pinned.current, behavior: 'instant' });
+    pinned.current = loading ? position : null;
+  }, [selectedKey, loading]);
+
+  function pickTiming(key) {
+    if (key === selectedKey) return;
+    onPick();
+    pinned.current = footerPosition();
+    setMinHeight(card.current.offsetHeight);
+    setSelection(key);
+  }
+
   function openSeats(in3D = false) {
     setShow({ session, layout: readyLayout, in3D });
   }
 
-  return <article aria-busy={loading}
+  return <article ref={card} aria-busy={loading} style={minHeight ? { minHeight } : undefined}
     className={'glass-panel flex flex-col gap-4 overflow-hidden p-4 sm:p-5 ' + (best ? 'border-[#ff5a4e]/45' : 'border-accent-500/25')}>
     <header className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-3">
@@ -339,10 +369,10 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
       </button>}
       </div>
     </div>
-    <footer className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+    <footer ref={footer} className="mt-auto flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
       {[...timings].map(([key, options]) => (
         <button key={key} type="button" aria-pressed={key === selectedKey}
-          onClick={() => setSelection(key)}
+          onClick={() => pickTiming(key)}
           className={'rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums transition focus-visible:outline focus-visible:outline-accent-300 ' +
             (key === selectedKey ? 'border-accent-400/50 bg-accent-500/15 text-accent-200' : 'border-white/15 bg-white/5 text-white/75 hover:border-white/40')}>
           {options[0].time || 'Time pending'}

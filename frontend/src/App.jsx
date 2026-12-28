@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Link, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { theatrePreviewIdentity } from './theatreNavigation';
 import { movies, theaters } from './api';
@@ -131,6 +131,10 @@ function SharedTheatre({ search }) {
 
 export default function App() {
   const location = useLocation();
+  // Every page opens at the top; filters only change the query, so they keep their place.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [location.pathname]);
   const preview = location.pathname === '/theatre-preview' && location.state?.show ? location.state : null;
   return (
     <Routes>

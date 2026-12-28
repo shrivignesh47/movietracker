@@ -5,6 +5,9 @@ import { Toaster } from 'react-hot-toast';
 import App from './App';
 import './index.css';
 
+// Lists load after the page opens, so a restored scroll position lands in the wrong place.
+if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+
 // PWA: cache the static shell so the app opens instantly (and offline).
 // Registered only for the production build — a service worker during `vite dev`
 // would keep serving stale modules while editing.
