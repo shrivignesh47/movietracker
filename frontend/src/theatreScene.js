@@ -70,6 +70,42 @@ function matteScreen() {
   return texture;
 }
 
+/** Film art on the cinema screen: wide stills fill it, posters sit on a blurred copy of themselves. */
+function artworkTexture(image) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = Math.round(canvas.width * SCREEN_PIXEL_HEIGHT / SCREEN_PIXEL_WIDTH);
+  const context = canvas.getContext('2d');
+  const draw = (scale) => {
+    const width = image.naturalWidth * scale;
+    const height = image.naturalHeight * scale;
+    context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+  };
+  const fill = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+  if (image.naturalWidth > image.naturalHeight) draw(fill);
+  else {
+    context.filter = 'blur(22px) brightness(0.55)';
+    draw(fill * 1.1);
+    context.filter = 'none';
+    draw(canvas.height / image.naturalHeight);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function loadArtwork(url) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    // YouTube answers a missing still with a tiny grey placeholder.
+    image.onload = () => (image.naturalWidth > 200 ? resolve(image) : reject(new Error('No artwork')));
+    image.onerror = reject;
+    image.src = url;
+  });
+}
+
 function fabricTexture(repeatX, repeatY) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
@@ -392,6 +428,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   let cinemaFraming = false;
   let lightsDimmed = false;
   let hasRendered = false;
+  let artwork;
+  let artworkRequest = 0;
   let stageWidth = 1;
   let stageHeight = 1;
   let popupSize;
@@ -534,6 +572,14 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
 
   function schedule() {
     if (!frame) frame = requestAnimationFrame(render);
+  }
+
+  function showArtwork() {
+    if (!world || !artwork) return;
+    const { material } = world.screenFace;
+    material.map?.dispose();
+    material.map = artworkTexture(artwork);
+    schedule();
   }
 
   function updateCamera() {
@@ -713,6 +759,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lightweight ? 1.15 : 1.4));
       world = buildHall(seats, dimensions, lightweight);
       scene.add(world.hall);
+      showArtwork();
       screenSpill.forEach((light, index) => {
         light.position.set((index ? 1 : -1) * world.screenWidth * 0.33, world.screenY * 0.62, screenZ + 1.8);
       });
@@ -763,12 +810,21 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
         renderer.render(scene, camera);
       }
     },
+    async setArtwork(urls) {
+      const request = ++artworkRequest;
+      for (const url of urls) {
+        const image = await loadArtwork(url).catch(() => null);
+        if (request !== artworkRequest) return;
+        if (image) { artwork = image; showArtwork(); return; }
+      }
+    },
     setLightsDimmed(enabled) {
       lightsDimmed = enabled;
       schedule();
     },
     zoomBy,
     dispose() {
+      artworkRequest++;
       observer.disconnect();
       document.removeEventListener('visibilitychange', schedule);
       motion.removeEventListener('change', schedule);

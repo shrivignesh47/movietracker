@@ -1,17 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowLeft, Box, ExternalLink, Minus, Plus, RefreshCw, X } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { seatMapColumnCount, seatMapRows, seatMapScreenBounds, seatMapScreenSpan, seatRowDepths } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, mappedSeatCounts, seatPricesForShow, showtimeKey, ticketPriceBands } from '../showtimeFilters';
+import { seatMapColumnCount, seatMapRows, seatMapScreenBounds, seatMapScreenSpan, seatName, seatRowDepths, shortRow } from '../seatMapGeometry';
+import { bookMyShowSeatUrl, mappedSeatCounts, seatPricesForShow, showtimeKey, ticketPriceBands, todayISO } from '../showtimeFilters';
+import { GOOD_VIEW_SCORE, hallView, scoreFromCost, viewScore } from '../viewScore';
+import SeatAlertButton from './SeatAlertButton';
 import SeatPreview from './SeatPreview';
 import './theatre-view.css';
 
 const TheatreView = lazy(() => import('./TheatreView'));
 
-const seatPrice = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const seatPrice = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', trailingZeroDisplay: 'stripIfInteger' });
 const districtRefreshInterval = 30_000;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.4;
@@ -51,19 +53,23 @@ function SeatMapLoading({ theatre, immersive = false }) {
   </div>;
 }
 
-/** Rough sightline maths for the seat popup: metres, degrees, view quality. */
-export function seatMetrics(rowCount, columns, screenAtBottom, rowIndex, column) {
-  const rowsFromScreen = screenAtBottom ? rowCount - 1 - rowIndex : rowIndex;
+/** Rough sightline maths for the seat popup: metres and degrees. */
+function seatMetrics(rowsFromScreen, columns, column) {
   const distance = rowsFromScreen * 0.95 + 2.5;
   const seatWidth = 0.62;
   const lateral = (column - (columns + 1) / 2) * seatWidth;
   const hallHalf = (columns * seatWidth) / 2;
   const viewAngle = Math.round(2 * Math.atan(hallHalf / Math.max(distance, 2)) * 180 / Math.PI);
   const offAngle = Math.round(Math.atan(Math.abs(lateral) / Math.max(distance, 2)) * 180 / Math.PI);
-  const depthRatio = rowsFromScreen / Math.max(1, rowCount - 1);
-  const quality = offAngle <= 8 && depthRatio >= 0.15 && depthRatio <= 0.85 ? 'Excellent view'
-    : offAngle <= 18 ? 'Good view' : 'Fair view';
-  return { distance: Math.round(distance), viewAngle, offAngle, quality };
+  return { distance: Math.round(distance), viewAngle, offAngle };
+}
+
+export function showDateLabel(date) {
+  if (!date) return null;
+  if (date === todayISO()) return 'Today';
+  const day = new Date(date + 'T00:00:00+05:30');
+  return Number.isFinite(day.getTime())
+    ? day.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : date;
 }
 
 export default function SeatViewer({ show, movie, onClose, initialSeat = null, initialLayout, initialPartySize = 2, initial3D = false, preferences }) {
@@ -83,7 +89,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const [popup, setPopup] = useState(null); // seat whose info card is open
   const [popupPos, setPopupPos] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [hint, setHint] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [fitWidth, setFitWidth] = useState(null);
   const [jumpRow, setJumpRow] = useState(null);
@@ -146,7 +151,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     }));
   }, [layout, show]);
   const depths = seatRowDepths(rows, layout?.screen_side);
-  const rowSpan = Math.max(depths[0] ?? 0, depths.at(-1) ?? 0) + 1;
   const summary = rows.length === 0 ? layout?.summary : null;
   const dataScreenAtBottom = layout?.screen_side === 'bottom';
   const recommended = rows.length ? recommendSeats(rows, partySize, { ...preferences, screenSide: layout.screen_side }) : null;
@@ -156,10 +160,22 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const mapped = mappedSeatCounts(allSeats);
   const priceBands = ticketPriceBands(show, rows.length ? { ...layout, rows } : layout);
   const columns = seatMapColumnCount(rows);
+  const hall = useMemo(() => hallView(rows, layout?.screen_side), [rows, layout?.screen_side]);
+  // What the bottom bar describes: the seat tapped, or else the suggested group.
+  const picked = selected ? {
+    label: seatName(selected.row, selected.seat), price: selected.price,
+    view: rows[selected.rowIndex] && viewScore(hall, selected.rowIndex, selected.column),
+  } : recommended && !layoutOnly ? {
+    label: (recommended.seats.length > 2 ? [recommended.seats[0], recommended.seats.at(-1)] : recommended.seats)
+      .map((seat) => seatName(rows[recommended.rowIndex].label, seat.label)).join(recommended.seats.length > 2 ? '–' : ', '),
+    price: recommended.seats.every((seat) => Number.isFinite(seat.price)) ? recommended.seats.reduce((sum, seat) => sum + seat.price, 0) : null,
+    view: viewScore(hall, recommended.rowIndex, (recommended.seats[0].column + recommended.seats.at(-1).column) / 2),
+  } : null;
+  const wantsSeatAlert = rows.length > 0 && !layoutOnly && (!recommended || scoreFromCost(recommended.score) < GOOD_VIEW_SCORE);
 
   // Zoom drives the seat cell size; the row-label column tracks the widest label
   // so codes like "EL · A" never wrap onto two lines.
-  const maxLabelLen = rows.reduce((max, row) => Math.max(max, String(row.label ?? '').length), 1);
+  const maxLabelLen = rows.reduce((max, row) => Math.max(max, shortRow(row.label).length), 1);
   const labelPx = fitWidth ? 29 : Math.max(36, Math.round(maxLabelLen * 7 * Math.min(zoom, 1.2) + 16));
   const gap = fitWidth ? 1 : 4;
   const seatPx = fitWidth ? Math.max(1, Math.min(28, (fitWidth - labelPx - columns * gap) / Math.max(1, columns)))
@@ -171,9 +187,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
   const { first: screenFirst, last: screenLast } = seatMapScreenBounds(rows);
 
   // The screen line is always drawn at the bottom, so rows render in display
-  // order — front row last, sitting right above the line. `displayIndex` maps a
-  // data row index onto its drawn position (seat popup sightlines use it).
-  const displayIndex = (index) => rowSpan - 1 - depths[index];
+  // order — front row last, sitting right above the line.
   const visibleIdx = rowIndex === -1 ? rows.map((_, index) => index) : [rowIndex];
   const renderOrder = dataScreenAtBottom ? visibleIdx : [...visibleIdx].reverse();
   const screen = (
@@ -243,6 +257,9 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     }
     setJumpRow(null);
   }, [jumpRow]);
+
+  // Open on the suggested seats, not the corner of the hall.
+  useLayoutEffect(() => { if (layout && recommended) setJumpRow(recommended); }, [Boolean(layout), partySize]);
 
   useLayoutEffect(() => {
     const anchor = zoomAnchorRef.current;
@@ -324,7 +341,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
       try { drag.target?.setPointerCapture?.(drag.pointerId); } catch { /* synthetic/legacy pointers */ }
       drag.moved = true;
       setDragging(true);
-      setHint(false);
       setPopup(null);
     }
     scroller.scrollLeft = drag.left - dx;
@@ -368,7 +384,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
       scroller.addEventListener('touchmove', move, { passive: false });
       suppressClick.current = true;
       setPopup(null);
-      setHint(false);
     };
     const move = (event) => {
       if (event.touches.length !== 2 || !pinch) return;
@@ -401,7 +416,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     const scroller = scrollerRef.current;
     if (!scroller || rows.length === 0) return undefined;
     const onWheel = (event) => {
-      setHint(false);
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const factor = event.deltaY < 0 ? 1.05 : 1 / 1.05;
@@ -426,7 +440,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     if (selectedForMap) setSelected(next);
     setInspected(next);
     setPopup(next);
-    setHint(false);
   };
 
   function backToMap() {
@@ -466,24 +479,22 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
       aria-labelledby="seat-viewer-heading"
       className={showTheatre
         ? 'theatre-view-page'
-        : 'fixed inset-0 m-auto max-h-[90dvh] w-[min(94vw,50rem)] max-w-none overflow-auto rounded-2xl border border-white/15 bg-[#15151c] p-4 text-white backdrop:bg-black/75 sm:p-5'}>
-      <motion.div className={showTheatre ? 'theatre-dialog-content' : undefined}
+        : 'fixed inset-0 m-auto h-[100dvh] max-h-none w-full max-w-none overflow-auto bg-[#131418] p-4 text-white backdrop:bg-black/75 sm:h-fit sm:max-h-[92dvh] sm:w-[min(94vw,50rem)] sm:rounded-2xl sm:border sm:border-white/15 sm:p-5' + (showTheatre ? '' : ' flex flex-col')}>
+      <motion.div className={showTheatre ? 'theatre-dialog-content' : 'flex-1'}
         initial={{ y: 10 }} animate={{ y: 0 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
         <header className={showTheatre ? 'theatre-dialog-header' : 'flex items-start justify-between gap-3'}>
           <div className="min-w-0">
             <h2 id="seat-viewer-heading" className="truncate text-lg font-bold leading-tight sm:text-xl">
               {showTheatre && movie?.title ? movie.title : show.theatre}
             </h2>
-            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
-              {[showTheatre && movie?.title && show.theatre, show.date, show.time, show.platformLabel,
-                layout?.map_source === 'district' && 'Seats from District'].filter(Boolean).map((item) => (
-                <span key={item} className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-white/60">{item}</span>
-              ))}
-            </div>
+            <p className="mt-0.5 truncate text-xs text-white/65">
+              {[showTheatre && movie?.title && show.theatre, showDateLabel(show.date), show.time, show.platformLabel,
+                layout?.map_source === 'district' && 'Seats from District'].filter(Boolean).join(' · ')}
+            </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {showTheatre && <button ref={backButton} type="button" className="theatre-dialog-button" onClick={backToMap}>
-              <ArrowLeft size={16} aria-hidden="true" /> Back to 2D map
+              <ArrowLeft size={16} aria-hidden="true" /> 2D map
             </button>}
             <button type="button" autoFocus onClick={showTheatre ? backToMap : onClose}
               aria-label={showTheatre ? 'Close 3D preview' : 'Close seat map'}
@@ -491,16 +502,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           </div>
         </header>
 
-        {!showTheatre && <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <button type="button" onClick={onClose} className="btn-outline px-3 py-2 text-sm">
-            <ArrowLeft size={15} aria-hidden="true" /> Back to showtimes
-          </button>
-          {rows.length > 0 && <button ref={modeButton} type="button"
-            onClick={() => { setPopup(null); setShowTheatre(true); }}
-            className="btn-primary px-3 py-2 text-sm">
-            <Box size={16} aria-hidden="true" /> Explore theatre in 3D
-          </button>}
-        </div>}
         {showTheatre && rows.length > 0 && <Suspense fallback={<div className="theatre-load-preview" role="status">
           <SeatPreview rows={rows} best={recommended} screenSide={layout?.screen_side}
             label="Selected show seat map while the 3D view loads" className="theatre-load-preview-map" />
@@ -549,96 +550,53 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           {layout.map_source === 'district' && <p className="mt-4 text-xs text-white/65">
             We couldn’t load BookMyShow’s seat map, so these seats come from District. Check prices and availability on BookMyShow before you pay.
           </p>}
-          {/* Compact status bar */}
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-            <span className="flex items-center gap-1.5 font-semibold text-white/80">
-              <span className="h-2 w-2 rounded-full bg-green-400" aria-hidden="true" />
-              {layoutOnly ? `${mapped.total} seats mapped`
-                : mapped.unknown ? `${mapped.available} confirmed free`
-                : `${mapped.available} of ${mapped.total} free`}
-            </span>
-            {priceBands.map(({ price, available, partial }) => (
-              <span key={price} className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-white/65">
-                <b className="font-bold text-white/90">{seatPrice.format(price)}</b>
-                {available === 0 && ' · Sold out'}
-                {available > 0 && ` · ${available} ${partial ? 'confirmed' : 'left'}`}
-              </span>
-            ))}
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" className="btn-outline min-h-10 px-3 py-1 text-xs" aria-pressed={Boolean(fitWidth)}
-              onClick={() => setFitWidth(fitWidth ? null : scrollerRef.current.clientWidth - 24)}>
-              {fitWidth ? 'Exit fit map' : 'Fit map'}
-            </button>
-            {recommended && <button type="button" className="btn-outline min-h-10 px-3 py-1 text-xs"
-              onClick={() => { setFitWidth(null); setRowIndex(-1); setJumpRow(recommended); setPopup(null); }}>
-              Jump to suggested seats
-            </button>}
-          </div>
-
-          {/* Toolbar: filters left, zoom right */}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex items-center gap-2">
             {!layoutOnly && (
-              <label className="flex items-center gap-1.5 text-[11px] text-white/60">
-                Group
-                <select aria-label="Seats together" className="glass-input rounded-lg px-2 py-1.5 text-xs" value={partySize}
-                  onChange={(event) => setPartySize(Number(event.target.value))}>
+              <label className="flex items-center gap-1.5 text-xs text-white/70">
+                Seats
+                <select aria-label="Seats together" className="glass-input h-10 w-[4.25rem] rounded-lg bg-[right_0.6rem_center] py-0 pl-3 pr-6 text-sm" value={partySize}
+                  onChange={(event) => { setPartySize(Number(event.target.value)); setSelected(null); setInspected(null); setPopup(null); }}>
                   {[1, 2, 3, 4, 5, 6].map((size) => <option key={size}>{size}</option>)}
                 </select>
               </label>
             )}
-            <label className="flex items-center gap-1.5 text-[11px] text-white/60">
-              Rows
-              <select aria-label="View row" className="glass-input rounded-lg px-2 py-1.5 text-xs" value={rowIndex}
+            {recommended && <button type="button" className="btn-outline h-10 rounded-lg px-3 py-0 text-xs"
+              onClick={() => { setFitWidth(null); setRowIndex(-1); setSelected(null); setInspected(null); setJumpRow(recommended); setPopup(null); }}>
+              Best seats
+            </button>}
+            <label className="hidden items-center gap-1.5 text-xs text-white/70 sm:flex">
+              Row
+              <select aria-label="View row" className="glass-input h-10 rounded-lg bg-[right_0.6rem_center] py-0 pl-3 pr-7 text-sm" value={rowIndex}
                 onChange={(event) => { setRowIndex(Number(event.target.value)); setPopup(null); }}>
                 <option value={-1}>All</option>
                 {rows.map((row, index) => <option key={index} value={index}>{row.label}</option>)}
               </select>
             </label>
-
-            <div className="ml-auto flex items-center gap-0.5 rounded-lg border border-white/15 bg-white/5 px-1 py-1"
+            <div className="ml-auto flex items-center rounded-lg border border-white/10 bg-white/5"
               role="group" aria-label="Seat map zoom">
               <button type="button" aria-label="Zoom out" onClick={() => zoomBy(-ZOOM_STEP)}
-                className="rounded-md p-1.5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
-                <Minus size={14} />
+                className="grid h-10 w-9 place-items-center text-white/70 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
+                <Minus size={15} />
               </button>
-              <button type="button" title="Reset zoom" onClick={() => applyZoom(1)}
-                className="w-11 text-center text-[11px] font-bold tabular-nums text-white/75 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
-                {Math.round(zoom * 100)}%
+              <button type="button" aria-pressed={Boolean(fitWidth)}
+                onClick={() => (fitWidth ? applyZoom(1) : setFitWidth(scrollerRef.current.clientWidth - 24))}
+                className="h-10 px-1.5 text-xs font-bold text-white/80 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
+                {fitWidth ? 'Reset' : 'Fit'}
               </button>
               <button type="button" aria-label="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}
-                className="rounded-md p-1.5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
-                <Plus size={14} />
+                className="grid h-10 w-9 place-items-center text-white/70 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
+                <Plus size={15} />
               </button>
             </div>
           </div>
-
-          {!layoutOnly && (
-            <p className="mt-3 rounded-lg bg-orange-400/15 px-3 py-2 text-xs text-orange-200">
-              {recommended
-                ? `Suggested: row ${rows[recommended.rowIndex].label}, ${recommended.seats.map((seat) => seat.label).join(', ')}`
-                : 'No available seats together matched your group size.'}
-            </p>
-          )}
-
-          <AnimatePresence>
-            {hint && (
-              <motion.p key="hint" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-white/45">
-                <Move size={12} /> Drag the map to explore · pinch to zoom · hover a seat for details
-              </motion.p>
-            )}
-          </AnimatePresence>
 
           <div className="relative mt-3">
             <div ref={scrollerRef}
               onPointerDown={onPointerDown} onPointerMove={onPointerMove}
               onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
               onPointerLeave={onPointerEnd}
-              onWheel={() => setHint(false)}
               aria-label="Seat map"
-              className={'relative max-h-[50vh] select-none overflow-auto overscroll-contain rounded-xl border border-white/10 bg-black/25 p-3 no-scrollbar [touch-action:pan-x_pan-y] ' +
+              className={'relative max-h-[58dvh] select-none sm:max-h-[50vh] overflow-auto overscroll-contain rounded-xl border border-white/10 bg-black/25 p-3 no-scrollbar [touch-action:pan-x_pan-y] ' +
                 (dragging ? 'cursor-grabbing' : 'cursor-grab')}>
               <div className="min-w-max">
                 {renderOrder.map((actual, position) => {
@@ -660,7 +618,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       marginTop: position > 0 ? 4 + (dataScreenAtBottom ? row.gap_before : previous.gap_before) * (seatPx + 4) : 0,
                     }}>
                     <span className="sticky left-0 z-10 self-stretch content-center whitespace-nowrap bg-[#111114] pr-2 text-right text-[11px] font-semibold text-white/70">
-                      {row.label}
+                      {shortRow(row.label)}
                     </span>
                     {row.seats.map((seat) => {
                       const suggested = recommended?.rowIndex === actual && recommended.seats.some((item) => item.column === seat.column);
@@ -705,18 +663,18 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                   const row = rows[popup.rowIndex];
                   const seat = row?.seats.find((item) => item.column === popup.column);
                   if (!row || !seat) return null;
-                  const metrics = seatMetrics(rowSpan, columns, true, displayIndex(popup.rowIndex), popup.column);
+                  const metrics = seatMetrics(depths[popup.rowIndex], columns, popup.column);
+                  const view = viewScore(hall, popup.rowIndex, popup.column);
                   const zoneName = zoneNameFor(seat.section);
-                  const shortRow = String(row.label).split('·').pop().trim();
                   const status = { available: 'Available', unavailable: 'Sold', unknown: 'Unverified' }[seat.status];
                   return <div key={`${popup.rowIndex}:${popup.column}`} role="status"
                     className="seat-details-popup pointer-events-none fixed z-20 overflow-hidden rounded-xl border border-white/15 bg-[#17141b] shadow-xl shadow-black/60"
                     style={{ left: popupPos.left, top: popupPos.top, width: popupPos.width,
                       height: POPUP_HEIGHT, '--seat-details-slide': popupPos.flip ? '-5px' : '5px' }}>
-                    <div className="flex h-16 items-center justify-between gap-2 border-l-[3px] border-rose-500 bg-gradient-to-r from-rose-500/15 to-transparent px-3">
+                    <div className="flex h-16 items-center justify-between gap-2 px-3">
                       <div className="min-w-0">
                         <p className="truncate text-base font-bold leading-tight text-white">
-                          {shortRow && `Row ${shortRow} · `}Seat {seat.label}
+                          {shortRow(row.label) && `Row ${shortRow(row.label)} · `}Seat {seat.label}
                         </p>
                         <p className="mt-1 truncate text-xs text-white/65">
                           {[zoneName || seat.section, Number.isFinite(seat.price) ? seatPrice.format(seat.price) : null].filter(Boolean).join(' · ')}
@@ -730,9 +688,9 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       )}
                     </div>
                     <div className="border-t border-dashed border-white/15 px-3 py-2">
-                      <p className="text-xs font-semibold text-rose-300">{metrics.quality}</p>
+                      <p className="truncate text-xs font-semibold text-emerald-300"><span className="tabular-nums">{view.score}</span>/100 · {view.quality}</p>
                       <p className="mt-1 truncate text-[11px] tabular-nums text-white/65">
-                        ≈{metrics.distance} m away · {metrics.viewAngle}° view · {metrics.offAngle}° off-centre
+                        {view.reason} · ≈{metrics.distance} m
                       </p>
                     </div>
                   </div>;
@@ -740,16 +698,11 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
             </div>
           </div>
 
-          {selected && <p role="status" className="mt-2 text-xs text-white/70">
-            {[`Row ${selected.row} · seat ${selected.seat}`, selected.section,
-              Number.isFinite(selected.price) ? seatPrice.format(selected.price) : null].filter(Boolean).join(' · ')}
-          </p>}
-
-          <div aria-label="Highlight seats by status" className="mt-3 flex flex-wrap justify-center gap-2">
+          <div aria-label="Highlight seats by status" className="no-scrollbar mt-2 flex gap-1 overflow-x-auto">
             {seatLegend.map(({ id, label, style }) => (
               <button key={id} type="button" aria-pressed={highlight === id}
                 onClick={() => setHighlight((current) => current === id ? null : id)}
-                className={'flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs text-white/75 ' +
+                className={'flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs text-white/75 ' +
                   (highlight === id ? 'border-white/40 bg-white/10' : 'border-transparent hover:bg-white/5')}>
                 <span aria-hidden="true" className={'grid h-4 w-4 place-items-center rounded border ' + style}>
                   {id === 'occupied' ? '×' : ''}
@@ -757,22 +710,46 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
               </button>
             ))}
           </div>
-          <p className="mt-1 text-[11px] text-white/40">
+          {wantsSeatAlert && <SeatAlertButton key={partySize} show={show} movieTitle={movie?.title} seats={partySize} />}
+          <ul aria-label="Seats left" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-white/65">
+            <li className="font-semibold text-emerald-400">
+              {layoutOnly ? `${mapped.total} seats mapped`
+                : mapped.unknown ? `${mapped.available} confirmed free`
+                : `${mapped.available} of ${mapped.total} free`}
+            </li>
+            {priceBands.map(({ price, available, partial }) => (
+              <li key={price}><b className="font-bold text-white/90">{seatPrice.format(price)}</b>
+                {available === 0 && ' sold out'}{available > 0 && ` ${available} ${partial ? 'confirmed' : 'left'}`}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-white/50">
             Updated {new Date(layout.snapshot_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.
             {layout.source === 'seats.movie' ? ' Seat data via seats.movie.' : ''}
-            {refreshFailed ? ' Refresh failed. Showing the last successful update.' : ' Availability can change before booking.'}
+            {refreshFailed ? ' Refresh failed. Showing the last successful update.' : ' Availability can change before booking.'}{' '}
+            <button type="button" onClick={refreshSeats} className="font-semibold text-white/75 underline hover:text-white">Refresh</button>
           </p>
         </>}
         </div>
       </motion.div>
 
-      {!showTheatre && <div className="mt-5 flex flex-wrap gap-2">
-        <button className="btn-outline px-3 py-2 text-sm" type="button" disabled={layout === null}
-          onClick={refreshSeats}><RefreshCw size={15} /> Refresh seats</button>
-        {bookingUrl && <a href={bookingUrl} target="_blank" rel="noopener noreferrer" className="btn-primary px-4 py-2.5 text-sm">
-          Open {show.platformLabel} <ExternalLink size={15} />
+      {!showTheatre && <footer className="sticky -bottom-4 z-20 -mx-4 -mb-4 mt-4 flex items-center gap-2 border-t border-white/10 bg-[#101115] px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:-bottom-5 sm:-mx-5 sm:-mb-5 sm:px-5">
+        <div className="min-w-0 flex-1" aria-live="polite">
+          <p className="truncate font-bold leading-tight">{picked ? picked.label : show.platformLabel}</p>
+          <p className="mt-0.5 truncate text-xs text-white/65">
+            {picked ? [Number.isFinite(picked.price) && seatPrice.format(picked.price), picked.view && `View ${picked.view.score}/100`]
+              .filter(Boolean).join(' · ') : layout === null ? 'Loading seats…' : layoutOnly || !rows.length ? 'Choose seats on the booking site' : 'No seats together. Try fewer seats.'}
+          </p>
+        </div>
+        {rows.length > 0 && <button ref={modeButton} type="button" aria-label="Explore theatre in 3D"
+          onClick={() => { setPopup(null); setShowTheatre(true); }}
+          className="btn-outline h-12 rounded-xl px-4 py-0 text-sm">
+          <Box size={16} aria-hidden="true" /> 3D
+        </button>}
+        {bookingUrl && <a href={bookingUrl} target="_blank" rel="noopener noreferrer" aria-label={'Book on ' + show.platformLabel}
+          className="btn-primary h-12 rounded-xl px-5 py-0 text-sm">
+          Book<span className="hidden sm:inline"> on {show.platformLabel}</span> <ExternalLink size={15} aria-hidden="true" />
         </a>}
-      </div>}
+      </footer>}
     </dialog>,
     document.body,
   );

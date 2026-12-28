@@ -72,6 +72,7 @@ export function theatreTrailer(trailer) {
         type: 'youtube',
         src: `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&playsinline=1&controls=0&disablekb=1&fs=0&rel=0`,
         thumbnail: `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
+        still: `https://i.ytimg.com/vi/${youtubeId}/maxresdefault.jpg`,
         externalUrl: `https://www.youtube.com/watch?v=${youtubeId}`,
       };
     }

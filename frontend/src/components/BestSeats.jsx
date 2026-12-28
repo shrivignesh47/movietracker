@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, Bell, Box, ExternalLink } from 'lucide-react';
+import { Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
-import { physicalRowPositions, seatMapRows } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreInitials, ticketPriceBands } from '../showtimeFilters';
-import SeatViewer, { seatMetrics } from './SeatViewer';
+import { seatMapRows, seatName } from '../seatMapGeometry';
+import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreHue, theatreInitials, ticketPriceBands } from '../showtimeFilters';
+import { hallView, viewScore } from '../viewScore';
+import SeatViewer from './SeatViewer';
 import SeatPreview from './SeatPreview';
 
 const count = 2;
 const ticketPrice = new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', minimumFractionDigits: 0,
+  style: 'currency', currency: 'INR', trailingZeroDisplay: 'stripIfInteger',
 });
 const layoutCache = new Map();
 const previewQueue = [];
@@ -133,9 +134,9 @@ export default function BestSeats({ shows, onAlert, movie }) {
           <span>{checked} of {checked + pending} checked</span>
         </div>
         <div aria-hidden="true" className="relative h-1 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full rounded-full bg-accent-400 transition-[width] duration-300 motion-reduce:transition-none"
+          <div className="h-full rounded-full bg-white/70 transition-[width] duration-300 motion-reduce:transition-none"
             style={{ width: progress + '%' }} />
-          <div className="progress-sweep absolute inset-y-0 left-0 w-1/4 rounded-full bg-accent-400/55 motion-reduce:animate-none" />
+          <div className="progress-sweep absolute inset-y-0 left-0 w-1/4 rounded-full bg-white/30 motion-reduce:animate-none" />
         </div>
       </>}
     </div>
@@ -232,13 +233,9 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
   const mapped = mappedSeatCounts(seats);
   const total = summary?.total ?? (mapped.total || session.total);
   const available = summary?.available ?? (mapped.total ? mapped.available : session.avail);
-  const seatLabels = best ? (summary?.seats ?? best.seats.map((seat) => seat.label)) : [];
-  const columns = Math.max(1, ...seats.map((seat) => seat.column));
-  const positions = physicalRowPositions(rows);
-  const metrics = best?.seats
-    ? seatMetrics((positions.at(-1) ?? 0) + 1, columns, layout.screen_side === 'bottom', positions[best.rowIndex],
-      (best.seats[0].column + best.seats.at(-1).column) / 2)
-    : null;
+  const seatLabels = best ? (summary?.seats ?? best.seats.map((seat) => seatName(rows[best.rowIndex].label, seat.label))) : [];
+  const view = best?.seats ? viewScore(hallView(rows, layout.screen_side), best.rowIndex,
+    (best.seats[0].column + best.seats.at(-1).column) / 2) : null;
   const zone = summary?.area || best?.seats?.[0]?.section || '';
   const price = summary?.price ?? best?.seats?.[0]?.price;
   const seatText = seatLabels.length > 1 && seatLabels.length <= 3 ? seatLabels.join('–') : seatLabels.join(' · ');
@@ -248,6 +245,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
     ? (Number.isInteger(total) && total >= available ? available + ' of ' + total + ' free' : available + ' seats free')
     : null;
   const listedPrice = showPrice(session);
+  const waiting = loading || Boolean(session.sid && !revealPreviews);
   const priceBands = ticketPriceBands(session, readyLayout);
 
   // Hold the card's height so the timing buttons stay put while new seats load.
@@ -281,110 +279,89 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
   }
 
   return <article ref={card} aria-busy={loading} style={minHeight ? { minHeight } : undefined}
-    className={'glass-panel flex flex-col gap-4 overflow-hidden p-4 sm:p-5 ' + (best ? 'border-[#ff5a4e]/45' : 'border-accent-500/25')}>
-    <header className="flex items-start justify-between gap-3">
-      <div className="flex min-w-0 items-start gap-3">
-        <span aria-hidden="true"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-black/40 text-xs font-black tracking-wide text-white/70">
-          {theatreInitials(session.theatre)}
-        </span>
-        <div className="min-w-0">
-          <h3 className="truncate font-bold leading-tight" title={session.theatre}>{session.theatre}</h3>
-          {meta && <p className="mt-0.5 truncate text-xs text-white/55" title={meta}>{meta}</p>}
-        </div>
+    className="flex flex-col gap-3 overflow-hidden rounded-2xl border border-white/10 bg-[#121317] p-4">
+    <header className="flex items-center gap-3">
+      <span aria-hidden="true" style={{ backgroundColor: `hsl(${theatreHue(session.theatre)} 45% 27%)` }}
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-xs font-extrabold tracking-wide text-white">
+        {theatreInitials(session.theatre)}
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="truncate font-bold leading-tight" title={session.theatre}>{session.theatre}</h3>
+        {meta && <p className="mt-0.5 truncate text-xs text-white/60" title={meta}>{meta}</p>}
       </div>
-      <div className="shrink-0 text-right">
-        <p className="text-lg font-black leading-none tabular-nums">{session.time}</p>
-        {availability && <p className="mt-1 text-xs font-semibold text-[#43c085]">{availability}</p>}
-      </div>
+      <button type="button" onClick={() => onAlert?.(session.theatre)} title="Set alert"
+        aria-label={'Set alert for ' + session.theatre}
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-accent-300">
+        <Bell size={17} />
+      </button>
     </header>
 
     <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
-        <p className="text-xs text-white/50">{best ? 'Best seats' : 'Show details'}</p>
-        <p className="mt-1 text-2xl font-black leading-none tracking-tight text-white">{seatText || (Number.isFinite(listedPrice) ? 'From ₹' + listedPrice : 'Cinema booking')}</p>
-        <p className="mt-1.5 text-sm text-white/60">
-          {[zone, Number.isFinite(price) && `₹${Math.round(price * count).toLocaleString('en-IN')} for ${count}`]
-            .filter(Boolean).join(' · ') || (loading ? 'Checking seats…' : meta || session.platformLabel)}
+        <p className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-xl font-extrabold leading-none tabular-nums">{session.time}</span>
+          {availability && <span className="text-xs font-semibold text-emerald-400">{availability}</span>}
         </p>
+        <p className="mt-2.5 text-sm font-bold text-white">
+          {best && <span className="font-normal text-white/60">Best seats </span>}
+          {seatText || (Number.isFinite(listedPrice) ? 'From ₹' + listedPrice : 'Cinema booking')}
+        </p>
+        <p className="mt-0.5 text-xs text-white/60">
+          {[zone, Number.isFinite(price) && `₹${Math.round(price * count).toLocaleString('en-IN')} for ${count}`]
+            .filter(Boolean).join(' · ') || (waiting ? 'Checking seats…' : session.platformLabel)}
+        </p>
+        {view && <p className="mt-1 text-xs font-semibold text-emerald-400"><span className="tabular-nums">{view.score}</span>/100 · {view.quality}</p>}
       </div>
       {hasPreview
         ? <motion.button type="button" onClick={() => openSeats()} aria-haspopup="dialog"
             aria-label={`View seats for ${session.theatre} at ${session.time}`}
-            className="w-28 shrink-0 rounded-lg transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300 sm:w-44"
+            className="w-32 shrink-0 rounded-lg transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300 sm:w-40"
             initial={reducedMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.14, ease: 'easeOut' }}>
           <SeatPreview rows={rows} best={best} summary={summary} screenSide={layout?.screen_side}
             className="block h-auto w-full" />
         </motion.button>
-        : loading && <div role="status" aria-label={'Fetching seat layout for ' + session.theatre}
-            className="flex aspect-[8/5] w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.045] sm:w-36">
-          <div aria-hidden="true" className="flex flex-col items-center gap-2">
-            <span className="grid h-7 w-7 place-items-center rounded-full border border-accent-400/25 bg-accent-500/10 sm:h-8 sm:w-8">
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent-300/25 border-t-accent-300 motion-reduce:animate-none sm:h-[18px] sm:w-[18px]" />
-            </span>
-            <span className="grid grid-cols-8 gap-1 opacity-70">
-              {Array.from({ length: 16 }, (_, index) => <span key={index}
-                className="h-1.5 w-1.5 animate-pulse rounded-[2px] bg-white/15 motion-reduce:animate-none"
-                style={{ animationDelay: `${index * 45}ms` }} />)}
-            </span>
-          </div>
+        : waiting && <div role="status" aria-label={'Fetching seat layout for ' + session.theatre}
+            className="grid aspect-[224/132] w-32 shrink-0 place-items-center rounded-xl bg-white/[0.045] sm:w-40">
+          <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-white/15 border-t-white/70 motion-reduce:animate-none" />
         </div>}
     </div>
 
-    {priceBands.length > 0 && <section aria-label="Ticket prices and availability"
-      className="space-y-2 border-t border-white/10 pt-3">
-      <h4 className="text-xs font-semibold text-white/65">Tickets by price</h4>
-      <ul className="flex flex-wrap gap-2">
-        {priceBands.map(({ price: bandPrice, available: remaining, partial }, index) => (
-          <li key={bandPrice} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs">
-            {index === 0 && <span className="font-semibold text-accent-200">Budget</span>}
-            <span className="font-bold tabular-nums text-white">{ticketPrice.format(bandPrice)}</span>
-            {remaining === 0 && <span className="text-white/50">Sold out</span>}
-            {remaining > 0 && <span className="tabular-nums text-emerald-300">{remaining} {partial ? 'confirmed' : 'left'}</span>}
-          </li>
-        ))}
-      </ul>
-    </section>}
+    {priceBands.length > 0 && <ul aria-label="Tickets left at each price" className="no-scrollbar -mx-4 flex gap-x-4 overflow-x-auto px-4 text-xs">
+      {priceBands.map(({ price: bandPrice, available: remaining, partial }) => (
+        <li key={bandPrice} className="shrink-0 whitespace-nowrap">
+          <b className="font-bold tabular-nums text-white">{ticketPrice.format(bandPrice)}</b>{' '}
+          {remaining === 0 && <span className="text-white/50">sold out</span>}
+          {remaining > 0 && <span className="tabular-nums text-white/60">{remaining} {partial ? 'confirmed' : 'left'}</span>}
+        </li>
+      ))}
+    </ul>}
 
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {best && <span className="rounded-md border border-[#43c085]/40 bg-[#10281c] px-2 py-1 font-bold text-[#43c085]">
-          {metrics ? metrics.quality : 'Great seats'}
-        </span>}
-        <span className="text-white/45">{session.platformLabel}</span>
-      </div>
-      <div className="ml-auto flex flex-wrap items-center gap-3">
-      {layout && session.sid ? <button type="button" onClick={() => openSeats()}
-        className="flex items-center gap-1 text-sm font-bold text-[#ff5a4e] hover:text-[#ff7a70] focus-visible:outline focus-visible:outline-accent-300">
-        View seats <ArrowUpRight size={15} />
+    <div className="flex gap-2">
+      {readyLayout && session.sid ? <button type="button" onClick={() => openSeats()}
+        className="btn-primary flex-1 rounded-xl px-4 py-2.5 text-sm">
+        View seats
       </button> : platformUrl && <a href={platformUrl} target="_blank" rel="noopener noreferrer"
-        className="flex items-center gap-1 text-sm font-bold text-[#ff5a4e] hover:text-[#ff7a70]">
+        className="btn-outline flex-1 rounded-xl px-4 py-2.5 text-sm">
         Check on {session.platformLabel} <ExternalLink size={15} />
       </a>}
       {session.sid && readyLayout?.rows?.length > 0 && <button type="button" onClick={() => openSeats(true)}
         aria-label={`3D theatre for ${session.theatre} at ${session.time}`}
-        className="flex items-center gap-1.5 rounded-lg border border-accent-400/35 bg-accent-500/10 px-2.5 py-1.5 text-xs font-bold text-accent-200 hover:bg-accent-500/20">
-        <Box size={14} aria-hidden="true" /> 3D theatre
+        className="btn-outline rounded-xl px-4 py-2.5 text-sm">
+        <Box size={15} aria-hidden="true" /> 3D
       </button>}
-      </div>
     </div>
-    <footer ref={footer} className="mt-auto flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
+    <footer ref={footer} className={'no-scrollbar -mx-4 mt-auto items-center gap-2 overflow-x-auto border-t border-white/10 px-4 pt-3 sm:flex-wrap ' + (timings.size > 1 ? 'flex' : 'hidden')}>
       {[...timings].map(([key, options]) => (
         <button key={key} type="button" aria-pressed={key === selectedKey}
           onClick={() => pickTiming(key)}
-          className={'rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums transition focus-visible:outline focus-visible:outline-accent-300 ' +
-            (key === selectedKey ? 'border-accent-400/50 bg-accent-500/15 text-accent-200' : 'border-white/15 bg-white/5 text-white/75 hover:border-white/40')}>
+          className={'shrink-0 rounded-lg border px-2.5 py-2 text-xs font-semibold tabular-nums transition-colors focus-visible:outline focus-visible:outline-accent-300 ' +
+            (key === selectedKey ? 'border-white bg-white text-dark-950' : 'border-white/15 bg-white/5 text-white/75 hover:border-white/40')}>
           {options[0].time || 'Time pending'}
           {[...timings.values()].some((other) => other !== options && showMinutes(other[0]) === showMinutes(options[0])) &&
             <span className="ml-1 text-[10px]">{[options[0].language, options[0].format].filter(Boolean).join(' · ')}</span>}
         </button>
       ))}
-      <button type="button" onClick={() => onAlert?.(session.theatre)}
-        aria-label={'Set alert for ' + session.theatre}
-        className="ml-auto flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-semibold text-white/75 hover:border-accent-400/60">
-        <Bell size={13} /> Set alert
-      </button>
     </footer>
     {show && <SeatViewer key={showtimeKey(show.session)} show={show.session} initialLayout={show.layout}
       movie={movie} onClose={() => setShow(null)} initialPartySize={count} initial3D={show.in3D} />}

@@ -155,10 +155,17 @@ export function bookMyShowSeatUrl(show) {
 
 /** Monogram for a theatre when no logo image is available (e.g. "PVR: Brookefields Mall" → "PB"). */
 export function theatreInitials(name) {
-  const words = String(name || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = String(name || '').split(/[^\p{L}\p{N}]+/u).filter((word) => word && !/^(?:theatres?|cinemas?|a|c)$/i.test(word));
   if (!words.length) return 'TM';
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase();
+}
+
+/** A steady colour for a theatre's monogram, so each one is easy to spot in a list. */
+export function theatreHue(name) {
+  let hash = 0;
+  for (const letter of String(name || '')) hash = (hash * 31 + letter.codePointAt(0)) % 360;
+  return hash;
 }
 
 /**

@@ -73,7 +73,7 @@ export default function Layout() {
                 </button>
                 <button
                   onClick={() => navigate('/login?mode=signup')}
-                  className="text-sm font-bold bg-gradient-to-r from-accent-500 to-cinema-600 hover:from-accent-400 hover:to-cinema-700 text-white px-5 py-2.5 rounded-xl transition-all shadow-neon active:scale-95"
+                  className="text-sm font-bold bg-accent-600 hover:bg-accent-500 text-white px-5 py-2.5 rounded-xl transition-all shadow-neon active:scale-95"
                 >
                   Sign up free
                 </button>
@@ -98,7 +98,7 @@ export default function Layout() {
           </Link>
           <button
             onClick={() => navigate(user ? '/alerts' : '/login')}
-            className="text-xs font-bold bg-gradient-to-r from-accent-500 to-cinema-600 text-white px-4 py-2.5 rounded-xl shadow-neon active:scale-95"
+            className="text-xs font-bold border border-white/15 bg-white/5 text-white px-4 py-2.5 rounded-xl active:scale-95"
           >
             {user ? 'Alerts' : 'Sign in'}
           </button>

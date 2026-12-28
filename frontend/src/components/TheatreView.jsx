@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square, Ticket } from 'lucide-react';
+import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
+import { seatName as seatLabel } from '../seatMapGeometry';
+import { hallView as measureHall, viewScore } from '../viewScore';
 import TheatreYouTubePlayer from './TheatreYouTubePlayer';
 import SeatPreview from './SeatPreview';
 
 const priceFormat = new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', minimumFractionDigits: 0,
+  style: 'currency', currency: 'INR', trailingZeroDisplay: 'stripIfInteger',
 });
 const seatStates = { available: 'Available', unavailable: 'Already filled', unknown: 'Unverified' };
-const displaySeat = ({ label, row }) => String(label).toUpperCase().startsWith(String(row).toUpperCase())
-  ? label : `${row} · ${label}`;
+const displaySeat = ({ label, row }) => seatLabel(row, label);
 
 export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack,
   onSeatChange, bookingUrl, platformLabel }) {
@@ -43,13 +44,20 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const focused = seats.find(({ id }) => id === focusedId);
   const suggested = recommended?.seats.map(({ column, label }) => ({
     id: `${recommended.rowIndex}:${column}`,
-    label: `${rows[recommended.rowIndex].label} · ${label}`,
+    label: displaySeat({ label, row: rows[recommended.rowIndex].label }),
   })) || [];
+  const hall = useMemo(() => measureHall(rows, screenSide), [rows, screenSide]);
+  const view = focused && viewScore(hall, focused.rowIndex, focused.column);
   const sightline = focused && theatreSightline(focused, dimensions.screenWidth);
   const ticketType = focused && (sectionName(focused.section) || 'Seat type unavailable');
   const seatName = focused && displaySeat(focused);
+  const samePrice = focused && Number.isFinite(focused.price) ? seats.filter(({ price }) => price === focused.price) : [];
+  const seatsLeft = samePrice.length && samePrice.every(({ status }) => status !== 'unknown')
+    ? ` ${samePrice.filter(({ status }) => status === 'available').length} seats left at ${priceFormat.format(focused.price)}.` : '';
   const pinned = comparison.some(({ id }) => id === focusedId);
   const trailer = movieTheatreTrailer(movie);
+  const artwork = [trailer?.type === 'youtube' && trailer.still, movie?.poster_url, movie?.fallback_poster_url].filter(Boolean);
+  const artworkKey = artwork.join('\n');
   const title = movie?.title || 'MovieTracker';
 
   useEffect(() => {
@@ -87,6 +95,10 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   useEffect(() => {
     if (focused) onSeatChange?.(focused);
   }, [focused, onSeatChange]);
+
+  useEffect(() => {
+    engine.current?.setArtwork(artworkKey ? artworkKey.split('\n') : []);
+  }, [artworkKey, unavailable]);
 
   useEffect(() => {
     engine.current?.setCinemaFraming(cinemaFraming);
@@ -154,14 +166,14 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
       <div className="theatre-toolbar">
         <div className="theatre-mode" aria-live="polite">
           <Armchair size={17} aria-hidden="true" />
-          <span>{focused && !hallView ? `${focused.row} · Seat ${focused.label}` : cinemaFraming ? 'Screen view' : 'Auditorium overview'}</span>
+          <span>{focused && !hallView ? `View from ${seatName}` : cinemaFraming ? 'Screen view' : 'Auditorium overview'}</span>
         </div>
         <div className="theatre-actions">
           <label className="sr-only" htmlFor="theatre-view-seat">Choose a seat viewpoint</label>
           <select id="theatre-view-seat" value={focused?.id || ''} onChange={(event) => viewSeat(event.target.value)} disabled={unavailable}>
             <option value="">Choose a seat viewpoint</option>
             {seats.map((seat) => (
-              <option key={seat.id} value={seat.id}>{seat.row} · {seat.label} · {seatStates[seat.status]}</option>
+              <option key={seat.id} value={seat.id}>{displaySeat(seat)} · {seatStates[seat.status]}</option>
             ))}
           </select>
           <button className="theatre-tool" type="button" aria-pressed={cinemaFraming} disabled={unavailable}
@@ -195,7 +207,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         </div>}
         {!unavailable && focused && <aside ref={seatPopup} className="theatre-seat-overlay" aria-label="Selected seat details">
           <div className="theatre-seat-overlay-heading">
-            <strong>Row {focused.row} · Seat {focused.label}</strong>
+            <strong>Seat {seatName}</strong>
             {seatStates[focused.status] && <span className={`theatre-seat-state theatre-seat-state-${focused.status}`}>
               {seatStates[focused.status]}
             </span>}
@@ -205,7 +217,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
             <strong>{Number.isFinite(focused.price) ? priceFormat.format(focused.price) : 'Price unavailable'}</strong>
           </div>
           <dl className="theatre-seat-metrics">
-            <div><dt>Screen span</dt><dd>{sightline.screenAngle}°</dd></div>
+            <div><dt>View</dt><dd>{view.score}/100</dd></div>
             <div><dt>Off-centre</dt><dd>{sightline.offCentre}°</dd></div>
             <div><dt>To screen</dt><dd>≈{sightline.distance} m</dd></div>
           </dl>
@@ -238,29 +250,27 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
 
       <div className="theatre-booking">
         <div className="theatre-booking-seat" aria-live="polite">
-          <span className="theatre-booking-icon"><Ticket size={19} aria-hidden="true" /></span>
-          <div>
-            <strong>{seatName ? `Seat ${seatName}` : 'Choose a seat to preview'}</strong>
-            {focused && <p>{[seatStates[focused.status], ticketType, Number.isFinite(focused.price)
-              ? priceFormat.format(focused.price) : null].filter(Boolean).join(' · ')}</p>}
-          </div>
+          <strong>{seatName ? `Seat ${seatName}` : 'Choose a seat'}</strong>
+          <p>{focused ? [Number.isFinite(focused.price) && priceFormat.format(focused.price),
+            focused.status === 'unavailable' ? 'Already filled' : `${view.score}/100 · ${view.quality}`].filter(Boolean).join(' · ')
+            : 'Tap a seat to see its view'}</p>
         </div>
-        {sightline && <dl className="theatre-booking-metrics" aria-label="Estimated sightlines">
-          <div><dt>Screen span</dt><dd>{sightline.screenAngle}°</dd></div>
-          <div><dt>Off-centre</dt><dd>{sightline.offCentre}°</dd></div>
-          <div><dt>Distance</dt><dd>≈{sightline.distance} m</dd></div>
-        </dl>}
-        {focused && sceneReady && !unavailable && <button type="button" className="theatre-tool" aria-pressed={pinned}
-          disabled={!pinned && comparison.length >= 2} onClick={toggleComparison}>
-          {pinned ? 'Remove from comparison' : 'Add to comparison'}
-        </button>}
-        {bookingUrl && <div className="theatre-booking-action">
-          <a className="btn-primary" href={bookingUrl} target="_blank" rel="noopener noreferrer">
-            Book on {platformLabel || 'ticketing site'} <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
-          <span>Choose your seats on the booking site.</span>
-        </div>}
+        {bookingUrl && <a className="btn-primary" href={bookingUrl} target="_blank" rel="noopener noreferrer"
+          aria-label={`Book on ${platformLabel || 'the ticketing site'}. Choose your seats there.`}>
+          Book<span className="theatre-booking-platform"> on {platformLabel || 'ticketing site'}</span> <ArrowUpRight size={16} aria-hidden="true" />
+        </a>}
       </div>
+      {focused && <div className="theatre-score">
+        <strong>{view.score}<small>/100</small></strong>
+        <div>
+          <p>{view.quality}</p>
+          <p>{view.reason}. {sightline.screenAngle}° screen span, ≈{sightline.distance} m away.{seatsLeft}</p>
+        </div>
+        {sceneReady && !unavailable && <button type="button" className="theatre-tool" aria-pressed={pinned}
+          disabled={!pinned && comparison.length >= 2} onClick={toggleComparison}>
+          {pinned ? 'Remove from comparison' : 'Compare'}
+        </button>}
+      </div>}
       {comparison.length > 0 && <section className="theatre-comparison" aria-label="Compare seat views">
         <div className="theatre-comparison-header">
           <h3>Compare seat views</h3>

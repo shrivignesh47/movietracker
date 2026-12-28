@@ -345,6 +345,22 @@ export const alerts = {
   check: () => EF.post('/check-alerts'),
 };
 
+// One message when good seats together open for one show. The server checks the
+// seat map; browsers can only list and remove their own.
+export const seatAlerts = {
+  create: async (alert) => {
+    if (!await currentUser()) return { error: { code: 'sign_in', error: 'Sign in to get seat alerts.' } };
+    return ef('/seat-alerts', { action: 'create', ...alert });
+  },
+  list: async () => {
+    if (!await currentUser()) return { data: [], error: null };
+    return supabase.from('seat_alerts')
+      .select('id,movie_title,theatre_name,show_date,show_time,seats,status,created_at')
+      .order('created_at', { ascending: false }).limit(20);
+  },
+  remove: (id) => supabase.from('seat_alerts').delete().eq('id', id),
+};
+
 // ============================================
 // Admin (via Edge Function)
 // ============================================

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowUpRight, ChevronDown, Film, LocateFixed, MapPin, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Film, LocateFixed, Search, SlidersHorizontal } from 'lucide-react';
 import { movies } from '../api';
 import CitySearch from './CitySearch';
 
@@ -23,7 +23,7 @@ const nearbyCities = [
   ['tiruppur', 'Tiruppur', 11.11, 77.34],
   ['ahmedabad', 'Ahmedabad', 23.02, 72.57],
 ];
-const pageSize = 5;
+const pageSize = 10;
 const portrait = 'https://assets-in.bmscdn.com/iedb/movies/images/mobile/thumbnail/xlarge/makkal-kaavalan-et00519986-1796282982.jpg';
 
 function savedCity() {
@@ -62,7 +62,7 @@ function moviePath(cityCode, movie) {
   return '/movies/' + encodeURIComponent(movie.source) + '/' + encodeURIComponent(movie.source_movie_id) + '?' + query;
 }
 
-export default function TrackerSection({ onCatalogue }) {
+export default function TrackerSection({ onCatalogue, children }) {
   const navigate = useNavigate();
   const [city, setCity] = useState(getBrowseCity);
   const [cityOpen, setCityOpen] = useState(false);
@@ -148,63 +148,57 @@ export default function TrackerSection({ onCatalogue }) {
     (!search || movie.title?.toLowerCase().includes(search)));
 
   return (
-    <section id="tracker" className="mx-auto max-w-7xl scroll-mt-24 px-4 pb-8 pt-8 md:pt-12" aria-labelledby="browse-movies-heading">
-      <div className="relative flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-wrap gap-2" aria-label="Release status">
-          {[['all', 'All movies'], ['now', 'In cinemas'], ['upcoming', 'Upcoming']].map(([key, label]) =>
-            <button key={key} type="button" aria-pressed={release === key} onClick={() => { setRelease(key); setSelectedTags({}); setLimit(pageSize); }}
-              className={'rounded-xl border px-3 py-2 text-sm font-semibold ' + (release === key ? 'border-accent-500/40 bg-accent-500/15 text-white' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10')}>
-              {label}
-            </button>)}
-        </div>
-        <div className="sm:relative">
-          <button type="button" aria-expanded={cityOpen} aria-controls="browse-city-picker" onClick={() => setCityOpen(!cityOpen)} className="btn-outline gap-2 px-3 py-2 text-sm">
-            <MapPin size={16} className="text-accent-300" /> {city.name} <ChevronDown size={15} />
+    <section id="tracker" className="mx-auto max-w-7xl scroll-mt-24 pb-10 sm:px-4 pt-5 md:pt-10" aria-labelledby="browse-movies-heading">
+      <div className="relative flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <h1 id="browse-movies-heading" className="font-display text-[1.65rem] font-extrabold leading-tight tracking-tight sm:text-4xl">
+          Movies in{' '}
+          <button type="button" aria-expanded={cityOpen} aria-controls="browse-city-picker" onClick={() => setCityOpen(!cityOpen)}
+            className="inline-flex items-center gap-1 rounded text-accent-400 hover:text-accent-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300">
+            {city.name} <ChevronDown size={22} aria-hidden="true" /><span className="sr-only">Change city</span>
           </button>
-          {cityOpen && <div id="browse-city-picker" className="absolute inset-x-0 top-full z-30 mt-2 rounded-2xl border border-white/15 bg-[#17171e] p-3 shadow-xl sm:left-auto sm:right-0 sm:w-72">
-            <CitySearch source="both" value="" onChange={selectCity} placeholder="Search city" />
-            <button type="button" onClick={() => locate()} className="mt-3 flex items-center gap-2 px-2 py-1 text-sm font-semibold text-accent-300"><LocateFixed size={16} /> Use my location</button>
-            {locationStatus && <p role="status" className="mt-2 px-2 text-xs text-white/70">{locationStatus}</p>}
-            <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-3" aria-label="Popular cities">
-              {nearbyCities.slice(0, 6).map(([code, name]) => <button key={code} type="button"
-                onClick={() => selectCity(code, name)} className="rounded-lg border border-white/15 px-2 py-1 text-xs hover:border-accent-400">
-                {name}
-              </button>)}
-            </div>
-          </div>}
-        </div>
-      </div>
-      <div className="mb-5 mt-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <h2 id="browse-movies-heading" className="font-display text-3xl font-black tracking-tight sm:text-5xl">
-          Movies in <span className="text-accent-300">{city.name}</span>
-        </h2>
-        <label className="relative block w-full sm:max-w-xs">
+        </h1>
+        {cityOpen && <div id="browse-city-picker" className="absolute inset-x-0 top-full z-30 mt-2 rounded-2xl border border-white/15 bg-[#17171e] p-3 shadow-xl sm:right-auto sm:w-80">
+          <CitySearch source="both" value="" onChange={selectCity} placeholder="Search city" />
+          <button type="button" onClick={() => locate()} className="mt-3 flex items-center gap-2 px-2 py-1 text-sm font-semibold text-accent-300"><LocateFixed size={16} /> Use my location</button>
+          {locationStatus && <p role="status" className="mt-2 px-2 text-xs text-white/70">{locationStatus}</p>}
+          <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-3" aria-label="Popular cities">
+            {nearbyCities.slice(0, 6).map(([code, name]) => <button key={code} type="button"
+              onClick={() => selectCity(code, name)} className="rounded-lg border border-white/15 px-2 py-1 text-xs hover:border-white/40">
+              {name}
+            </button>)}
+          </div>
+        </div>}
+        <label className="relative block w-full sm:w-80">
           <Search size={17} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/45" />
           <input type="search" aria-label="Search movies" placeholder="Search movies" value={query}
-            onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} className="glass-input rounded-full pl-11" />
+            onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} className="glass-input rounded-full py-3 pl-11" />
         </label>
       </div>
-      {filters.some(({ options }) => options.length) && <div className="mb-5 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-outline px-3 py-2 text-sm" aria-expanded={filtersOpen}
-            aria-controls="movie-filter-options" onClick={() => setFiltersOpen(!filtersOpen)}>
-            <SlidersHorizontal size={15} /> Language & genre <ChevronDown size={15} />
-          </button>
-          {selections.map(([field, value]) => <button key={field} type="button" className="rounded-full border border-accent-500/40 px-3 py-1.5 text-sm text-accent-300"
-            onClick={() => { setSelectedTags((current) => ({ ...current, [field]: '' })); setLimit(pageSize); }}
-            aria-label={'Clear ' + value + ' filter'}>{value} ×</button>)}
-        </div>
-        {filtersOpen && <div id="movie-filter-options" className="glass-panel grid gap-3 p-4 sm:grid-cols-2">
-          {filters.map(({ label, field, options }) => <label key={field} className="text-sm font-semibold text-white/80">
+      <div className="no-scrollbar -mx-4 mb-4 mt-3 flex items-center gap-2 overflow-x-auto px-4" aria-label="Filter movies">
+        {[['all', 'All'], ['now', 'In cinemas'], ['upcoming', 'Upcoming']].map(([key, label]) =>
+          <button key={key} type="button" aria-pressed={release === key} onClick={() => { setRelease(key); setSelectedTags({}); setLimit(pageSize); }}
+            className={'chip ' + (release === key ? 'chip-on' : '')}>
             {label}
-            <select aria-label={label} className="glass-input mt-1" value={selectedTags[field] || ''}
-              onChange={(event) => { const tag = event.target.value; setSelectedTags((current) => ({ ...current, [field]: tag })); setLimit(pageSize); }}>
-              <option value="">All {label.toLowerCase()}s</option>
-              {options.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-            </select>
-          </label>)}
-        </div>}
+          </button>)}
+        {filters.some(({ options }) => options.length) && <button type="button" className="chip" aria-expanded={filtersOpen}
+          aria-controls="movie-filter-options" onClick={() => setFiltersOpen(!filtersOpen)}>
+          <SlidersHorizontal size={14} aria-hidden="true" /> Filters
+        </button>}
+        {selections.map(([field, value]) => <button key={field} type="button" className="chip chip-on"
+          onClick={() => { setSelectedTags((current) => ({ ...current, [field]: '' })); setLimit(pageSize); }}
+          aria-label={'Clear ' + value + ' filter'}>{value} ×</button>)}
+      </div>
+      {filtersOpen && <div id="movie-filter-options" className="mb-5 grid gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 sm:grid-cols-2">
+        {filters.map(({ label, field, options }) => <label key={field} className="text-sm font-semibold text-white/80">
+          {label}
+          <select aria-label={label} className="glass-input mt-1" value={selectedTags[field] || ''}
+            onChange={(event) => { const tag = event.target.value; setSelectedTags((current) => ({ ...current, [field]: tag })); setLimit(pageSize); }}>
+            <option value="">All {label.toLowerCase()}s</option>
+            {options.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+          </select>
+        </label>)}
       </div>}
+      {children && !search && <div className="mb-5">{children}</div>}
       {!current ? <p role="status" className="glass-panel p-7 text-sm text-white/65">Loading movies in {city.name}…</p> :
         current.failed ? <div className="glass-panel p-7 text-sm">Movie listings are temporarily unavailable. <button type="button" onClick={() => setRetry(retry + 1)} className="ml-2 text-accent-300 underline">Retry</button></div> :
         !visible.length ? <p className="glass-panel p-7 text-sm text-white/65">{search || selections.length ? 'No movies match your search.' : 'No movies listed for this selection.'}</p> :
@@ -222,15 +216,15 @@ export default function TrackerSection({ onCatalogue }) {
 function BrowseCard({ movie, onSelect }) {
   const featured = [movie.source_movie_id, movie.alt_movie_id].some((id) => String(id).toUpperCase() === 'ET00519986');
   const poster = featured ? portrait : movie.poster_url;
-  return <button type="button" className="group min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.035] text-left hover:border-accent-500/50 focus-visible:outline focus-visible:outline-accent-300" onClick={onSelect}>
-    <div className="relative flex aspect-[2/3] items-center justify-center overflow-hidden bg-[#15151b]">
+  return <button type="button" className="group min-w-0 rounded-2xl text-left focus-visible:outline focus-visible:outline-accent-300" onClick={onSelect}>
+    <div className="relative flex aspect-[2/3] items-center justify-center overflow-hidden rounded-2xl bg-[#15151b]">
       <Film aria-hidden="true" size={34} className="text-white/25" />
       {poster && <img src={poster} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }}
-        className="absolute inset-0 h-full w-full bg-[#15151b] object-contain" />}
+        className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none" />}
       {movie.censor && <span className="absolute left-2 top-2 rounded-md bg-black/85 px-2 py-1 text-[10px] font-bold">{movie.censor}</span>}
     </div>
-    <div className="p-3">
-      <h3 className="flex items-start justify-between gap-2 text-sm font-bold group-hover:text-accent-300">{movie.title}<ArrowUpRight className="shrink-0" size={15} /></h3>
+    <div className="px-0.5 pb-2 pt-2.5">
+      <h3 className="truncate text-[0.95rem] font-bold" title={movie.title}>{movie.title}</h3>
       <p className="mt-1 truncate text-xs text-white/60">{[movie.language, movie.genre].filter(Boolean).join(' · ') || (movie.release_status === 'upcoming' ? 'Upcoming' : 'View showtimes')}</p>
     </div>
   </button>;

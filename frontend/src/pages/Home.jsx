@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
-  Bell, Zap, MapPin, Languages, Timer, Shield, ArrowRight,
-  Send, Film, Ticket, CheckCircle2, Star, ChevronDown, CalendarDays, IndianRupee,
+  Bell, Zap, MapPin, Languages, Timer, Shield,
+  Send, Film, Ticket, CheckCircle2, Star, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import TrackerSection, { getBrowseCity } from '../components/TrackerSection';
@@ -30,23 +30,17 @@ function ReleaseCountdown({ releaseAt }) {
     return () => window.clearInterval(timer);
   }, [releaseAt]);
 
-  if (!seconds) return <motion.p initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }}
-    className="inline-flex items-center gap-2 rounded-xl bg-rose-500/15 px-4 py-3 font-bold text-rose-200"><Film size={18} /> Now released</motion.p>;
+  if (!seconds) return null;
   const units = [
-    ['Days', Math.floor(seconds / 86400)],
-    ['Hours', Math.floor(seconds / 3600) % 24],
-    ['Minutes', Math.floor(seconds / 60) % 60],
-    ['Seconds', seconds % 60],
+    ['d', Math.floor(seconds / 86400)],
+    ['h', Math.floor(seconds / 3600) % 24],
+    ['m', Math.floor(seconds / 60) % 60],
+    ['s', seconds % 60],
   ];
 
   return <div role="timer" aria-label="Countdown to the India release date"
-    className="grid max-w-sm grid-cols-4 gap-2 sm:gap-3">
-    {units.map(([label, value]) => (
-      <div key={label} className="rounded-xl border border-white/15 bg-black/30 px-1 py-2.5 text-center sm:py-3">
-        <div className="text-2xl font-black tabular-nums sm:text-3xl">{String(value).padStart(2, '0')}</div>
-        <div className="text-[11px] font-medium text-white/65">{label}</div>
-      </div>
-    ))}
+    className="font-bold tabular-nums text-white">
+    {units.map(([label, value]) => String(value).padStart(2, '0') + label).join(' ')}
   </div>;
 }
 
@@ -100,6 +94,11 @@ export default function Home() {
     return manual;
   }, [featureMode, regional, catalogue, manual]);
   const feature = featured[slide % featured.length];
+  const featureListing = feature && (matchMovie(catalogue?.list ?? [], feature.slug || movieSlug(feature.title),
+    feature.source_movie_id) || (feature.regional ? feature : null));
+  // Showtimes only when this city lists the film as already running.
+  const featureReleased = Boolean(featureListing && featureListing.release_status !== 'upcoming' &&
+    !(feature.release_at && Date.parse(feature.release_at) > Date.now()));
   const promoMovie = [...featured, ...manual, ...(regional?.catalogue === catalogue ? regional?.movies ?? [] : [])]
     .find((movie) => movie.id === params.get('alert'));
   const promoListing = promoMovie && (matchMovie(catalogue?.list ?? [], promoMovie.slug || movieSlug(promoMovie.title),
@@ -130,82 +129,61 @@ export default function Home() {
 
   return (
     <div className="min-h-screen">
-      {/* ================= HERO ================= */}
-      <section className="relative overflow-hidden pt-12 md:pt-20 pb-14">
-        {/* ambient glows */}
-        <div className="absolute -top-32 -left-32 w-[480px] h-[480px] bg-accent-600/20 blur-[130px] rounded-full pointer-events-none" />
-        <div className="absolute -top-20 right-0 w-[420px] h-[420px] bg-cinema-600/20 blur-[130px] rounded-full pointer-events-none" />
-
-        <div className="max-w-7xl mx-auto px-4 relative">
-          {featureLoading && <div role="status" aria-label="Loading featured movies"
-            className="min-h-[18rem] animate-pulse rounded-3xl border border-white/10 bg-white/5 motion-reduce:animate-none sm:min-h-[24rem]" />}
-          {feature && <article key={feature.id} aria-labelledby="movie-feature" className="grid items-center gap-7 rounded-3xl border border-rose-400/20 bg-gradient-to-br from-[#261119] via-[#131016] to-[#101217] p-5 sm:p-8 md:grid-cols-[minmax(0,320px)_1fr] md:gap-12 lg:p-10">
-            <div className="relative mx-auto flex aspect-[2/3] w-full max-w-[240px] items-center justify-center overflow-hidden rounded-2xl bg-black/40 shadow-2xl md:max-w-none">
-              <Film aria-hidden="true" className="text-white/30" size={38} />
-              {feature.poster_url && <img src={feature.poster_url} alt={feature.title + ' theatrical poster'} width="400" height="600"
-                fetchPriority="high" className="absolute inset-0 h-full w-full object-contain"
-                onError={(event) => { event.currentTarget.hidden = true; }} />}
+      <TrackerSection onCatalogue={setCatalogue}>
+        {featureLoading && <div role="status" aria-label="Loading featured movies"
+          className="h-32 animate-pulse rounded-2xl border border-white/10 bg-white/5 motion-reduce:animate-none sm:h-52" />}
+        {feature && <article key={feature.id} aria-labelledby="movie-feature"
+          className="grid grid-cols-[5.25rem_minmax(0,1fr)] items-center gap-4 rounded-2xl border border-white/10 bg-[#121317] p-3 sm:grid-cols-[8.5rem_minmax(0,1fr)] sm:gap-6 sm:p-4">
+          <div className="relative flex aspect-[2/3] items-center justify-center overflow-hidden rounded-xl bg-black/40">
+            <Film aria-hidden="true" className="text-white/30" size={28} />
+            {feature.poster_url && <img src={feature.poster_url} alt={feature.title + ' theatrical poster'} width="400" height="600"
+              fetchPriority="high" className="absolute inset-0 h-full w-full object-cover"
+              onError={(event) => { event.currentTarget.hidden = true; }} />}
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-white/60">
+              {feature.regional ? `Trending in ${city.name}` : featureReleased ? 'In cinemas now' : 'Coming soon'}
+            </p>
+            <h2 id="movie-feature" className="mt-0.5 truncate font-display text-xl font-extrabold tracking-tight sm:text-3xl">{feature.title}</h2>
+            {feature.release_at && !featureReleased && <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/70 sm:text-sm">
+              <time dateTime={feature.release_at}>{new Date(feature.release_at).toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' })}</time>
+              <ReleaseCountdown key={feature.id + feature.release_at} releaseAt={feature.release_at} />
+            </div>}
+            {feature.regional && <p className="mt-1 text-xs font-semibold text-white/70">
+              {[feature.rating && `★ ${feature.rating.toFixed(1)}/10`, feature.busy > 0 && 'Seats filling at select shows'].filter(Boolean).join(' · ')}
+            </p>}
+            <p className="mt-1.5 hidden max-w-lg text-sm text-white/65 sm:block">
+              {featureReleased ? 'Compare seats and prices at every theatre, or get a Telegram message when more shows open.'
+                : 'Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.'}
+            </p>
+            {!freeAccess && movieSlug(feature.title) === 'avengers-doomsday' && doomsday && <p className="mt-1.5 flex items-baseline gap-2 text-sm" aria-label={`One-time alert price ${doomsday}`}>
+              {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
+              <span className="font-bold">{doomsday}</span>
+              <span className="text-xs text-white/65">one-time alert</span>
+            </p>}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 sm:mt-4">
+              {featureReleased && <button type="button" className="btn-primary px-3.5 py-2 text-sm"
+                onClick={() => openMovie(navigate, city.code, featureListing)}>See showtimes</button>}
+              <button type="button" onClick={() => setPromoOpen(true)}
+                className={(featureReleased ? 'btn-outline' : 'btn-primary') + ' px-3.5 py-2 text-sm'}>
+                <Bell size={15} aria-hidden="true" /> Set alert
+              </button>
             </div>
-            <div className="min-w-0">
-              <p className="mb-3 text-xs font-bold uppercase tracking-widest text-rose-300">
-                {feature.regional ? `Trending in ${city.name}` : 'First-day booking alerts'}
-              </p>
-              <h1 id="movie-feature" className="font-display text-4xl font-black leading-none tracking-tight sm:text-5xl lg:text-7xl">
-                {feature.title}
-              </h1>
-              {feature.release_at && <><p className="mb-3 mt-5 flex items-center gap-2 text-sm font-semibold text-white/85">
-                <CalendarDays className="shrink-0 text-rose-300" size={17} aria-hidden="true" />
-                India release <time dateTime={feature.release_at}>{new Date(feature.release_at).toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' })}</time>
-              </p>
-              <ReleaseCountdown key={feature.id + feature.release_at} releaseAt={feature.release_at} /></>}
-              {feature.regional && <p className="mt-4 text-sm font-semibold text-rose-200">
-                {[feature.rating && `★ ${feature.rating.toFixed(1)}/10`, feature.busy > 0 && 'Seats filling at select shows'].filter(Boolean).join(' · ')}
-              </p>}
-              <p className="mt-5 max-w-lg text-sm leading-relaxed text-white/70 sm:text-base">
-                Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.
-              </p>
-              {!freeAccess && movieSlug(feature.title) === 'avengers-doomsday' && doomsday && <p className="mt-4 flex items-baseline gap-2" aria-label={`One-time alert price ${doomsday}`}>
-                {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
-                <span className="text-2xl font-black text-white">{doomsday}</span>
-                <span className="text-xs text-white/65">one-time alert</span>
-              </p>}
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                <button type="button" onClick={() => setPromoOpen(true)} className="btn-primary justify-center px-5 py-3 text-sm">
-                  <Bell size={17} /> Set booking alert <ArrowRight size={17} />
-                </button>
-                <button type="button" onClick={feature.regional ? () => openMovie(navigate, city.code, feature) : scrollToTracker} className="btn-outline px-5 py-3 text-sm">
-                  {feature.regional ? 'See showtimes' : 'Browse movies'} <ChevronDown size={16} />
-                </button>
-              </div>
-            </div>
-          </article>}
-          {featured.length > 1 && <nav aria-label="Featured movies" className="mt-4 flex flex-wrap gap-2">
-            {featured.map((movie, index) => <button key={movie.id} type="button" aria-pressed={movie.id === feature?.id}
-              className="btn-outline px-3 py-1.5 text-xs" onClick={() => setSlide(index)}>{movie.title}</button>)}
-          </nav>}
-          {/* stats strip */}
-          <motion.div
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.32 }}
-            className="mt-14 grid grid-cols-2 lg:grid-cols-4 gap-4"
-          >
-            {STATS.map((s) => (
-              <div key={s.label} className="glass-panel p-5 rounded-3xl flex items-start gap-3.5">
-                <div className="w-10 h-10 rounded-2xl bg-accent-500/15 text-accent-400 flex items-center justify-center flex-shrink-0">
-                  {s.icon}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xl font-black font-display text-white leading-tight">{s.value}</p>
-                  <p className="text-xs text-white/50 mt-0.5 leading-snug">{s.label}</p>
-                </div>
-              </div>
-            ))}
-          </motion.div>
-        </div>
-      </section>
+          </div>
+        </article>}
+        {featured.length > 1 && <nav aria-label="Featured movies" className="no-scrollbar mt-2 flex gap-2 overflow-x-auto">
+          {featured.map((movie, index) => <button key={movie.id} type="button" aria-pressed={movie.id === feature?.id}
+            className={'shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold ' + (movie.id === feature?.id ? 'border-white/40 text-white' : 'border-white/10 text-white/60 hover:text-white')}
+            onClick={() => setSlide(index)}>{movie.title}</button>)}
+        </nav>}
+      </TrackerSection>
 
-      <TrackerSection onCatalogue={setCatalogue} />
+      <ul aria-label="What MovieTracker does" className="mx-auto grid max-w-7xl grid-cols-1 gap-x-8 gap-y-3 border-t border-white/10 px-4 py-8 sm:grid-cols-2 lg:grid-cols-4">
+        {STATS.map((s) => <li key={s.label} className="flex items-center gap-3">
+          <span aria-hidden="true" className="text-white/60">{s.icon}</span>
+          <p className="text-sm text-white/65"><b className="font-bold text-white">{s.value}</b> · {s.label}</p>
+        </li>)}
+      </ul>
 
       {/* ================= LIVE HYPE ================= */}
       <HypeMeter />

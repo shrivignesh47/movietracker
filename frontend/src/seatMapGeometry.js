@@ -2,6 +2,15 @@ function gapSize(value) {
   return value === true ? 1 : Number.isInteger(value) && value > 0 ? Math.min(value, 12) : 0;
 }
 
+/** "EXECUTIVE · A" is row A of the EXECUTIVE section. */
+export const shortRow = (label) => String(label ?? '').split('·').pop().trim();
+
+/** The name people see on a ticket, such as G13. */
+export function seatName(row, label) {
+  const letter = shortRow(row);
+  return String(label).toUpperCase().startsWith(letter.toUpperCase()) ? String(label) : letter + label;
+}
+
 export function seatMapRows(source = []) {
   let pendingSpacer = 0;
   let previousRowIndex;

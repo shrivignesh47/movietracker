@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link, useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft, Bell, Film,
-  ExternalLink, SlidersHorizontal, ChevronDown, X, Search
+  ExternalLink, SlidersHorizontal, X
 } from 'lucide-react';
 import { movies, theaters, telegram } from '../api';
 import { districtMatch, formatKey } from '../districtSeatFallback';
@@ -246,12 +246,12 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
   const [blocked, setBlocked] = useState(false);
   const [notListed, setNotListed] = useState(false);
   const [note, setNote] = useState('');
-  const [stats, setStats] = useState(null);
   const [bookingLinks, setBookingLinks] = useState([]);
   const [selectedTheater, setSelectedTheater] = useState('');
   const [theaterQuery, setTheaterQuery] = useState('');
+  const [searchReset, setSearchReset] = useState(0);
   const [language, setLanguage] = useState(listingLanguage);
-  const [chooserOpen, setChooserOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [tgStatus, setTgStatus] = useState(null);
   const [showAlertModal, setShowAlertModal] = useState(false);
@@ -351,7 +351,6 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
       setBlocked(merged.blocked);
       setNotListed(merged.notListed);
       setNote(merged.note);
-      setStats(merged.stats);
       setBookingLinks(merged.bookingLinks);
       setActiveDate(selectedDate || merged.date || '');
     } catch (err) {
@@ -375,7 +374,6 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
     langRef.current = lang;
     setLanguage(lang);
     setFormat(chosenFormat);
-    setChooserOpen(false);
     if (changed && (source === 'district' || altId)) {
       loadMovie(activeDate || null);
     }
@@ -584,187 +582,103 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
   }
 
   const visibleTheaters = filters.venues;
+  const clearFilters = () => {
+    setSelectedTheater(''); setTheaterQuery(''); setSearchReset((value) => value + 1); setDaypart(''); setPlatform(''); setBudget(''); setSort('time');
+    pickLanguage('', '');
+  };
+  // A format stays chosen only while the new language still has it.
+  const chooseLanguage = (name) => pickLanguage(name, !name || languageOptions.find(([item]) => item === name)?.[1]
+    .some((item) => formatKey(item) === formatKey(format)) ? format : '');
+  const filterGroups = [
+    ['Time', daypart, setDaypart, [['', 'Any time'], ...(showToday ? [['soon', 'Starting soon', filters.soonCount]] : []),
+      ...dayparts.map((part) => [part, part, filters.counts[part]])]],
+    ['Language', language, chooseLanguage, [['', 'Any'], ...languageOptions.map(([name]) => [name, name])]],
+    ['Format', format, setFormat, formatOptions],
+    ['Price per ticket', budget, setBudget, [['', 'Any'], ...[100, 150, 200, 300, 500].map((price) => [String(price), 'Up to ₹' + price])]],
+    ['Book on', platform, setPlatform, [['', 'Any'], ...Object.entries(PLATFORM_LABEL)]],
+    ['Sort by', sort, setSort, [['time', 'Earliest first'], ['price', 'Lowest price']]],
+  ];
+  const activeFilters = filterGroups.flatMap(([, value, update, options]) => {
+    if (!value || value === 'time') return [];
+    return [[options.find(([key]) => key === value)?.[1] ?? value, () => update(options === filterGroups[5][3] ? 'time' : '')]];
+  });
   const chosenVariant = doomsday && activeDate ? DOOMSDAY_VARIANTS.find((variant) =>
     variant.language === language && (!format || formatKey(variant.format) === formatKey(format))) : null;
 
   return (
-    <div className="space-y-8 pb-10">
-      <Link to="/#tracker" className="inline-flex items-center gap-2 pt-6 text-sm text-white/70 hover:text-white">
+    <div className="pb-10">
+      <Link to="/" className="inline-flex items-center gap-2 pt-4 text-sm text-white/70 hover:text-white">
         <ArrowLeft size={16} /> All movies
       </Link>
-      <section className="glass-panel grid grid-cols-[6rem_minmax(0,1fr)] gap-4 bg-gradient-to-br from-accent-500/10 via-transparent to-transparent p-4 sm:grid-cols-[10rem_minmax(0,1fr)] md:gap-7 md:p-7 lg:grid-cols-[12rem_minmax(0,1fr)_minmax(13rem,0.62fr)]">
+      <section className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-4 sm:grid-cols-[7rem_minmax(0,1fr)] sm:gap-6">
         <MoviePoster key={movie.poster_url} movie={movie} />
-        <div className="self-center">
-          <h1 className="text-3xl font-black tracking-tight sm:text-4xl">{movie.title}</h1>
-          <p className="mt-2 text-sm text-white/65">Showtimes in {cityLabel}</p>
-          <p className="mt-2 text-sm text-white/60">{[movie.censor, movie.language, movie.genre, movie.duration].filter(Boolean).join(' | ')}</p>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <button type="button" onClick={openAlertModal} className="btn-primary px-4 py-2.5 text-sm">
-              <Bell size={16} /> Set booking alert
+        <div className="min-w-0">
+          <h1 className="text-2xl font-extrabold leading-tight tracking-tight sm:text-4xl">{movie.title}</h1>
+          <p className="mt-1 text-sm text-white/65">{[movie.censor, movie.duration, movie.genre].filter(Boolean).join(' · ')}</p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <button type="button" onClick={openAlertModal} className="btn-outline rounded-full px-3.5 py-1.5 text-sm">
+              <Bell size={14} aria-hidden="true" /> Set alert
             </button>
             {bookingLinks.map((booking) => (
               <a key={booking.source} href={booking.source === 'bookmyshow' && chosenVariant ? doomsdayBooking(chosenVariant, activeDate, Boolean(format)) : booking.url}
-                target="_blank" rel="noopener noreferrer" className="btn-outline px-4 py-2.5 text-sm">
-                {booking.label} <ExternalLink size={14} />
+                target="_blank" rel="noopener noreferrer" className="hidden items-center gap-1 text-white/65 hover:text-white sm:inline-flex">
+                {booking.label} <ExternalLink size={13} aria-hidden="true" />
               </a>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-white/60">Alerts check BookMyShow and District for your selected theatre.</p>
-        </div>
-        <div className="col-span-2 self-center rounded-xl border border-white/10 bg-black/25 p-4 lg:col-span-1">
-          <dl className="grid grid-cols-2 gap-3 border-b border-white/10 pb-3">
-            <div><dt className="text-xs text-white/60">Theatres</dt><dd className="text-2xl font-bold">{stats?.cinemaCount ?? 0}</dd></div>
-            <div><dt className="text-xs text-white/60">Showtimes</dt><dd className="text-2xl font-bold">{stats?.sessionCount ?? 0}</dd></div>
-          </dl>
-          <div className="mt-3 space-y-2 text-xs">
-            {['bookmyshow', 'district'].map((platform) => (
-              <div key={platform} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <span className="text-white/80">{PLATFORM_LABEL[platform]}</span>
-                <span className="text-white/55">{theaterList.some((venue) => venue.sources.includes(platform)) ? 'Shows listed' : 'No shows returned'}</span>
-              </div>
             ))}
           </div>
         </div>
       </section>
 
-      {languageOptions.length > 0 && <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn-outline px-4 py-2.5 text-sm" aria-haspopup="dialog" onClick={() => setChooserOpen(true)}>
-          {[language || 'All languages', format || 'All formats'].join(' · ')} <ChevronDown size={15} />
-        </button>
-        {(language || format) && <button type="button" className="btn-outline px-3 py-2 text-xs" onClick={() => pickLanguage('', '')}>
-          Clear language and format
-        </button>}
-        {chooserOpen && <ShowtimeChooser options={languageOptions} onPick={pickLanguage} onClose={() => setChooserOpen(false)} />}
-      </div>}
-
           {/* Date selector */}
           {showDates.length > 0 && (
-            <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
-              <label className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3 block">
-                Show date
-              </label>
-              <div className="flex gap-2.5 overflow-x-auto pb-2 -mx-1 px-1">
-                {showDates.map((d) => {
-                  const active = d === activeDate;
-                  const dt = new Date(`${d}T00:00:00`);
-                  return (
-                    <button
-                      key={d}
-                      onClick={() => loadMovie(d)}
-                      disabled={loading}
-                      aria-pressed={active}
-                      className={`flex-shrink-0 px-5 py-3 rounded-2xl text-sm font-bold transition-all duration-300 border ${
-                        active
-                          ? 'bg-gradient-to-r from-accent-500 to-cinema-600 text-white border-transparent shadow-neon'
-                          : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10 hover:text-white'
-                      }`}
-                    >
-                      <span className="block text-[10px] uppercase tracking-wider opacity-70">
-                        {dt.toLocaleDateString('en-IN', { weekday: 'short' })}
-                      </span>
-                      <span className="block">
-                        {dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </motion.div>
+            <div role="group" aria-label="Show date" className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4">
+              {showDates.map((d) => {
+                const active = d === activeDate;
+                const dt = new Date(`${d}T00:00:00`);
+                return (
+                  <button key={d} type="button" onClick={() => loadMovie(d)} disabled={loading} aria-pressed={active}
+                    className={`min-w-[4rem] shrink-0 rounded-2xl border px-3 py-2 text-center transition-colors ${
+                      active ? 'border-white bg-white text-dark-950' : 'border-white/10 bg-white/5 text-white/75 hover:border-white/30 hover:text-white'
+                    }`}>
+                    <span className="block text-[11px] font-semibold opacity-75">
+                      {d === todayISO() ? 'Today' : dt.toLocaleDateString('en-IN', { weekday: 'short' })}
+                    </span>
+                    <span className="block text-sm font-bold">{dt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
-          {/* Your theatre — suggested dropdown */}
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-            <div>
-              <label className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-2 block">
-                Your theatre
-              </label>
-              <TheaterSelect
-                options={[...suggestions, ...theaterList]}
-                value={selectedTheater}
-                onChange={setSelectedTheater}
-                onQuery={setTheaterQuery}
-                cityLabel={cityLabel}
-              />
-              <p className="text-[11px] text-white/40 mt-2">
-                {suggestions.length
-                  ? `${suggestions.length} theatre${suggestions.length !== 1 ? 's' : ''} showing this movie in ${cityLabel || 'your city'} — pick yours to filter, or leave blank for all.`
-                  : 'Pick a theatre to filter, or leave blank to see everything.'}
-              </p>
-            </div>
-
-            {/* Reference-style pill toolbar — replaces the old sidebar */}
-            <div className="glass-panel space-y-2.5 p-2.5 sm:p-3" aria-label="Showtime filters">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex flex-wrap gap-1.5" aria-label="Time of day">
-                  {showToday && (
-                    <button key="soon" type="button" aria-pressed={daypart === 'soon'}
-                      onClick={() => setDaypart(daypart === 'soon' ? '' : 'soon')}
-                      className={'rounded-full border px-3 py-1.5 text-xs font-bold transition ' +
-                        (daypart === 'soon' ? 'border-accent-400/70 bg-accent-500/25 text-white' : 'border-white/15 bg-white/5 text-white/70 hover:border-white/30 hover:text-white')}>
-                      Starting soon
-                      <span className={'ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ' +
-                        (daypart === 'soon' ? 'bg-accent-500 text-white' : 'bg-white/10 text-white/60')}>{filters.soonCount}</span>
-                    </button>
-                  )}
-                  <button type="button" aria-pressed={!daypart} onClick={() => setDaypart('')}
-                    className={'rounded-full border px-3 py-1.5 text-xs font-semibold transition ' +
-                      (!daypart ? 'border-accent-400/70 bg-accent-500/25 text-white' : 'border-white/15 bg-white/5 text-white/70 hover:border-white/30 hover:text-white')}>
-                    All times
-                  </button>
-                  {dayparts.map((part) => (
-                    <button key={part} type="button" aria-pressed={daypart === part}
-                      onClick={() => setDaypart(daypart === part ? '' : part)}
-                      className={'rounded-full border px-3 py-1.5 text-xs font-bold transition ' +
-                        (daypart === part ? 'border-accent-400/70 bg-accent-500/25 text-white' : 'border-white/15 bg-white/5 text-white/70 hover:border-white/30 hover:text-white')}>
-                      {part}
-                      <span className={'ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ' +
-                        (daypart === part ? 'bg-accent-500 text-white' : 'bg-white/10 text-white/60')}>{filters.counts[part]}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                  {[
-                    ['Platform', platform, setPlatform, [['', 'All'], ...Object.entries(PLATFORM_LABEL)]],
-                    ['Special formats', format, setFormat, formatOptions],
-                    ['Budget', budget, setBudget, [['', 'Any'], ...[100, 150, 200, 300, 500].map((price) => [String(price), '≤ ₹' + price])]],
-                    ['Sort by', sort, setSort, [['time', 'Earliest'], ['price', 'Lowest price']]],
-                  ].map(([label, value, update, options]) => (
-                    <label key={label}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/5 py-1.5 pl-3 pr-1 text-xs font-bold text-white/55 transition hover:border-white/30 hover:text-white/75">
-                      {label}
-                      <select aria-label={label} className="pill-select" value={value} onChange={(event) => update(event.target.value)}>
-                        {options.map(([key, option]) => <option key={key} value={key}>{option}</option>)}
-                      </select>
-                    </label>
-                  ))}
-                  <label className="inline-flex min-w-[10.5rem] flex-1 items-center gap-1.5 rounded-full border border-white/15 bg-white/5 py-1.5 pl-3 pr-2.5 text-white/45 transition focus-within:border-accent-400/60 sm:flex-none">
-                    <Search size={13} className="shrink-0" />
-                    <input value={theaterQuery} onChange={(event) => setTheaterQuery(event.target.value)}
-                      placeholder="Search cinemas" aria-label="Search cinemas"
-                      className="w-full min-w-0 bg-transparent text-xs font-semibold text-white placeholder-white/40 focus:outline-none sm:w-32" />
-                    {theaterQuery && (
-                      <button type="button" aria-label="Clear cinema search" onClick={() => setTheaterQuery('')}
-                        className="shrink-0 rounded-full p-0.5 text-white/50 hover:text-white">
-                        <X size={12} />
-                      </button>
-                    )}
-                  </label>
-                </div>
+          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mt-4 space-y-4">
+            {/* One search box and one filter button */}
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 sm:max-w-sm">
+                <TheaterSelect key={searchReset}
+                  options={[...suggestions, ...theaterList]}
+                  value={selectedTheater}
+                  onChange={setSelectedTheater}
+                  onQuery={setTheaterQuery}
+                  cityLabel={cityLabel}
+                  placeholder="Find a theatre"
+                />
               </div>
-
-              {/* Reference-style progress line while showtimes refresh */}
-              {loading && <div className="h-1 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
-                <div className="progress-sweep h-full w-1/3 rounded-full bg-[#ff5a4e]" />
-              </div>}
+              <button type="button" aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}
+                className="btn-outline h-12 shrink-0 px-4 py-0 text-sm">
+                <SlidersHorizontal size={16} aria-hidden="true" /> Filters
+                {activeFilters.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-white px-1 text-xs font-bold text-dark-950">{activeFilters.length}</span>}
+              </button>
             </div>
-
+            {activeFilters.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Active filters">
+              {activeFilters.map(([label, clear]) => <button key={label} type="button" onClick={clear}
+                aria-label={'Remove filter ' + label} className="chip px-3 py-1.5 text-xs">{label} <X size={12} aria-hidden="true" /></button>)}
+            </div>}
+            {loading && <div className="h-1 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+              <div className="progress-sweep h-full w-1/3 rounded-full bg-white/60" />
+            </div>}
             {!loading && visibleTheaters.length > 0 && <p className="text-sm text-white/60">
-              {filters.visibleShowCount} {filters.visibleShowCount === 1 ? 'showtime' : 'showtimes'} across {visibleTheaters.length}{' '}
-              {visibleTheaters.length === 1 ? 'theatre' : 'theatres'}
-              {activeDate && ` · ${new Date(activeDate + 'T00:00:00+05:30').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}`}
-              {` · ${language || 'All languages'} · ${format || 'All formats'}`}
-              {daypart ? ` · ${daypart === 'soon' ? 'Starting soon' : daypart}` : ''}
+              {filters.visibleShowCount} {filters.visibleShowCount === 1 ? 'showtime' : 'showtimes'} at {visibleTheaters.length}{' '}
+              {visibleTheaters.length === 1 ? 'theatre' : 'theatres'} in {cityLabel}
             </p>}
             {/* Entrance: results slide up & fade when showtimes load */}
             <motion.div key={String(loading)}
@@ -806,10 +720,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
                 <p className="text-white/50 text-sm mb-5">
                   Try a different show date, language or set of filters.
                 </p>
-                <button onClick={() => {
-                  setSelectedTheater(''); setTheaterQuery(''); setDaypart(''); setPlatform(''); setBudget('');
-                  pickLanguage('', '');
-                }} className="btn-outline justify-center mx-auto">
+                <button onClick={clearFilters} className="btn-outline justify-center mx-auto">
                   Clear filters
                 </button>
               </div>
@@ -821,13 +732,15 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
             {/* Alert Button */}
             <button
               onClick={openAlertModal}
-              className="btn-primary w-full py-4 text-base justify-center shadow-neon mt-2"
+              className="btn-outline w-full py-4 text-base justify-center mt-2"
             >
               <Bell size={20} />
               Alert me on Telegram for {movie.title}
               {selectedTheater ? ` @ ${selectedTheater}` : ''}
             </button>
           </motion.div>
+      {filtersOpen && <FilterSheet groups={filterGroups} count={filters.visibleShowCount}
+        onClear={clearFilters} onClose={() => setFiltersOpen(false)} />}
 
       <AlertModal
         open={showAlertModal}
@@ -856,7 +769,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
   );
 }
 
-function ShowtimeChooser({ options, onPick, onClose }) {
+function FilterSheet({ groups, count, onClear, onClose }) {
   const dialogRef = useRef(null);
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -864,23 +777,32 @@ function ShowtimeChooser({ options, onPick, onClose }) {
     return () => { if (dialog.open) dialog.close(); };
   }, []);
 
-  return <dialog ref={dialogRef} onCancel={onClose} aria-labelledby="showtime-chooser-title"
-    className="m-auto max-h-[85dvh] w-[min(92vw,28rem)] overflow-auto rounded-2xl border border-white/15 bg-[#17171e] p-5 text-white backdrop:bg-black/75 sm:p-6">
-    <div className="flex items-start justify-between gap-3">
-      <h2 id="showtime-chooser-title" className="text-xl font-bold">Select language and format</h2>
-      <button type="button" aria-label="Close language and format" onClick={onClose} className="rounded-lg border border-white/15 p-2"><X size={16} /></button>
-    </div>
-    {options.map(([name, formats]) => <section key={name} className="mt-4 border-t border-white/10 pt-3">
-      <h3 className="mb-2 text-sm font-semibold text-white/75">{name}</h3>
-      <div className="flex flex-wrap gap-2">
-        {(formats.length ? formats : ['']).map((item) => <button key={item} type="button"
-          aria-label={item ? name + ' · ' + item : name} onClick={() => onPick(name, item)} className="btn-outline px-3 py-2 text-sm">
-          {item || 'All formats'}
-        </button>)}
+  return <dialog ref={dialogRef} onCancel={onClose} aria-labelledby="filter-sheet-title"
+    onClick={(event) => { if (event.target === dialogRef.current) onClose(); }}
+    className="mx-auto mb-0 mt-auto max-h-[88dvh] w-full max-w-none overflow-hidden rounded-t-3xl border border-white/10 bg-[#131418] p-0 text-white backdrop:bg-black/70 sm:my-auto sm:max-w-lg sm:rounded-3xl">
+    <div className="flex max-h-[88dvh] flex-col">
+      <header className="flex items-center justify-between gap-3 px-5 pb-3 pt-5">
+        <h2 id="filter-sheet-title" className="text-xl font-bold">Filters</h2>
+        <button type="button" aria-label="Close filters" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full bg-white/5 hover:bg-white/10"><X size={18} /></button>
+      </header>
+      <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 pb-5">
+        {groups.map(([label, value, update, options]) => options.length > 1 && <fieldset key={label}>
+          <legend className="mb-2 text-sm font-semibold text-white/80">{label}</legend>
+          <div className="flex flex-wrap gap-2">
+            {options.map(([key, option, total]) => <button key={key} type="button" aria-pressed={value === key} disabled={total === 0 && value !== key}
+              onClick={() => update(key)} className={'chip ' + (value === key ? 'chip-on' : '')}>
+              {option}{Number.isInteger(total) && <span className="tabular-nums opacity-60">{total}</span>}
+            </button>)}
+          </div>
+        </fieldset>)}
       </div>
-    </section>)}
-    <button type="button" className="mt-5 w-full rounded-xl bg-accent-500/15 px-4 py-2 text-sm font-semibold text-accent-200"
-      onClick={() => onPick('', '')}>Show all languages and formats</button>
+      <footer className="flex gap-3 border-t border-white/10 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
+        <button type="button" onClick={onClear} className="btn-outline px-5 py-3 text-sm">Clear</button>
+        <button type="button" onClick={onClose} className="btn-primary flex-1 py-3 text-sm">
+          {count ? `Show ${count} ${count === 1 ? 'showtime' : 'showtimes'}` : 'No showtimes match'}
+        </button>
+      </footer>
+    </div>
   </dialog>;
 }
 

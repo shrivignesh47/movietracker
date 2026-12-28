@@ -51,3 +51,6 @@ verify_jwt = false
 
 [functions.razorpay-test]
 verify_jwt = false
+
+[functions.seat-alerts]
+verify_jwt = false

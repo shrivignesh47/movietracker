@@ -4,7 +4,8 @@ import {
   Bell, Ticket, Trash2, Pause, Play, Plus,
   Bot, AlertTriangle, CheckCircle, RefreshCw, Calendar, Languages, Search
 } from 'lucide-react';
-import { alerts, telegram } from '../api';
+import { alerts, seatAlerts, telegram } from '../api';
+import { todayISO } from '../showtimeFilters';
 import AlertModal from '../components/AlertModal';
 import { toast } from 'react-hot-toast';
 import { motion } from 'framer-motion';
@@ -235,6 +236,8 @@ export default function AlertsPage() {
         </motion.div>
       )}
 
+      <SeatAlertList />
+
       {/* Structured add-alert flow: city → theatre → date → Telegram */}
       <AlertModal
         open={showAddModal}
@@ -258,6 +261,48 @@ export default function AlertsPage() {
       />
     </div>
   );
+}
+
+const SEAT_STATUS = {
+  watching: 'Watching', sending: 'Sending', sent: 'Message sent', uncertain: 'Message may have been sent',
+  failed: 'Not delivered', expired: 'Show started',
+};
+
+function SeatAlertList() {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    let active = true;
+    seatAlerts.list().then(({ data }) => { if (active) setItems(data ?? []); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  if (!items.length) return null;
+
+  async function remove(id) {
+    const { error } = await seatAlerts.remove(id);
+    if (error) { toast.error('Could not remove this seat alert.'); return; }
+    setItems((current) => current.filter((item) => item.id !== id));
+  }
+
+  return <section aria-labelledby="seat-alerts-title">
+    <h2 id="seat-alerts-title" className="text-xl font-bold">Good seat alerts</h2>
+    <ul className="mt-3 divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/5">
+      {items.map((item) => {
+        const over = item.status === 'watching' && item.show_date < todayISO();
+        return <li key={item.id} className="flex items-center justify-between gap-4 p-4">
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{item.movie_title}</p>
+            <p className="mt-0.5 text-xs text-white/60">
+              {[item.theatre_name, new Date(item.show_date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+                item.show_time, item.seats === 1 ? '1 seat' : item.seats + ' together'].join(' · ')}
+            </p>
+            <p className="mt-1 text-xs font-semibold text-white/80">{over ? SEAT_STATUS.expired : SEAT_STATUS[item.status]}</p>
+          </div>
+          <button type="button" onClick={() => remove(item.id)} className="btn-outline shrink-0 rounded-xl px-3 py-2 text-xs"
+            aria-label={'Remove seat alert for ' + item.movie_title}>Remove</button>
+        </li>;
+      })}
+    </ul>
+  </section>;
 }
 
 function AlertCard({ alert, onToggle, onDelete }) {

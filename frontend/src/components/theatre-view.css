@@ -292,35 +292,27 @@
 
 .theatre-projecting .theatre-screen { box-shadow: 0 0 30px 4px #c6d5ef35; }
 .theatre-booking {
+  position: sticky;
+  z-index: 6;
+  bottom: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.85rem 1.4rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid #443140;
-  border-radius: 0.85rem;
-  background: #1c151f;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-inline: calc(-1 * clamp(0.65rem, 1.5vw, 1.25rem));
+  padding: 0.65rem clamp(0.65rem, 1.5vw, 1.25rem);
+  border-top: 1px solid #ffffff1a;
+  background: #101115;
 }
-.theatre-booking-seat { display: flex; align-items: center; gap: 0.6rem; }
-.theatre-booking-seat p, .theatre-booking-action span {
-  color: #d0bdcc;
-  font-size: 0.73rem;
-}
-.theatre-booking-icon {
-  display: grid;
-  width: 2.35rem;
-  height: 2.35rem;
-  flex: none;
-  place-items: center;
-  border-radius: 0.65rem;
-  background: #49243a;
-  color: #ffb9d5;
-}
-.theatre-booking-metrics { display: flex; flex-wrap: wrap; gap: 0.65rem 1.05rem; font-size: 0.72rem; }
-.theatre-booking-metrics dt { color: #cbb8c7; }
-.theatre-booking-metrics dd { color: #fff1f7; font-weight: 700; }
-.theatre-booking-action { display: grid; gap: 0.16rem; margin-left: auto; }
-.theatre-booking-action a { justify-content: center; min-height: 2.5rem; padding: 0.45rem 0.8rem; font-size: 0.87rem; }
+.theatre-booking-seat { min-width: 0; }
+.theatre-booking-seat strong, .theatre-booking-seat p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theatre-booking-seat p { color: #ffffffa8; font-size: 0.78rem; }
+.theatre-booking .btn-primary { flex: none; min-height: 2.9rem; padding: 0.4rem 1.15rem; border-radius: 0.75rem; font-size: 0.9rem; }
+.theatre-score { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.9rem; font-size: 0.8rem; color: #ffffffb0; }
+.theatre-score strong { color: #6ee7b7; font-size: 1.6rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.theatre-score small { color: #ffffff80; font-size: 0.75rem; }
+.theatre-score div { flex: 1 1 14rem; }
+.theatre-score div p:first-child { color: white; font-weight: 700; }
 .theatre-comparison {
   display: grid;
   gap: 0.6rem;
@@ -337,6 +329,9 @@
 .theatre-compare-details { display: grid; gap: 0.4rem; padding: 0.65rem; font-size: 0.8rem; }
 .theatre-compare-details p { color: #d0bdcc; }
 @media (max-width: 700px) {
-  .theatre-booking-action { width: 100%; margin-left: 0; }
-  .theatre-booking-action span { text-align: center; }
+  .theatre-booking-platform, .theatre-mode { display: none; }
+  .theatre-toolbar, .theatre-actions { flex-wrap: nowrap; width: 100%; }
+  .theatre-actions select { flex: 1; min-width: 0; max-width: none; }
+  .theatre-actions .theatre-tool { flex: none; }
+  .theatre-stage { flex-basis: max(20rem, 52dvh); }
 }

@@ -23,6 +23,7 @@ export default {
           980: '#050608',
         },
         accent: {
+          300: '#fda4af',
           400: '#fb7185',
           500: '#f43f5e',
           600: '#e11d48',
@@ -40,7 +41,7 @@ export default {
       boxShadow: {
         'glow': '0 0 40px -12px rgba(173, 20, 87, 0.35)',
         'card': '0 20px 40px -10px rgba(0,0,0,0.6)',
-        'neon': '0 0 20px rgba(244, 63, 94, 0.4)',
+        'neon': '0 6px 18px -8px rgba(0, 0, 0, 0.6)',
       },
       animation: {
         'fade-in': 'fadeIn 0.6s ease-out forwards',

@@ -21,10 +21,10 @@
     @apply bg-dark-950;
   }
   *::-webkit-scrollbar-thumb {
-    @apply bg-accent-600 rounded-full;
+    @apply bg-white/20 rounded-full;
   }
   *::-webkit-scrollbar-thumb:hover {
-    @apply bg-accent-500;
+    @apply bg-white/35;
   }
 }
 
@@ -63,10 +63,17 @@
     color: #ffffff;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 bg-gradient-to-r from-accent-500 to-cinema-600 hover:from-accent-400 hover:to-cinema-700 text-white font-bold rounded-2xl px-8 py-4 transition-all duration-300 shadow-neon active:scale-[0.96] disabled:opacity-50 disabled:cursor-not-allowed text-lg;
+    @apply inline-flex items-center justify-center gap-2 bg-accent-600 hover:bg-accent-500 text-white font-bold rounded-2xl px-8 py-4 transition-colors duration-200 active:scale-[0.96] disabled:opacity-50 disabled:cursor-not-allowed text-lg;
   }
   .btn-outline {
     @apply inline-flex items-center justify-center gap-2 bg-white/5 border border-white/10 hover:bg-white/10 hover:border-white/20 text-white font-bold rounded-2xl px-8 py-4 transition-all duration-300 active:scale-[0.96] text-lg;
+  }
+  /* Filters and choices: neutral, so red stays for the main action */
+  .chip {
+    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-white/5 px-3.5 py-2 text-sm font-semibold text-white/75 transition-colors hover:border-white/30 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-300 disabled:opacity-40;
+  }
+  .chip-on {
+    @apply border-white bg-white text-dark-950 hover:border-white hover:text-dark-950;
   }
   .badge {
     @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border uppercase tracking-wider;
@@ -123,7 +130,7 @@
 .theatre-view-page::backdrop { background: #08050be8; }
 .theatre-dialog-content { display: flex; min-height: 100%; flex-direction: column; padding: clamp(0.65rem, 1.5vw, 1.25rem); }
 .theatre-dialog-content > [role="status"] { margin-inline: 0.4rem; }
-.theatre-dialog-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.65rem; }
+.theatre-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 0.65rem; }
 .theatre-dialog-button {
   display: inline-flex;
   min-height: 2.4rem;
