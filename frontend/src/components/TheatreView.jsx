@@ -25,7 +25,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [focusedId, setFocusedId] = useState(() => initialSeat
     ? `${initialSeat.rowIndex}:${initialSeat.column}`
     : firstPick ? `${recommended.rowIndex}:${firstPick.column}` : '');
-  const [hallView, setHallView] = useState(true);
+  const [hallView, setHallView] = useState(!focusedId);
   const [sceneReady, setSceneReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState(false);
@@ -98,6 +98,12 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     setCinemaFraming(false);
   }
 
+  function viewSeat(id) {
+    setFocusedId(id);
+    setHallView(!id);
+    setCinemaFraming(false);
+  }
+
   function viewFromSeat() { if (focused) setHallView(false); }
 
   function showHall() {
@@ -137,7 +143,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         </div>
         <div className="theatre-actions">
           <label className="sr-only" htmlFor="theatre-view-seat">Choose a seat viewpoint</label>
-          <select id="theatre-view-seat" value={focused?.id || ''} onChange={(event) => chooseSeat(event.target.value)} disabled={unavailable}>
+          <select id="theatre-view-seat" value={focused?.id || ''} onChange={(event) => viewSeat(event.target.value)} disabled={unavailable}>
             <option value="">Choose a seat viewpoint</option>
             {seats.map((seat) => (
               <option key={seat.id} value={seat.id}>{seat.row} · {seat.label} · {seatStates[seat.status]}</option>
@@ -169,7 +175,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           {suggested.length > 0 && <div className="theatre-stage-controls theatre-picks" role="group" aria-label="Suggested seat viewpoints">
             {suggested.map(({ id, label }) => <button type="button" key={id} className="theatre-tool"
               aria-label={`Preview suggested seat ${label}`} aria-pressed={!hallView && focusedId === id}
-              onClick={() => chooseSeat(id)}>{label}</button>)}
+              onClick={() => viewSeat(id)}>{label}</button>)}
           </div>}
         </div>}
         {!unavailable && focused && <aside ref={seatPopup} className="theatre-seat-overlay" aria-label="Selected seat details">
@@ -190,7 +196,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           </dl>
         </aside>}
         {!unavailable && <div className="theatre-stage-controls theatre-stage-tools" role="group" aria-label="View controls">
-          <button type="button" className="theatre-tool" aria-label="Fit screen" title="Fit screen"
+          <button type="button" className="theatre-tool" aria-label="Reset view" title="Reset view"
             onClick={() => engine.current?.faceScreen()}><Focus size={16} aria-hidden="true" /></button>
           <button type="button" className="theatre-tool" aria-label="Zoom out"
             onClick={() => engine.current?.zoomBy(1.2)}><Minus size={15} aria-hidden="true" /></button>
@@ -212,6 +218,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
       </div>
 
       {!unavailable && <div className="theatre-footer">
+        <p className="text-xs text-white/65">Drag to look around · Scroll or pinch to zoom</p>
         <div className="theatre-key">
           <span><i className="theatre-swatch theatre-swatch-free" /> Available</span>
           <span><i className="theatre-swatch theatre-swatch-taken" /> Occupied</span>

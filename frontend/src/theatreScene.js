@@ -5,7 +5,7 @@ import { THEATRE_SCREEN_Z as screenZ } from './theatrePreview.js';
 const chairColors = { available: '#293a61', unavailable: '#222940', unknown: '#333247' };
 const labelColors = { available: '#a3f0ca', unavailable: '#f5aabc', unknown: '#d2c6e4' };
 const SCREEN_PIXEL_WIDTH = 960;
-const SCREEN_PIXEL_HEIGHT = 540;
+const SCREEN_PIXEL_HEIGHT = 432;
 
 function coveGlow() {
   const canvas = document.createElement('canvas');
@@ -13,9 +13,9 @@ function coveGlow() {
   canvas.height = 64;
   const context = canvas.getContext('2d');
   const light = context.createLinearGradient(0, 0, 0, 64);
-  light.addColorStop(0, 'rgba(69,126,210,0)');
-  light.addColorStop(0.5, 'rgba(93,158,244,0.35)');
-  light.addColorStop(1, 'rgba(69,126,210,0)');
+  light.addColorStop(0, 'rgba(118,40,79,0)');
+  light.addColorStop(0.5, 'rgba(189,76,113,0.24)');
+  light.addColorStop(1, 'rgba(118,40,79,0)');
   context.fillStyle = light;
   context.fillRect(0, 0, canvas.width, canvas.height);
   const texture = new THREE.CanvasTexture(canvas);
@@ -89,29 +89,29 @@ function buildSeatLabels(seats) {
   return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
 }
 
-function buildHall(seats, { edge, screenWidth }) {
+function buildHall(seats, { edge, screenWidth }, lightweight) {
   const hall = new THREE.Group();
   const back = Math.max(0, ...seats.map(({ z }) => z));
   const rise = Math.max(0, ...seats.map(({ y }) => y));
   // A broad cinema screen follows the width inferred from the actual seat grid.
   // The provider feed does not include measured physical screen dimensions.
   const screenHeight = screenWidth * SCREEN_PIXEL_HEIGHT / SCREEN_PIXEL_WIDTH;
-  const screenY = screenHeight / 2 + 0.85;
+  const screenY = screenHeight / 2 + 1.15;
   const box = new THREE.BoxGeometry();
   const carpet = new THREE.MeshStandardMaterial({ color: '#10121a', roughness: 0.97 });
-  const panels = new THREE.MeshStandardMaterial({ color: '#101722', roughness: 0.88 });
-  const wallFabric = new THREE.MeshStandardMaterial({ color: '#243144', roughness: 0.99 });
+  const panels = new THREE.MeshStandardMaterial({ color: '#18121b', roughness: 0.88 });
+  const wallFabric = new THREE.MeshStandardMaterial({ color: '#30202c', roughness: 0.99 });
   const metal = new THREE.MeshStandardMaterial({ color: '#2b394a', roughness: 0.65, metalness: 0.24 });
   const trim = new THREE.MeshBasicMaterial({ color: '#be8860' });
-  const cove = new THREE.MeshBasicMaterial({ color: '#739adb' });
+  const cove = new THREE.MeshBasicMaterial({ color: '#ad6989' });
   const glow = new THREE.MeshBasicMaterial({ map: coveGlow(), depthWrite: false, transparent: true, side: THREE.DoubleSide });
   const sample = new THREE.Object3D();
   const color = new THREE.Color();
+  const boxes = new Map();
   const addBox = (width, height, length, x, y, z, material) => {
-    const mesh = new THREE.Mesh(box, material);
-    mesh.position.set(x, y, z);
-    mesh.scale.set(width, height, length);
-    hall.add(mesh);
+    const instances = boxes.get(material) ?? [];
+    instances.push(new THREE.Matrix4().makeScale(width, height, length).setPosition(x, y, z));
+    boxes.set(material, instances);
   };
   const length = back - screenZ + 2;
   const mid = (back + screenZ + 2) / 2;
@@ -153,18 +153,29 @@ function buildHall(seats, { edge, screenWidth }) {
       }
     }
   });
-  const frame = new THREE.MeshBasicMaterial({ color: '#8995ab' });
+  const frame = new THREE.MeshBasicMaterial({ color: '#362c39' });
+  const masking = new THREE.MeshBasicMaterial({ color: '#0e0b12' });
+  const upperEdge = screenY + screenHeight / 2;
+  addBox(edge * 2, 1, 0.18, 0, upperEdge + 0.5, screenZ - 0.06, masking);
   for (const x of [-1, 1]) {
-    addBox(0.05, screenHeight + 0.1, 0.08, x * (screenWidth / 2 + 0.025), screenY, screenZ, frame);
-    addBox(screenWidth + 0.1, 0.05, 0.08, 0, screenY + x * (screenHeight / 2 + 0.025), screenZ, frame);
+    addBox(0.12, screenHeight + 0.24, 0.13, x * (screenWidth / 2 + 0.06), screenY, screenZ, frame);
+    addBox(screenWidth + 0.24, 0.12, 0.13, 0, screenY + x * (screenHeight / 2 + 0.06), screenZ, frame);
+  }
+  for (const [material, instances] of boxes) {
+    const mesh = new THREE.InstancedMesh(box, material, instances.length);
+    instances.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
+    hall.add(mesh);
   }
 
   const fabric = new THREE.MeshStandardMaterial({ roughness: 0.92 });
+  const upholstered = (width, height, depth, radius) => lightweight
+    ? new THREE.BoxGeometry(width, height, depth)
+    : new RoundedBoxGeometry(width, height, depth, 1, radius);
   const chairParts = [
-    [new RoundedBoxGeometry(0.51, 0.56, 0.14, 1, 0.045), 0, 0.67, 0.22, -0.13],
-    [new RoundedBoxGeometry(0.49, 0.13, 0.44, 1, 0.055), 0, 0.43, -0.04, 0],
-    [new RoundedBoxGeometry(0.07, 0.23, 0.49, 1, 0.025), -0.268, 0.51, -0.005, 0],
-    [new RoundedBoxGeometry(0.07, 0.23, 0.49, 1, 0.025), 0.268, 0.51, -0.005, 0],
+    [upholstered(0.51, 0.56, 0.14, 0.045), 0, 0.67, 0.22, -0.13],
+    [upholstered(0.49, 0.13, 0.44, 0.055), 0, 0.43, -0.04, 0],
+    [upholstered(0.07, 0.23, 0.49, 0.025), -0.268, 0.51, -0.005, 0],
+    [upholstered(0.07, 0.23, 0.49, 0.025), 0.268, 0.51, -0.005, 0],
   ];
   const chairs = chairParts.map(([geometry, dx, dy, dz, angle]) => {
     const mesh = new THREE.InstancedMesh(geometry, fabric, seats.length);
@@ -182,9 +193,9 @@ function buildHall(seats, { edge, screenWidth }) {
   hall.add(buildSeatLabels(seats));
 
   const occupied = seats.filter(({ status }) => status === 'unavailable');
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 10, 8), fabric, occupied.length);
-  const bodies = new THREE.InstancedMesh(new RoundedBoxGeometry(0.32, 0.36, 0.22, 1, 0.08), fabric, occupied.length);
-  const legs = new THREE.InstancedMesh(new RoundedBoxGeometry(0.115, 0.14, 0.29, 1, 0.05), fabric, occupied.length * 2);
+  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 8, 6), fabric, occupied.length);
+  const bodies = new THREE.InstancedMesh(upholstered(0.32, 0.36, 0.22, 0.08), fabric, occupied.length);
+  const legs = new THREE.InstancedMesh(upholstered(0.115, 0.14, 0.29, 0.05), fabric, occupied.length * 2);
   occupied.forEach((seat, i) => {
     sample.rotation.set(0, 0, 0);
     sample.position.set(seat.x, seat.y + 0.93, seat.z + 0.03);
@@ -238,9 +249,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   const popupPoint = new THREE.Vector3();
   let frame = 0;
   let lastFrame = 0;
-  let lastRendered = 0;
   let cameraMoving = false;
-  let needsRender = true;
+  let cameraChanged = true;
   let snap = true;
   let yaw = 0;
   let pitch = 0;
@@ -252,6 +262,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   let cinemaFraming = false;
   let lightsDimmed = false;
   let hasRendered = false;
+  let stageWidth = 1;
+  let stageHeight = 1;
+  let popupSize;
 
   function positionCamera() {
     if (!world) return;
@@ -280,27 +293,29 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
           screenExtent = Math.max(screenExtent, tangent);
         }
       }
-      const fill = cinemaFraming ? 0.88 : 0.76;
+      const fill = cinemaFraming ? 0.91 : 0.86;
       const fitFov = THREE.MathUtils.radToDeg(2 * Math.atan(screenExtent / fill));
-      targetCamera.fov = cinemaFraming ? fitFov : Math.max(40, fitFov);
+      targetCamera.fov = cinemaFraming ? fitFov : Math.max(46, fitFov);
     }
     viewAngles.setFromQuaternion(targetCamera.quaternion);
     viewAngles.y += yaw;
     viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pitch, -1.1, 1.1);
     targetCamera.quaternion.setFromEuler(viewAngles);
-    targetCamera.fov = THREE.MathUtils.clamp(targetCamera.fov * zoom, 25, fitsScreen ? 105 : 82);
+    const halfFov = THREE.MathUtils.degToRad(targetCamera.fov / 2);
+    targetCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfFov) * zoom)), 22, 105);
   }
 
   function render(time) {
     frame = 0;
     if (!world || document.hidden) return;
-    if (!cameraMoving && !needsRender && time - lastRendered < 45) {
-      schedule();
-      return;
+    if (cameraChanged) {
+      positionCamera();
+      cameraChanged = false;
     }
     const step = Math.min(time - lastFrame || 16, 40);
     lastFrame = time;
-    const blend = snap || motion.matches ? 1 : 1 - Math.exp(-step / 100);
+    const settling = drag || pinch ? 24 : 55;
+    const blend = snap || motion.matches ? 1 : 1 - Math.exp(-step / settling);
     camera.position.lerp(targetCamera.position, blend);
     camera.quaternion.slerp(targetCamera.quaternion, blend);
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetCamera.fov, blend);
@@ -322,13 +337,16 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       hasRendered = true;
       onReady?.();
     }
-    lastRendered = time;
-    needsRender = false;
     if (cameraMoving) schedule();
   }
 
   function schedule() {
     if (!frame) frame = requestAnimationFrame(render);
+  }
+
+  function updateCamera() {
+    cameraChanged = true;
+    schedule();
   }
 
   function positionSeatPopup() {
@@ -340,31 +358,29 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       seatPopup.style.display = 'none';
       return;
     }
-    const width = stage.clientWidth;
-    const height = stage.clientHeight;
-    const x = (popupPoint.x + 1) * width / 2;
-    const y = (1 - popupPoint.y) * height / 2;
-    const popupWidth = seatPopup.offsetWidth;
-    const popupHeight = seatPopup.offsetHeight;
+    seatPopup.style.display = 'block';
+    popupSize ??= { width: seatPopup.offsetWidth, height: seatPopup.offsetHeight };
+    const x = (popupPoint.x + 1) * stageWidth / 2;
+    const y = (1 - popupPoint.y) * stageHeight / 2;
+    const { width: popupWidth, height: popupHeight } = popupSize;
     let left = x + 12;
-    if (left + popupWidth > width - 8) left = x - popupWidth - 12;
+    if (left + popupWidth > stageWidth - 8) left = x - popupWidth - 12;
     let top = y - popupHeight - 12;
     if (top < 8) top = y + 12;
-    seatPopup.style.left = `${THREE.MathUtils.clamp(left, 8, Math.max(8, width - popupWidth - 8))}px`;
-    seatPopup.style.top = `${THREE.MathUtils.clamp(top, 8, Math.max(8, height - popupHeight - 8))}px`;
-    seatPopup.style.display = 'block';
+    seatPopup.style.transform = `translate(${THREE.MathUtils.clamp(left, 8, Math.max(8, stageWidth - popupWidth - 8))}px, ${THREE.MathUtils.clamp(top, 8, Math.max(8, stageHeight - popupHeight - 8))}px)`;
   }
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = stage;
     if (!width || !height) return;
+    stageWidth = width;
+    stageHeight = height;
+    popupSize = undefined;
     renderer.setSize(width, height, false);
     viewport.set(width / 2, 0, 0, width / 2, 0, -height / 2, 0, height / 2,
       0, 0, 1, 0, 0, 0, 0, 1);
     camera.aspect = width / height;
-    positionCamera();
-    needsRender = true;
-    schedule();
+    updateCamera();
   }
   const observer = new ResizeObserver(resize);
   observer.observe(stage);
@@ -381,24 +397,20 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     if (hit) onSeat(seats[hit.instanceId].id);
   }
   function zoomBy(factor) {
-    zoom = THREE.MathUtils.clamp(zoom * factor, 0.76, 1.24);
-    positionCamera();
-    needsRender = true;
-    schedule();
+    zoom = THREE.MathUtils.clamp(zoom * factor, 0.62, 1.48);
+    updateCamera();
   }
   function faceScreen() {
     yaw = 0;
     pitch = 0;
     zoom = 1;
-    positionCamera();
-    needsRender = true;
-    schedule();
+    updateCamera();
   }
   function pointerDown(event) {
-    if (event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)
+    if (activePointers.size >= 2 || event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)
       || screenElement.contains(event.target) || event.target.closest('button')) return;
     ignoreClick = false;
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY, type: event.pointerType });
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (event.pointerType === 'touch' && activePointers.size > 1) {
       const pair = [...activePointers.values()].slice(-2);
       pinch = { distance: Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y), zoom };
@@ -417,11 +429,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       const pair = [...activePointers.values()].slice(-2);
       const distance = Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y);
       if (pinch.distance > 0 && distance > 0) {
-        zoom = THREE.MathUtils.clamp(pinch.zoom * pinch.distance / distance, 0.76, 1.24);
-        snap = true;
-        positionCamera();
-        needsRender = true;
-        schedule();
+        zoom = THREE.MathUtils.clamp(pinch.zoom * pinch.distance / distance, 0.62, 1.48);
+        updateCamera();
       }
       return;
     }
@@ -432,21 +441,18 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     if (!ignoreClick) {
       ignoreClick = true;
     }
-    yaw = THREE.MathUtils.clamp(drag.yaw + dx * 0.0035, -0.62, 0.62);
-    pitch = THREE.MathUtils.clamp(drag.pitch + dy * 0.0035, -0.38, 0.38);
-    // Follow finger movement immediately; easing on every pointer event makes
-    // the camera feel like it is trailing behind on mobile devices.
-    snap = true;
-    positionCamera();
-    needsRender = true;
-    schedule();
+    const radiansPerPixel = 1.2 / Math.max(260, Math.min(stageWidth, stageHeight));
+    yaw = THREE.MathUtils.clamp(drag.yaw + dx * radiansPerPixel, -0.72, 0.72);
+    pitch = THREE.MathUtils.clamp(drag.pitch + dy * radiansPerPixel, -0.46, 0.46);
+    updateCamera();
   }
   function pointerUp(event) {
-    activePointers.delete(event.pointerId);
+    if (!activePointers.delete(event.pointerId)) return;
     if (drag?.id === event.pointerId) drag = null;
     if (pinch) {
       pinch = null;
-      drag = null;
+      const [remaining] = activePointers;
+      drag = remaining ? { id: remaining[0], ...remaining[1], yaw, pitch } : null;
       ignoreClick = true;
     }
   }
@@ -456,7 +462,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   function wheel(event) {
     if (screenElement.contains(event.target)) return;
     event.preventDefault();
-    zoomBy(event.deltaY > 0 ? 1.10 : 1 / 1.10);
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stageHeight : 1);
+    zoomBy(Math.exp(THREE.MathUtils.clamp(pixels, -125, 125) * 0.0016));
   }
   function keyDown(event) {
     if (event.target !== stage) return;
@@ -468,11 +475,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       faceScreen();
     } else if (direction) {
       event.preventDefault();
-      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.62, 0.62);
-      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.38, 0.38);
-      positionCamera();
-      needsRender = true;
-      schedule();
+      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.72, 0.72);
+      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.46, 0.46);
+      updateCamera();
     }
   }
   stage.addEventListener('click', pick);
@@ -488,7 +493,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     setSeats(nextSeats, dimensions) {
       if (world) disposeHall(world.hall);
       seats = nextSeats;
-      world = buildHall(seats, dimensions);
+      const lightweight = mobile || seats.length > 400;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lightweight ? 1.15 : 1.4));
+      world = buildHall(seats, dimensions, lightweight);
       scene.add(world.hall);
       const scale = world.screenWidth / SCREEN_PIXEL_WIDTH;
       screenPlane.set(scale, 0, 0, -SCREEN_PIXEL_WIDTH / 2 * scale, 0, -scale, 0, world.screenY + SCREEN_PIXEL_HEIGHT / 2 * scale,
@@ -502,8 +509,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     setSeatPopup(element, id) {
       seatPopup = element;
       seatPopupId = id;
+      popupSize = undefined;
       if (seatPopup) seatPopup.style.display = 'none';
-      needsRender = true;
       schedule();
     },
     faceScreen,
@@ -514,7 +521,6 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     },
     setLightsDimmed(enabled) {
       lightsDimmed = enabled;
-      needsRender = true;
       schedule();
     },
     zoomBy,
