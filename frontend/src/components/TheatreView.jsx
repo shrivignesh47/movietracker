@@ -10,6 +10,8 @@ const priceFormat = new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', minimumFractionDigits: 0,
 });
 const seatStates = { available: 'Available', unavailable: 'Already filled', unknown: 'Unverified' };
+const displaySeat = ({ label, row }) => String(label).toUpperCase().startsWith(String(row).toUpperCase())
+  ? label : `${row} · ${label}`;
 
 export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack,
   onSeatChange, bookingUrl, platformLabel }) {
@@ -33,6 +35,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [playing, setPlaying] = useState(false);
   const [cinemaFraming, setCinemaFraming] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [comparison, setComparison] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
   const seats = useMemo(() => theatreSeats(rows, screenSide), [rows, screenSide]);
   const dimensions = useMemo(() => theatreWidth(rows), [rows]);
@@ -43,8 +46,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   })) || [];
   const sightline = focused && theatreSightline(focused, dimensions.screenWidth);
   const ticketType = focused && (sectionName(focused.section) || 'Seat type unavailable');
-  const seatName = focused && (String(focused.label).toUpperCase().startsWith(String(focused.row).toUpperCase())
-    ? focused.label : `${focused.row} · ${focused.label}`);
+  const seatName = focused && displaySeat(focused);
+  const pinned = comparison.some(({ id }) => id === focusedId);
   const trailer = movieTheatreTrailer(movie);
   const title = movie?.title || 'MovieTracker';
 
@@ -139,6 +142,17 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     setVideoError(true);
     setPlaying(false);
   }, []);
+
+  function toggleComparison() {
+    if (!focused) return;
+    if (pinned) {
+      setComparison((items) => items.filter(({ id }) => id !== focused.id));
+    } else if (comparison.length < 2) {
+      let image;
+      try { image = engine.current?.captureSeat(focused.id); } catch { /* Sightline details are still usable. */ }
+      setComparison((items) => [...items, { id: focused.id, image }]);
+    }
+  }
 
   return (
     <section className={`theatre-preview mt-3${cinemaFraming ? ' theatre-cinema' : ''}${playing ? ' theatre-projecting' : ''}`} aria-label="3D theatre preview">
@@ -237,6 +251,10 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           <div><dt>Off-centre</dt><dd>{sightline.offCentre}°</dd></div>
           <div><dt>Distance</dt><dd>≈{sightline.distance} m</dd></div>
         </dl>}
+        {focused && sceneReady && !unavailable && <button type="button" className="theatre-tool" aria-pressed={pinned}
+          disabled={!pinned && comparison.length >= 2} onClick={toggleComparison}>
+          {pinned ? 'Remove from comparison' : 'Add to comparison'}
+        </button>}
         {bookingUrl && <div className="theatre-booking-action">
           <a className="btn-primary" href={bookingUrl} target="_blank" rel="noopener noreferrer">
             Book on {platformLabel || 'ticketing site'} <ArrowUpRight size={16} aria-hidden="true" />
@@ -244,6 +262,39 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           <span>Choose your seats on the booking site.</span>
         </div>}
       </div>
+      {comparison.length > 0 && <section className="theatre-comparison" aria-label="Compare seat views">
+        <div className="theatre-comparison-header">
+          <h3>Compare seat views</h3>
+          <button type="button" className="theatre-tool" onClick={() => setComparison([])}>Clear comparison</button>
+        </div>
+        {comparison.length === 1 && <p className="text-xs text-white/65">Choose another seat, then add it to compare both views.</p>}
+        <div className="theatre-comparison-grid">
+          {comparison.map(({ id, image }) => {
+            const seat = seats.find((item) => item.id === id);
+            if (!seat) return null;
+            const view = theatreSightline(seat, dimensions.screenWidth);
+            const name = displaySeat(seat);
+            return <article className="theatre-compare-seat" key={id}>
+              {image && <img src={image} alt={`Auditorium view from seat ${name}`} />}
+              <div className="theatre-compare-details">
+                <strong>Seat {name}</strong>
+                <p>{[seatStates[seat.status], sectionName(seat.section), Number.isFinite(seat.price)
+                  ? priceFormat.format(seat.price) : null].filter(Boolean).join(' · ')}</p>
+                <p>{view.screenAngle}° screen span · {view.offCentre}° off-centre · ≈{view.distance} m</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="theatre-tool" onClick={() => {
+                    viewSeat(id);
+                    stage.current?.scrollIntoView({ block: 'nearest' });
+                    stage.current?.focus({ preventScroll: true });
+                  }}>View seat {name}</button>
+                  <button type="button" className="theatre-tool" aria-label={`Remove seat ${name} from comparison`}
+                    onClick={() => setComparison((items) => items.filter((item) => item.id !== id))}>Remove</button>
+                </div>
+              </div>
+            </article>;
+          })}
+        </div>
+      </section>}
       {!unavailable && <div className="theatre-footer">
         <p className="text-xs text-white/65">Drag to look around · Scroll or pinch to zoom</p>
         <div className="theatre-key">

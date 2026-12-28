@@ -299,6 +299,21 @@
 .theatre-booking-metrics dd { color: #fff1f7; font-weight: 700; }
 .theatre-booking-action { display: grid; gap: 0.16rem; margin-left: auto; }
 .theatre-booking-action a { justify-content: center; min-height: 2.5rem; padding: 0.45rem 0.8rem; font-size: 0.87rem; }
+.theatre-comparison {
+  display: grid;
+  gap: 0.6rem;
+  border: 1px solid #443140;
+  border-radius: 0.85rem;
+  padding: 0.75rem;
+  background: #141018;
+}
+.theatre-comparison-header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.theatre-comparison-header h3 { font-size: 0.95rem; font-weight: 700; }
+.theatre-comparison-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.6rem; }
+.theatre-compare-seat { overflow: hidden; border: 1px solid #443140; border-radius: 0.65rem; min-width: 0; }
+.theatre-compare-seat img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #09070d; }
+.theatre-compare-details { display: grid; gap: 0.4rem; padding: 0.65rem; font-size: 0.8rem; }
+.theatre-compare-details p { color: #d0bdcc; }
 @media (max-width: 700px) {
   .theatre-booking { position: sticky; bottom: 0; z-index: 6; }
   .theatre-booking-action { width: 100%; margin-left: 0; }

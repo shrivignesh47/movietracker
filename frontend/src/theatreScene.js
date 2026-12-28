@@ -38,6 +38,39 @@ function wallWash() {
   return texture;
 }
 
+function fabricTexture(repeatX, repeatY) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grains = ctx.createImageData(128, 128);
+  let seed = 2166136261;
+  for (let index = 0; index < grains.data.length; index += 4) {
+    seed = Math.imul(seed ^ (index + 1), 16777619);
+    const thread = (index / 4 % 2) * 15;
+    grains.data.set([190 + (seed >>> 27) + thread, 190 + (seed >>> 27) + thread,
+      190 + (seed >>> 27) + thread, 255], index);
+  }
+  ctx.putImageData(grains, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  return texture;
+}
+
+function roundedSeatBack() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.255, -0.28);
+  shape.lineTo(0.255, -0.28);
+  shape.lineTo(0.255, 0.205);
+  shape.quadraticCurveTo(0.255, 0.28, 0.18, 0.28);
+  shape.lineTo(-0.18, 0.28);
+  shape.quadraticCurveTo(-0.255, 0.28, -0.255, 0.205);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.14, curveSegments: 3, bevelEnabled: false });
+  return geometry.translate(0, 0, -0.07);
+}
+
 function disposeHall(hall) {
   const resources = new Set();
   hall.traverse((object) => {
@@ -72,8 +105,6 @@ function buildSeatLabels(seats) {
   for (const { index, text, status } of labels.values()) {
     const left = index % cellsPerRow * cellWidth;
     const top = Math.floor(index / cellsPerRow) * cellHeight;
-    context.fillStyle = '#101827';
-    context.fillRect(left + 3, top + 3, cellWidth - 6, cellHeight - 6);
     context.fillStyle = labelColors[status] || labelColors.unknown;
     context.fillText(String(text), left + cellWidth / 2, top + cellHeight / 2, cellWidth - 10);
   }
@@ -113,9 +144,9 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
   const screenHeight = screenWidth * SCREEN_PIXEL_HEIGHT / SCREEN_PIXEL_WIDTH;
   const screenY = screenHeight / 2 + 1.15;
   const box = new THREE.BoxGeometry();
-  const carpet = new THREE.MeshStandardMaterial({ color: '#10121a', roughness: 0.97 });
+  const carpet = new THREE.MeshStandardMaterial({ color: '#2a2030', roughness: 0.97, map: fabricTexture(18, 9) });
   const panels = new THREE.MeshStandardMaterial({ color: '#18121b', roughness: 0.88 });
-  const wallFabric = new THREE.MeshStandardMaterial({ color: '#30202c', roughness: 0.99 });
+  const wallFabric = new THREE.MeshStandardMaterial({ color: '#4b3543', roughness: 0.99, map: fabricTexture(6, 12) });
   const metal = new THREE.MeshStandardMaterial({ color: '#2b394a', roughness: 0.65, metalness: 0.24 });
   const trim = new THREE.MeshBasicMaterial({ color: '#be8860' });
   const cove = new THREE.MeshBasicMaterial({ color: '#ad6989' });
@@ -162,7 +193,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     hall.add(halo);
     for (let index = 0; index < lampsPerSide; index++) {
       const z = screenZ + (index + 0.75) * length / lampsPerSide;
-      const y = 2.15 + Math.max(0, z) * 0.17;
+      const y = 3.25 + Math.max(0, z) * 0.17;
       const lightX = x - side * 0.29;
       addBox(0.065, 0.3, 0.11, lightX - side * 0.055, y, z, aisleLight);
       sample.position.set(lightX, y, z);
@@ -190,6 +221,13 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
   const masking = new THREE.MeshBasicMaterial({ color: '#0e0b12' });
   const upperEdge = screenY + screenHeight / 2;
   addBox(edge * 2, 1, 0.18, 0, upperEdge + 0.5, screenZ - 0.06, masking);
+  for (const side of [-1, 1]) {
+    for (let index = 0; index < 6; index++) {
+      const x = screenWidth / 2 + 0.24 + index * 0.15;
+      if (x >= edge - 0.18) break;
+      addBox(0.055, screenHeight + 0.48, 0.11, x * side, screenY, screenZ + 0.015, wallFabric);
+    }
+  }
   for (const x of [-1, 1]) {
     addBox(0.12, screenHeight + 0.24, 0.13, x * (screenWidth / 2 + 0.06), screenY, screenZ, frame);
     addBox(screenWidth + 0.24, 0.12, 0.13, 0, screenY + x * (screenHeight / 2 + 0.06), screenZ, frame);
@@ -205,7 +243,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     ? new THREE.BoxGeometry(width, height, depth)
     : new RoundedBoxGeometry(width, height, depth, 1, radius);
   const chairParts = [
-    [upholstered(0.51, 0.56, 0.14, 0.045), 0, 0.67, 0.22, -0.13],
+    [lightweight ? roundedSeatBack() : upholstered(0.51, 0.56, 0.14, 0.045), 0, 0.67, 0.22, -0.13],
     [upholstered(0.49, 0.13, 0.44, 0.055), 0, 0.43, -0.04, 0],
     [upholstered(0.07, 0.23, 0.49, 0.025), -0.268, 0.51, -0.005, 0],
     [upholstered(0.07, 0.23, 0.49, 0.025), 0.268, 0.51, -0.005, 0],
@@ -245,7 +283,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
       legs.setMatrixAt(i * 2 + leg, sample.matrix);
       legs.setColorAt(i * 2 + leg, color.set('#44405c'));
     }
-    heads.setColorAt(i, color.set(['#d7a68c', '#ae765e', '#8c584b', '#bd9278'][i % 4]));
+    heads.setColorAt(i, color.set(['#9e7469', '#77554b', '#69473e', '#856052'][i % 4]));
   });
   hall.add(heads, bodies, legs);
   return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, wallLighting };
@@ -299,43 +337,43 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   let stageHeight = 1;
   let popupSize;
 
-  function positionCamera() {
+  function positionCamera(output = targetCamera, pose = { focusedId, cinemaFraming, yaw, pitch, zoom }) {
     if (!world) return;
     const { edge, back, rise, screenY, screenWidth, screenHeight } = world;
-    const seat = seats.find(({ id }) => id === focusedId);
+    const seat = seats.find(({ id }) => id === pose.focusedId);
     if (seat) {
-      targetCamera.position.set(seat.x, seat.y + 1.10, seat.z + 0.02);
-      targetCamera.lookAt(0, screenY, screenZ);
-    } else if (cinemaFraming) {
-      targetCamera.position.set(0, rise * 0.58 + 1.25, back * 0.58 + 0.65);
-      targetCamera.lookAt(0, screenY, screenZ);
+      output.position.set(seat.x, seat.y + 1.10, seat.z + 0.02);
+      output.lookAt(0, screenY, screenZ);
+    } else if (pose.cinemaFraming) {
+      output.position.set(0, rise * 0.58 + 1.25, back * 0.58 + 0.65);
+      output.lookAt(0, screenY, screenZ);
     } else {
       const fit = edge / Math.max(camera.aspect, 0.5);
-      targetCamera.position.set(edge * 0.12, rise + Math.max(3.4, edge * 0.59), back + Math.max(4.6, fit * 1.34));
-      targetCamera.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36), back * 0.30 - 0.8);
-      targetCamera.fov = 48;
+      output.position.set(edge * 0.12, rise + Math.max(3.4, edge * 0.59), back + Math.max(4.6, fit * 1.34));
+      output.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36), back * 0.30 - 0.8);
+      output.fov = 48;
     }
-    const fitsScreen = cinemaFraming || Boolean(seat);
+    const fitsScreen = pose.cinemaFraming || Boolean(seat);
     if (fitsScreen) {
-      targetCamera.updateMatrixWorld();
+      output.updateMatrixWorld();
       let screenExtent = 0;
       for (const x of [-screenWidth / 2, screenWidth / 2]) {
         for (const y of [screenY - screenHeight / 2, screenY + screenHeight / 2]) {
-          corner.set(x, y, screenZ).applyMatrix4(targetCamera.matrixWorldInverse);
-          const tangent = Math.max(Math.abs(corner.x) / camera.aspect, Math.abs(corner.y)) / Math.max(0.1, -corner.z);
+          corner.set(x, y, screenZ).applyMatrix4(output.matrixWorldInverse);
+          const tangent = Math.max(Math.abs(corner.x) / output.aspect, Math.abs(corner.y)) / Math.max(0.1, -corner.z);
           screenExtent = Math.max(screenExtent, tangent);
         }
       }
-      const fill = cinemaFraming ? 0.91 : 0.86;
+      const fill = pose.cinemaFraming ? 0.91 : 0.86;
       const fitFov = THREE.MathUtils.radToDeg(2 * Math.atan(screenExtent / fill));
-      targetCamera.fov = cinemaFraming ? fitFov : Math.max(54, fitFov);
+      output.fov = pose.cinemaFraming ? fitFov : Math.max(54, fitFov);
     }
-    viewAngles.setFromQuaternion(targetCamera.quaternion);
-    viewAngles.y += yaw;
-    viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pitch, -1.1, 1.1);
-    targetCamera.quaternion.setFromEuler(viewAngles);
-    const halfFov = THREE.MathUtils.degToRad(targetCamera.fov / 2);
-    targetCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfFov) * zoom)), 22, 105);
+    viewAngles.setFromQuaternion(output.quaternion);
+    viewAngles.y += pose.yaw;
+    viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pose.pitch, -1.1, 1.1);
+    output.quaternion.setFromEuler(viewAngles);
+    const halfFov = THREE.MathUtils.degToRad(output.fov / 2);
+    output.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfFov) * pose.zoom)), 22, 105);
   }
 
   function render(time) {
@@ -424,6 +462,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     viewport.set(width / 2, 0, 0, width / 2, 0, -height / 2, 0, height / 2,
       0, 0, 1, 0, 0, 0, 0, 1);
     camera.aspect = width / height;
+    targetCamera.aspect = camera.aspect;
     updateCamera();
   }
   const observer = new ResizeObserver(resize);
@@ -564,6 +603,26 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       if (cinemaFraming === enabled) return;
       cinemaFraming = enabled;
       faceScreen();
+    },
+    captureSeat(id) {
+      if (!world || !hasRendered || !seats.some((seat) => seat.id === id)) return null;
+      const still = camera.clone();
+      positionCamera(still, { focusedId: id, cinemaFraming: false, yaw: 0, pitch: 0, zoom: 1 });
+      still.updateProjectionMatrix();
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = Math.round(canvas.width / still.aspect);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return null;
+      ctx.fillStyle = '#0c0912';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      try {
+        renderer.render(scene, still);
+        ctx.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/webp', 0.82);
+      } finally {
+        renderer.render(scene, camera);
+      }
     },
     setLightsDimmed(enabled) {
       lightsDimmed = enabled;
