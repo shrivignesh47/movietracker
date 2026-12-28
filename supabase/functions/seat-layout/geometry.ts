@@ -3,8 +3,9 @@ export function aisleSize(value: unknown) {
     : typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, 12) : 0;
 }
 
-export function physicalSeatColumn(seat: any): number | null {
-  return [seat?.physical_column, seat?.grid_column, seat?.column].find(
+export function physicalSeatColumn(seat: any, columnOffset = 0): number | null {
+  const column = Number.isInteger(seat?.column) && seat.column >= 0 ? seat.column + columnOffset : null;
+  return [seat?.physical_column, seat?.grid_column, column].find(
     (value) => Number.isInteger(value) && value >= 1 && value <= 200,
   ) ?? null;
 }

@@ -40,6 +40,28 @@ test('ambiguous layout or another session never supplies seats', () => {
   assert.equal(normalizeSeatsMovieLayout(fixture([seats[0]]), { ...show, session_id: 'other' }, Date.parse(timestamp)), null);
 });
 
+test('a zero-based feed shifts every row together and preserves aisle boundaries', () => {
+  const fromFeed = (label, column) => ({ label, column, area_id: 'a', status: 'available', sellable: true });
+  const first = [fromFeed('01', 0), fromFeed('02', 3)];
+  const second = [fromFeed('01', 1), fromFeed('02', 3)];
+  const payload = fixture(first);
+  payload.data.rows.push({ label: 'B', row_index: 1, seats: second });
+  payload.data.counts.total = first.length + second.length;
+  const layout = normalizeSeatsMovieLayout(payload, show, Date.parse(timestamp));
+  assert.deepEqual(layout.rows.map(({ seats }) => seats.map(({ column }) => column)), [[1, 4], [2, 4]]);
+  assert.equal(layout.rows[0].seats[0].label, '01');
+  assert.equal(recommendSeats(seatMapRows(layout.rows), 2), null);
+});
+
+test('a zero-based feed preserves explicit columns and rejects invalid coordinates', () => {
+  const first = { ...seat('A01', 'a', 0, 5), column: 0 };
+  const second = { label: 'A02', column: 6, status: 'available', sellable: true };
+  const normalize = (seats) => normalizeSeatsMovieLayout(fixture(seats), show, Date.parse(timestamp));
+  assert.deepEqual(normalize([first, second]).rows[0].seats.map(({ column }) => column), [5, 7]);
+  assert.equal(normalize([first, { ...second, column: -1 }]), null);
+  assert.equal(normalize([first, { ...second, column: 4 }]), null);
+});
+
 test('collapsed box data is rejected while split rows and same-section aisles are accepted', () => {
   const sectionRow = (sections) => ({ seats: sections.map((section, index) => ({ section, column: 2 + index * 8 })) });
   assert.equal(hasInterleavedSections([sectionRow(['Box A', 'Box B', 'Box A', 'Box B'])]), true);

@@ -25,6 +25,11 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
 
   const areas = new Map(Array.isArray(map.areas)
     ? map.areas.map((area: any) => [area?.area_id, area]) : []);
+  // This feed numbers its plain `column` grid from zero. Shift the entire
+  // grid together when zero appears, including rows that start after column 0.
+  // Explicit physical coordinates keep their precedence.
+  const columnOffset = map.rows.some((row: any) => Array.isArray(row?.seats) &&
+    row.seats.some((seat: any) => seat?.column === 0)) ? 1 : 0;
   const rows = [];
   let spacerRows = 0;
   for (const row of map.rows) {
@@ -40,7 +45,7 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
     const geometry = rowGeometry(row, spacerRows);
     let unspecifiedCount = 0;
     const seats = row.seats.flatMap((seat: any) => {
-      const column = physicalSeatColumn(seat);
+      const column = physicalSeatColumn(seat, columnOffset);
       if (typeof seat?.label !== "string" || !seat.label.trim() || column === null) return [];
       const explicitIndex = [seat.physical_row_index, seat.grid_row_index].find(
         (value) => Number.isInteger(value) && value >= 0 && value <= 300,
