@@ -3,9 +3,9 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { THEATRE_SCREEN_Z as screenZ } from './theatrePreview.js';
 
 const chairColors = { available: '#293a61', unavailable: '#222940', unknown: '#333247' };
-const labelColors = { available: '#a3f0ca', unavailable: '#f5aabc', unknown: '#d2c6e4' };
+const labelColors = { available: '#9bb8af', unavailable: '#8c7c82', unknown: '#818191' };
 const SCREEN_PIXEL_WIDTH = 960;
-const SCREEN_PIXEL_HEIGHT = 432;
+const SCREEN_PIXEL_HEIGHT = 402;
 
 function coveGlow() {
   const canvas = document.createElement('canvas');
@@ -25,14 +25,46 @@ function coveGlow() {
 
 function wallWash() {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
+  canvas.width = 128;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d');
-  const glow = ctx.createRadialGradient(32, 32, 1, 32, 32, 32);
-  glow.addColorStop(0, 'rgba(255,184,118,0.36)');
-  glow.addColorStop(0.36, 'rgba(219,112,58,0.18)');
-  glow.addColorStop(1, 'rgba(210,84,42,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 64, 64);
+  for (const direction of [-1, 1]) {
+    ctx.save();
+    ctx.translate(64, 96 + 15 * direction);
+    ctx.scale(0.55, direction);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 21, 60);
+    glow.addColorStop(0, 'rgba(255,205,149,0.82)');
+    glow.addColorStop(0.32, 'rgba(245,157,89,0.43)');
+    glow.addColorStop(0.68, 'rgba(215,97,44,0.18)');
+    glow.addColorStop(1, 'rgba(209,93,39,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-110, -15, 220, 94);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function matteScreen() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext('2d');
+  const pixels = context.createImageData(canvas.width, canvas.height);
+  let seed = 173;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      seed = Math.imul(seed, 1664525) + 1013904223 | 0;
+      const dx = x / canvas.width - 0.51;
+      const dy = y / canvas.height - 0.64;
+      const reflection = 17 * Math.exp(-dx * dx * 7 - dy * dy * 5);
+      const brightness = Math.round(31 + reflection + (seed >>> 30));
+      const offset = (y * canvas.width + x) * 4;
+      pixels.data.set([brightness, brightness, brightness + 3, 255], offset);
+    }
+  }
+  context.putImageData(pixels, 0, 0);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -145,12 +177,12 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
   const screenY = screenHeight / 2 + 1.15;
   const box = new THREE.BoxGeometry();
   const carpet = new THREE.MeshStandardMaterial({ color: '#2a2030', roughness: 0.97, map: fabricTexture(18, 9) });
-  const panels = new THREE.MeshStandardMaterial({ color: '#18121b', roughness: 0.88 });
-  const wallFabric = new THREE.MeshStandardMaterial({ color: '#4b3543', roughness: 0.99, map: fabricTexture(6, 12) });
-  const metal = new THREE.MeshStandardMaterial({ color: '#2b394a', roughness: 0.65, metalness: 0.24 });
-  const trim = new THREE.MeshBasicMaterial({ color: '#be8860' });
-  const cove = new THREE.MeshBasicMaterial({ color: '#ad6989' });
-  const aisleLight = new THREE.MeshBasicMaterial({ color: '#eabc97' });
+  const panels = new THREE.MeshStandardMaterial({ color: '#201a1e', roughness: 0.88 });
+  const wallFabric = new THREE.MeshStandardMaterial({ color: '#604449', roughness: 0.99, map: fabricTexture(3, 9) });
+  const metal = new THREE.MeshStandardMaterial({ color: '#443e43', roughness: 0.68, metalness: 0.24 });
+  const trim = new THREE.MeshBasicMaterial({ color: '#946a50' });
+  const cove = new THREE.MeshBasicMaterial({ color: '#743b46' });
+  const aisleLight = new THREE.MeshBasicMaterial({ color: '#ffe0ac' });
   const glow = new THREE.MeshBasicMaterial({ map: coveGlow(), depthWrite: false, transparent: true, side: THREE.DoubleSide });
   const sample = new THREE.Object3D();
   const color = new THREE.Color();
@@ -169,22 +201,31 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
   for (let i = -2; i <= 2; i++) {
     const x = i * edge * 0.36;
     addBox(0.42, 0.25, length, x, ceiling - 0.18, mid, metal);
-    if (i !== 0) addBox(0.035, 0.018, length * 0.72, x, ceiling - 0.32, mid, cove);
+    if (Math.abs(i) === 2) addBox(0.035, 0.018, length * 0.72, x, ceiling - 0.32, mid, cove);
+    if (Math.abs(i) === 1) {
+      for (let bay = 1; bay <= 5; bay++) {
+        const z = screenZ + length * bay / 6;
+        addBox(0.3, 0.032, 0.18, x, ceiling - 0.32, z, panels);
+        addBox(0.16, 0.018, 0.095, x, ceiling - 0.341, z, trim);
+      }
+    }
   }
   const haloPlane = new THREE.PlaneGeometry(length - 0.25, 1.85);
   const lampsPerSide = Math.max(2, Math.min(7, Math.floor(length / 4.5)));
   const wallLighting = new THREE.MeshBasicMaterial({
     map: wallWash(), depthWrite: false, transparent: true, side: THREE.DoubleSide,
   });
-  const wallWashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.6, 3.8), wallLighting, lampsPerSide * 2);
+  const wallWashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.9, 4.45), wallLighting, lampsPerSide * 2);
+  const panelBay = (length - 0.15) / (lampsPerSide * 2);
   let washIndex = 0;
   for (const x of [-edge, edge]) {
     const side = Math.sign(x);
     addBox(0.25, ceiling, length, x, ceiling / 2, mid, panels);
-    for (const band of [0.22, 0.46, 0.72]) {
-      addBox(0.065, ceiling * 0.19, length - 0.15, x - side * 0.16, ceiling * band, mid, wallFabric);
-      addBox(0.085, 0.036, length - 0.15, x - side * 0.20, ceiling * (band + 0.092), mid, metal);
+    for (let bay = 0; bay < lampsPerSide * 2; bay++) {
+      const z = mid - (length - 0.15) / 2 + panelBay * (bay + 0.5);
+      addBox(0.075, ceiling * 0.52, panelBay - 0.055, x - side * 0.16, ceiling * 0.52, z, wallFabric);
     }
+    addBox(0.085, 0.075, length - 0.15, x - side * 0.21, ceiling * 0.26, mid, metal);
     const coveY = ceiling * 0.59;
     addBox(0.045, 0.026, length - 0.25, x - side * 0.24, coveY, mid, cove);
     const halo = new THREE.Mesh(haloPlane, glow);
@@ -195,7 +236,8 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
       const z = screenZ + (index + 0.75) * length / lampsPerSide;
       const y = 3.25 + Math.max(0, z) * 0.17;
       const lightX = x - side * 0.29;
-      addBox(0.065, 0.3, 0.11, lightX - side * 0.055, y, z, aisleLight);
+      addBox(0.11, 0.39, 0.14, lightX, y, z, metal);
+      addBox(0.06, 0.29, 0.053, lightX - side * 0.064, y, z, aisleLight);
       sample.position.set(lightX, y, z);
       sample.rotation.set(0, Math.PI / 2, 0);
       sample.updateMatrix();
@@ -217,8 +259,18 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
       }
     }
   });
-  const frame = new THREE.MeshBasicMaterial({ color: '#362c39' });
-  const masking = new THREE.MeshBasicMaterial({ color: '#0e0b12' });
+  const frame = new THREE.MeshStandardMaterial({ color: '#494244', roughness: 0.88 });
+  const masking = new THREE.MeshStandardMaterial({ color: '#151217', roughness: 0.99 });
+  const screenFace = new THREE.Mesh(new THREE.PlaneGeometry(screenWidth, screenHeight),
+    new THREE.MeshBasicMaterial({ map: matteScreen() }));
+  screenFace.position.set(0, screenY, screenZ - 0.003);
+  hall.add(screenFace);
+  // Part of the screen face, so both hide together during playback. The trailer
+  // plays behind the canvas and would be covered by anything opaque here.
+  const backing = new THREE.Mesh(box, masking);
+  backing.scale.set(screenWidth + 0.73, screenHeight + 0.64, 0.24);
+  backing.position.z = -0.167;
+  screenFace.add(backing);
   const upperEdge = screenY + screenHeight / 2;
   addBox(edge * 2, 1, 0.18, 0, upperEdge + 0.5, screenZ - 0.06, masking);
   for (const side of [-1, 1]) {
@@ -286,7 +338,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     heads.setColorAt(i, color.set(['#9e7469', '#77554b', '#69473e', '#856052'][i % 4]));
   });
   hall.add(heads, bodies, legs);
-  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, wallLighting };
+  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, screenFace, wallLighting };
 }
 
 export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady) {
@@ -300,11 +352,10 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   const screenPlane = new THREE.Matrix4();
   const screenTransform = new THREE.Matrix4();
   const viewport = new THREE.Matrix4();
-  const houseLights = new THREE.HemisphereLight('#ffe1cd', '#282237', 1.45);
+  const houseLights = new THREE.HemisphereLight('#ffe3d3', '#51405a', 1.5);
   scene.add(houseLights);
-  const projector = new THREE.PointLight('#d7e2ff', 13, 32, 1.45);
-  projector.position.set(0, 3, screenZ + 0.9);
-  scene.add(projector);
+  const screenSpill = [-1, 1].map(() => new THREE.PointLight('#dce5fa', 14, 30, 1.55));
+  scene.add(...screenSpill);
   const camera = new THREE.PerspectiveCamera(49, 1, 0.07, 1500);
   const targetCamera = camera.clone();
   const viewAngles = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -390,24 +441,25 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     camera.position.lerp(targetCamera.position, blend);
     camera.quaternion.slerp(targetCamera.quaternion, blend);
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetCamera.fov, blend);
-    const lightLevel = lightsDimmed ? 0.54 : 1.45;
-    const projectorLevel = lightsDimmed ? 74 : 13;
+    const lightLevel = lightsDimmed ? 0.50 : 1.5;
+    const spillLevel = lightsDimmed ? 86 : 14;
     houseLights.intensity = THREE.MathUtils.lerp(houseLights.intensity, lightLevel, blend);
-    projector.intensity = THREE.MathUtils.lerp(projector.intensity, projectorLevel, blend);
-    world.wallLighting.opacity = 0.38 + 0.62 * (houseLights.intensity - 0.54) / (1.45 - 0.54);
+    const spill = THREE.MathUtils.lerp(screenSpill[0].intensity, spillLevel, blend);
+    world.wallLighting.opacity = 0.20 + 0.68 * (houseLights.intensity - 0.50);
+    world.screenFace.visible = !lightsDimmed;
     snap = false;
     cameraMoving = camera.position.distanceToSquared(targetCamera.position) > 0.0001
       || camera.quaternion.angleTo(targetCamera.quaternion) > 0.002
       || Math.abs(camera.fov - targetCamera.fov) > 0.05
       || Math.abs(houseLights.intensity - lightLevel) > 0.025
-      || Math.abs(projector.intensity - projectorLevel) > 0.25;
+      || Math.abs(spill - spillLevel) > 0.25;
     if (!cameraMoving) {
       camera.position.copy(targetCamera.position);
       camera.quaternion.copy(targetCamera.quaternion);
       camera.fov = targetCamera.fov;
       houseLights.intensity = lightLevel;
-      projector.intensity = projectorLevel;
     }
+    screenSpill.forEach((light) => { light.intensity = cameraMoving ? spill : spillLevel; });
     camera.updateProjectionMatrix();
     renderer.render(scene, camera);
     // Project the DOM player onto the same plane as the WebGL screen frame.
@@ -581,7 +633,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lightweight ? 1.15 : 1.4));
       world = buildHall(seats, dimensions, lightweight);
       scene.add(world.hall);
-      projector.position.y = world.screenY;
+      screenSpill.forEach((light, index) => {
+        light.position.set((index ? 1 : -1) * world.screenWidth * 0.33, world.screenY * 0.62, screenZ + 1.8);
+      });
       const scale = world.screenWidth / SCREEN_PIXEL_WIDTH;
       screenPlane.set(scale, 0, 0, -SCREEN_PIXEL_WIDTH / 2 * scale, 0, -scale, 0, world.screenY + SCREEN_PIXEL_HEIGHT / 2 * scale,
         0, 0, 1, screenZ, 0, 0, 0, 1);
@@ -616,11 +670,14 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       if (!ctx) return null;
       ctx.fillStyle = '#0c0912';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const screenVisible = world.screenFace.visible;
       try {
+        world.screenFace.visible = true;
         renderer.render(scene, still);
         ctx.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
         return canvas.toDataURL('image/webp', 0.82);
       } finally {
+        world.screenFace.visible = screenVisible;
         renderer.render(scene, camera);
       }
     },
