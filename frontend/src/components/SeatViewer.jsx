@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Box, ExternalLink, Minus, Move, Plus, RefreshCw, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -434,6 +434,14 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     requestAnimationFrame(() => modeButton.current?.focus({ preventScroll: true }));
   }
 
+  const inspectTheatreSeat = useCallback((seat) => {
+    const selectedForMap = seat.status === 'available';
+    const next = { rowIndex: seat.rowIndex, column: seat.column, row: seat.row, seat: seat.label,
+      section: seat.section, price: seat.price, selectedForMap };
+    setInspected(next);
+    setSelected(selectedForMap ? next : null);
+  }, []);
+
   useLayoutEffect(() => {
     if (showTheatre) backButton.current?.focus({ preventScroll: true });
   }, [showTheatre]);
@@ -500,7 +508,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
         </div>}>
           <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={inspected || selected}
             recommended={recommended ?? recommendSeats(rows, 1, { ...preferences, screenSide: layout.screen_side })}
-            sectionName={zoneNameFor} onBack={backToMap} />
+            sectionName={zoneNameFor} onBack={backToMap} onSeatChange={inspectTheatreSeat}
+            bookingUrl={bookingUrl} platformLabel={show.platformLabel} />
         </Suspense>}
         {showTheatre && rows.length === 0 && (layout === null
           ? <SeatMapLoading theatre={show.theatre} immersive />

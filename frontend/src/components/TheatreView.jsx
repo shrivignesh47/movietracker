@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
+import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square, Ticket } from 'lucide-react';
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import TheatreYouTubePlayer from './TheatreYouTubePlayer';
@@ -11,7 +11,8 @@ const priceFormat = new Intl.NumberFormat('en-IN', {
 });
 const seatStates = { available: 'Available', unavailable: 'Already filled', unknown: 'Unverified' };
 
-export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack }) {
+export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack,
+  onSeatChange, bookingUrl, platformLabel }) {
   const stage = useRef(null);
   const videoLayer = useRef(null);
   const seatPopup = useRef(null);
@@ -42,6 +43,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   })) || [];
   const sightline = focused && theatreSightline(focused, dimensions.screenWidth);
   const ticketType = focused && (sectionName(focused.section) || 'Seat type unavailable');
+  const seatName = focused && (String(focused.label).toUpperCase().startsWith(String(focused.row).toUpperCase())
+    ? focused.label : `${focused.row} · ${focused.label}`);
   const trailer = movieTheatreTrailer(movie);
   const title = movie?.title || 'MovieTracker';
 
@@ -77,6 +80,9 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     engine.current?.focus(hallView ? undefined : focused?.id);
     engine.current?.setSeatPopup(seatPopup.current, hallView ? focused?.id : undefined);
   }, [focused?.id, hallView]);
+  useEffect(() => {
+    if (focused) onSeatChange?.(focused);
+  }, [focused, onSeatChange]);
 
   useEffect(() => {
     engine.current?.setCinemaFraming(cinemaFraming);
@@ -135,7 +141,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   }, []);
 
   return (
-    <section className={`theatre-preview mt-3${cinemaFraming ? ' theatre-cinema' : ''}`} aria-label="3D theatre preview">
+    <section className={`theatre-preview mt-3${cinemaFraming ? ' theatre-cinema' : ''}${playing ? ' theatre-projecting' : ''}`} aria-label="3D theatre preview">
       <div className="theatre-toolbar">
         <div className="theatre-mode" aria-live="polite">
           <Armchair size={17} aria-hidden="true" />
@@ -217,6 +223,27 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         </div>}
       </div>
 
+      <div className="theatre-booking">
+        <div className="theatre-booking-seat" aria-live="polite">
+          <span className="theatre-booking-icon"><Ticket size={19} aria-hidden="true" /></span>
+          <div>
+            <strong>{seatName ? `Seat ${seatName}` : 'Choose a seat to preview'}</strong>
+            {focused && <p>{[seatStates[focused.status], ticketType, Number.isFinite(focused.price)
+              ? priceFormat.format(focused.price) : null].filter(Boolean).join(' · ')}</p>}
+          </div>
+        </div>
+        {sightline && <dl className="theatre-booking-metrics" aria-label="Estimated sightlines">
+          <div><dt>Screen span</dt><dd>{sightline.screenAngle}°</dd></div>
+          <div><dt>Off-centre</dt><dd>{sightline.offCentre}°</dd></div>
+          <div><dt>Distance</dt><dd>≈{sightline.distance} m</dd></div>
+        </dl>}
+        {bookingUrl && <div className="theatre-booking-action">
+          <a className="btn-primary" href={bookingUrl} target="_blank" rel="noopener noreferrer">
+            Book on {platformLabel || 'ticketing site'} <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
+          <span>Choose your seats on the booking site.</span>
+        </div>}
+      </div>
       {!unavailable && <div className="theatre-footer">
         <p className="text-xs text-white/65">Drag to look around · Scroll or pinch to zoom</p>
         <div className="theatre-key">
