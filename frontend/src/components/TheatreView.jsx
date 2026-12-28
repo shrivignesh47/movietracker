@@ -33,6 +33,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [lookingAway, setLookingAway] = useState(false);
   const [cinemaFraming, setCinemaFraming] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [comparison, setComparison] = useState([]);
@@ -57,7 +58,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     const loseContext = () => setUnavailable(true);
     let scene;
     try {
-      scene = createTheatreScene(element, videoLayer.current, screen, chooseSeat, () => setSceneReady(true));
+      scene = createTheatreScene(element, videoLayer.current, screen, viewSeat, () => setSceneReady(true), setLookingAway);
       engine.current = scene;
     } catch {
       setUnavailable(true);
@@ -100,12 +101,6 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-
-  function chooseSeat(id) {
-    setFocusedId(id);
-    setHallView(true);
-    setCinemaFraming(false);
-  }
 
   function viewSeat(id) {
     setFocusedId(id);
@@ -227,6 +222,10 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
             {fullscreen ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}
           </button>}
         </div>}
+        {!unavailable && sceneReady && (lookingAway && !hallView
+          ? <button type="button" className="theatre-face-screen" onClick={() => engine.current?.faceScreen()}>
+            <Monitor size={15} aria-hidden="true" /> Face the screen</button>
+          : hallView && !cinemaFraming && !playing && <p className="theatre-stage-hint">Tap a seat to see its view</p>)}
         {playing && <button type="button" className="theatre-playback-stop" aria-label="Stop movie preview" title="Stop preview" onClick={stopTrailer}>
           <Square size={14} aria-hidden="true" />
         </button>}
@@ -296,7 +295,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         </div>
       </section>}
       {!unavailable && <div className="theatre-footer">
-        <p className="text-xs text-white/65">Drag to look around · Scroll or pinch to zoom</p>
+        <p className="text-xs text-white/65">Tap a seat to see its view · Drag to look around · Scroll or pinch to zoom</p>
         <div className="theatre-key">
           <span><i className="theatre-swatch theatre-swatch-free" /> Available</span>
           <span><i className="theatre-swatch theatre-swatch-taken" /> Occupied</span>

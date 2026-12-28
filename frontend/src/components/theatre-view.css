@@ -100,6 +100,23 @@
   background: #121925;
 }
 .theatre-playback-stop:hover { background: #29384f; }
+.theatre-face-screen, .theatre-stage-hint {
+  position: absolute;
+  z-index: 3;
+  top: 3.9rem;
+  left: 50%;
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.5rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.theatre-face-screen { background: #fff; color: #17121a; font-weight: 700; }
+.theatre-face-screen:hover { background: #ffe4ef; }
+.theatre-stage-hint { top: auto; bottom: 0.85rem; left: 0.65rem; background: #110d13cc; color: #e9d4e3; pointer-events: none; transform: none; }
 .theatre-stage-notice {
   position: absolute;
   z-index: 3;
@@ -114,6 +131,8 @@
 @media (max-width: 520px) {
   .theatre-stage-top { inset: 0.35rem 0.35rem auto; }
   .theatre-stage-tools { right: 0.35rem; bottom: 0.35rem; }
+  .theatre-face-screen { top: 6.2rem; }
+  .theatre-stage-hint { bottom: 0.6rem; left: 0.35rem; padding: 0.4rem 0.6rem; font-size: 0.7rem; }
   .theatre-stage-tools .theatre-tool { min-width: 2.25rem; min-height: 2.25rem; padding-inline: 0.38rem; }
   .theatre-stage-tools { flex-wrap: nowrap; }
   .theatre-playback-stop { top: auto; right: 0.35rem; bottom: 5.1rem; }
@@ -163,7 +182,7 @@
 .theatre-seat-metrics dd { margin-top: 0.12rem; color: #ffe8ef; font-size: 0.85rem; font-weight: 700; }
 
 @media (max-width: 480px) {
-  .theatre-seat-overlay { bottom: 0.35rem; left: 0.35rem; width: min(14rem, calc(100% - 5.9rem)); padding: 0.45rem 0.6rem; }
+  .theatre-seat-overlay { width: min(14rem, calc(100% - 5.9rem)); padding: 0.45rem 0.6rem; }
   .theatre-seat-metrics { margin-top: 0.35rem; padding-top: 0.35rem; }
 }
 
@@ -318,7 +337,6 @@
 .theatre-compare-details { display: grid; gap: 0.4rem; padding: 0.65rem; font-size: 0.8rem; }
 .theatre-compare-details p { color: #d0bdcc; }
 @media (max-width: 700px) {
-  .theatre-booking { position: sticky; bottom: 0; z-index: 6; }
   .theatre-booking-action { width: 100%; margin-left: 0; }
   .theatre-booking-action span { text-align: center; }
 }

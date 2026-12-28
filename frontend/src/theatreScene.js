@@ -248,6 +248,11 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     addBox(0.045, screenHeight + 0.45, 0.04, side * (screenWidth / 2 + wing * 0.73), screenY, screenZ + 0.04, trim);
   }
   hall.add(wallWashes);
+  // One-sided, so it closes the room from a seat but never blocks the hall view behind it.
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(edge * 2, ceiling), wallFabric);
+  backWall.position.set(0, ceiling / 2, back + 1.95);
+  backWall.rotation.y = Math.PI;
+  hall.add(backWall);
   const rowDepths = [...new Map(seats.map(({ z, y }) => [z, y])).entries()].sort(([a], [b]) => a - b);
   rowDepths.forEach(([z, y], index) => {
     const next = rowDepths[index + 1]?.[0] ?? z + 1.4;
@@ -338,10 +343,10 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     heads.setColorAt(i, color.set(['#9e7469', '#77554b', '#69473e', '#856052'][i % 4]));
   });
   hall.add(heads, bodies, legs);
-  return { hall, chairs, edge, back, rise, screenWidth, screenHeight, screenY, screenFace, wallLighting };
+  return { hall, chairs, edge, back, rise, ceiling, screenWidth, screenHeight, screenY, screenFace, wallLighting };
 }
 
-export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady) {
+export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady, onLookAway) {
   const mobile = window.matchMedia('(max-width: 700px), (pointer: coarse)').matches;
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.15 : 1.4));
@@ -379,6 +384,9 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
   let zoom = 1;
   let drag;
   let pinch;
+  let flight;
+  let spin = { yaw: 0, pitch: 0 };
+  let lookingAway = false;
   const activePointers = new Map();
   let ignoreClick = false;
   let cinemaFraming = false;
@@ -400,9 +408,18 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       output.lookAt(0, screenY, screenZ);
     } else {
       const fit = edge / Math.max(camera.aspect, 0.5);
-      output.position.set(edge * 0.12, rise + Math.max(3.4, edge * 0.59), back + Math.max(4.6, fit * 1.34));
-      output.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36), back * 0.30 - 0.8);
-      output.fov = 48;
+      const centreZ = back * 0.30 - 0.8;
+      const startX = edge * 0.12;
+      // Tall phone stages move in and look down, so the seats stay big enough to tap.
+      const tall = THREE.MathUtils.clamp((1.35 - camera.aspect) / 0.45, 0, 1);
+      const depth = back + Math.max(4.6, fit * THREE.MathUtils.lerp(1.34, 0.62, tall)) - centreZ;
+      // Dragging orbits the seats, held inside the side walls.
+      const angle = Math.atan2(startX, depth) - pose.yaw;
+      const radius = Math.hypot(startX, depth);
+      output.position.set(THREE.MathUtils.clamp(Math.sin(angle) * radius, -edge * 0.84, edge * 0.84),
+        rise + Math.max(3.4, edge * 0.59), centreZ + Math.cos(angle) * radius);
+      output.lookAt(0, Math.max(1.2, rise * 0.32 + screenY * 0.36) * (1 - tall * 0.45), centreZ);
+      output.fov = 48 + tall * 16;
     }
     const fitsScreen = pose.cinemaFraming || Boolean(seat);
     if (fitsScreen) {
@@ -420,27 +437,66 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       output.fov = pose.cinemaFraming ? fitFov : Math.max(54, fitFov);
     }
     viewAngles.setFromQuaternion(output.quaternion);
-    viewAngles.y += pose.yaw;
+    if (fitsScreen) viewAngles.y += pose.yaw;
     viewAngles.x = THREE.MathUtils.clamp(viewAngles.x + pose.pitch, -1.1, 1.1);
     output.quaternion.setFromEuler(viewAngles);
     const halfFov = THREE.MathUtils.degToRad(output.fov / 2);
     output.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfFov) * pose.zoom)), 22, 105);
   }
 
+  function turn(nextYaw, nextPitch) {
+    const limit = cinemaFraming ? 0.65 : focusedId ? 1.25 : 0.95;
+    yaw = THREE.MathUtils.clamp(nextYaw, -limit, limit);
+    pitch = THREE.MathUtils.clamp(nextPitch, -0.46, 0.46);
+    const away = Boolean(focusedId) && (Math.abs(yaw) > 0.3 || Math.abs(pitch) > 0.25);
+    if (away !== lookingAway) onLookAway?.(lookingAway = away);
+    updateCamera();
+  }
+
+  function flyToView() {
+    if (!hasRendered || motion.matches) return;
+    flight = { position: camera.position.clone(), quaternion: camera.quaternion.clone(), fov: camera.fov };
+  }
+
+  function followFlight(time) {
+    const distance = flight.position.distanceTo(targetCamera.position);
+    flight.start ??= time;
+    flight.duration ??= THREE.MathUtils.clamp(520 + distance * 38, 650, 1250);
+    const progress = Math.min((time - flight.start) / flight.duration, 1);
+    const eased = THREE.MathUtils.smootherstep(progress, 0, 1);
+    camera.position.lerpVectors(flight.position, targetCamera.position, eased);
+    // Rise over the rows in between instead of passing through them.
+    camera.position.y = Math.min(camera.position.y + Math.sin(Math.PI * eased) * Math.min(1.4, distance * 0.12),
+      Math.max(world.ceiling - 0.6, targetCamera.position.y));
+    camera.quaternion.slerpQuaternions(flight.quaternion, targetCamera.quaternion, eased);
+    camera.fov = THREE.MathUtils.lerp(flight.fov, targetCamera.fov, eased);
+    if (progress === 1) flight = null;
+  }
+
   function render(time) {
     frame = 0;
     if (!world || document.hidden) return;
+    // A still view has no recent frame, so start its next movement gently.
+    const step = cameraMoving ? Math.min(time - lastFrame || 16, 80) : 16;
+    lastFrame = time;
+    if (!drag && (spin.yaw || spin.pitch)) {
+      turn(yaw + spin.yaw * step, pitch + spin.pitch * step);
+      const decay = Math.exp(-step / 190);
+      spin = Math.hypot(spin.yaw, spin.pitch) * decay < 0.00003 ? { yaw: 0, pitch: 0 }
+        : { yaw: spin.yaw * decay, pitch: spin.pitch * decay };
+    }
     if (cameraChanged) {
       positionCamera();
       cameraChanged = false;
     }
-    const step = Math.min(time - lastFrame || 16, 80);
-    lastFrame = time;
-    const settling = drag || pinch ? 29 : 68;
+    const settling = drag || pinch ? 34 : 85;
     const blend = snap || motion.matches ? 1 : 1 - Math.exp(-step / settling);
-    camera.position.lerp(targetCamera.position, blend);
-    camera.quaternion.slerp(targetCamera.quaternion, blend);
-    camera.fov = THREE.MathUtils.lerp(camera.fov, targetCamera.fov, blend);
+    if (flight) followFlight(time);
+    else {
+      camera.position.lerp(targetCamera.position, blend);
+      camera.quaternion.slerp(targetCamera.quaternion, blend);
+      camera.fov = THREE.MathUtils.lerp(camera.fov, targetCamera.fov, blend);
+    }
     const lightLevel = lightsDimmed ? 0.50 : 1.5;
     const spillLevel = lightsDimmed ? 86 : 14;
     houseLights.intensity = THREE.MathUtils.lerp(houseLights.intensity, lightLevel, blend);
@@ -448,7 +504,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     world.wallLighting.opacity = 0.20 + 0.68 * (houseLights.intensity - 0.50);
     world.screenFace.visible = !lightsDimmed;
     snap = false;
-    cameraMoving = camera.position.distanceToSquared(targetCamera.position) > 0.0001
+    cameraMoving = Boolean(flight || spin.yaw || spin.pitch) || camera.position.distanceToSquared(targetCamera.position) > 0.0001
       || camera.quaternion.angleTo(targetCamera.quaternion) > 0.002
       || Math.abs(camera.fov - targetCamera.fov) > 0.05
       || Math.abs(houseLights.intensity - lightLevel) > 0.025
@@ -466,6 +522,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     screenTransform.copy(viewport).multiply(camera.projectionMatrix)
       .multiply(camera.matrixWorldInverse).multiply(screenPlane);
     screenElement.style.transform = `matrix3d(${screenTransform.elements.join(',')})`;
+    corner.set(0, world.screenY, screenZ).applyMatrix4(camera.matrixWorldInverse);
+    screenElement.style.visibility = corner.z < 0 ? '' : 'hidden';
     positionSeatPopup();
     if (!hasRendered) {
       hasRendered = true;
@@ -529,22 +587,33 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
     const [hit] = raycaster.intersectObjects(world.chairs, false);
-    if (hit) onSeat(seats[hit.instanceId].id);
+    if (hit) { onSeat(seats[hit.instanceId].id); return; }
+    if (focusedId) return;
+    // Seats are small in the hall view, so a near miss picks the closest one.
+    let nearest;
+    let reach = 24;
+    for (const seat of seats) {
+      corner.set(seat.x, seat.y + 0.55, seat.z).project(camera);
+      if (Math.abs(corner.z) > 1) continue;
+      const distance = Math.hypot((corner.x - pointer.x) * bounds.width / 2, (corner.y - pointer.y) * bounds.height / 2);
+      if (distance < reach) { reach = distance; nearest = seat; }
+    }
+    if (nearest) onSeat(nearest.id);
   }
   function zoomBy(factor) {
     zoom = THREE.MathUtils.clamp(zoom * factor, 0.62, 1.48);
     updateCamera();
   }
   function faceScreen() {
-    yaw = 0;
-    pitch = 0;
+    spin = { yaw: 0, pitch: 0 };
     zoom = 1;
-    updateCamera();
+    turn(0, 0);
   }
   function pointerDown(event) {
     if (activePointers.size >= 2 || event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)
       || screenElement.contains(event.target) || event.target.closest('button')) return;
     ignoreClick = false;
+    spin = { yaw: 0, pitch: 0 };
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (event.pointerType === 'touch' && activePointers.size > 1) {
       const pair = [...activePointers.values()].slice(-2);
@@ -554,7 +623,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       try { stage.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional on older browsers. */ }
       return;
     }
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw, pitch };
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw, pitch, time: event.timeStamp, speed: { yaw: 0, pitch: 0 } };
     try { stage.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional on older browsers. */ }
   }
   function pointerMove(event) {
@@ -578,17 +647,30 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     }
     const radiansPerPixel = (focusedId ? 0.85 : 1.12) / Math.max(260, Math.min(stageWidth, stageHeight));
     const sensitivity = radiansPerPixel * Math.min(zoom, 1);
-    yaw = THREE.MathUtils.clamp(drag.yaw + dx * sensitivity, -0.65, 0.65);
-    pitch = THREE.MathUtils.clamp(drag.pitch + dy * sensitivity * 0.72, -0.36, 0.36);
-    updateCamera();
+    const before = { yaw, pitch };
+    turn(drag.yaw + dx * sensitivity, drag.pitch + dy * sensitivity * 0.72);
+    const elapsed = event.timeStamp - drag.time;
+    if (elapsed <= 0) return;
+    const weight = Math.min(elapsed / 40, 1);
+    drag.speed.yaw += ((yaw - before.yaw) / elapsed - drag.speed.yaw) * weight;
+    drag.speed.pitch += ((pitch - before.pitch) / elapsed - drag.speed.pitch) * weight;
+    drag.time = event.timeStamp;
   }
   function pointerUp(event) {
     if (!activePointers.delete(event.pointerId)) return;
-    if (drag?.id === event.pointerId) drag = null;
+    if (drag?.id === event.pointerId) {
+      // Glide on after a flick, but not after a pause or a tap.
+      if (event.type === 'pointerup' && ignoreClick && drag.speed && event.timeStamp - drag.time < 60 && !motion.matches) {
+        const limit = (value) => THREE.MathUtils.clamp(value, -0.0035, 0.0035);
+        spin = { yaw: limit(drag.speed.yaw), pitch: limit(drag.speed.pitch) };
+        schedule();
+      }
+      drag = null;
+    }
     if (pinch) {
       pinch = null;
       const [remaining] = activePointers;
-      drag = remaining ? { id: remaining[0], ...remaining[1], yaw, pitch } : null;
+      drag = remaining ? { id: remaining[0], ...remaining[1], yaw, pitch, time: event.timeStamp, speed: { yaw: 0, pitch: 0 } } : null;
       ignoreClick = true;
     }
   }
@@ -611,9 +693,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       faceScreen();
     } else if (direction) {
       event.preventDefault();
-      yaw = THREE.MathUtils.clamp(yaw + direction[0], -0.72, 0.72);
-      pitch = THREE.MathUtils.clamp(pitch + direction[1], -0.46, 0.46);
-      updateCamera();
+      turn(yaw + direction[0], pitch + direction[1]);
     }
   }
   stage.addEventListener('click', pick);
@@ -642,6 +722,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       resize();
     },
     focus(id) {
+      if (id !== focusedId) flyToView();
       focusedId = id;
       faceScreen();
     },
@@ -655,6 +736,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     faceScreen,
     setCinemaFraming(enabled) {
       if (cinemaFraming === enabled) return;
+      flyToView();
       cinemaFraming = enabled;
       faceScreen();
     },
