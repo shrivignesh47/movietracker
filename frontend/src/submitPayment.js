@@ -21,6 +21,10 @@ function loadRazorpay() {
   return checkoutScript;
 }
 
+// check-alerts settles captured orders the browser could not confirm.
+const recoveryNote = (proof) => ' If money was deducted, your purchase activates automatically within a few minutes. '
+  + 'Do not pay again. Payment reference: ' + proof.razorpay_payment_id;
+
 async function confirmPayment(response, verify) {
   const proof = {
     razorpay_payment_id: response.razorpay_payment_id,
@@ -30,10 +34,10 @@ async function confirmPayment(response, verify) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const { data, error } = await verify(proof);
     if (data?.ok) return data;
-    if (!error?.pending) throw new Error(error?.error || 'Payment could not be verified.');
+    if (!error?.pending) throw new Error((error?.error || 'Payment could not be verified.') + recoveryNote(proof));
     if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
   }
-  throw new Error('Your payment is awaiting capture. Contact support with payment reference ' + proof.razorpay_payment_id + ' before retrying.');
+  throw new Error('Your payment is awaiting capture.' + recoveryNote(proof));
 }
 
 export default async function submitPayment(order, phone, onFailure, verify = payments.verifyRazorpay) {

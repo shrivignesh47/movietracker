@@ -18,11 +18,8 @@ serve(async (req) => {
     // Friendly display name (Telegram first_name, set via BotFather /setname).
     const botDisplayName = Deno.env.get("TELEGRAM_BOT_DISPLAY_NAME") || "Movie_tracker";
 
-    // Refusal text used by every "already connected" guard below.
-    const alreadyConnected = (chat: number, kind: "self" | "chat", other?: string | null) =>
-      kind === "self"
-        ? `Already connected to chat ${chat}. Disconnect it first, then connect a different chat.`
-        : `This chat is already connected to ${other || "another MovieTracker account"}. Ask them to send /disconnect in the chat, or connect a different chat.`;
+    const alreadyConnected = (chat: number) =>
+      `Already connected to chat ${chat}. Disconnect it first, then connect a different chat.`;
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
 
@@ -153,7 +150,7 @@ serve(async (req) => {
           JSON.stringify({
             ok: false,
             connected: true,
-            error: alreadyConnected(Number(existing.telegram_chat_id), "self"),
+            error: alreadyConnected(Number(existing.telegram_chat_id)),
             link: { telegram_chat_id: Number(existing.telegram_chat_id) },
           }),
           { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -161,7 +158,7 @@ serve(async (req) => {
       }
 
       // Generate a clean 6-digit numeric OTP
-      const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+      const otpCode = String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString(); // 15 mins
 
       // Invalidate any existing unused OTPs for this user
@@ -224,98 +221,12 @@ serve(async (req) => {
       });
     }
 
-    // Action 4: Manual link or verify
+    // Typing a chat id proves nothing about who owns it, so linking only
+    // happens when that chat sends the bot a code (see telegram-webhook).
     if (action === "connect_manual" || action === "connect") {
-      if (!user) {
-        return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
-          status: 401,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-
-      const chatId = Number(body.telegram_chat_id);
-      if (!chatId || Number.isNaN(chatId)) {
-        return new Response(JSON.stringify({ ok: false, error: "Invalid Telegram Chat ID" }), {
-          status: 400,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-
-      const tgUser = body.telegram_username ? String(body.telegram_username).replace("@", "") : null;
-
-      // ---- 1:1 rules: refuse instead of silently re-pointing a link ----
-      const { data: ownLink } = await supabaseAdmin
-        .from("telegram_links")
-        .select("telegram_chat_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (ownLink?.telegram_chat_id && Number(ownLink.telegram_chat_id) !== chatId) {
-        return new Response(
-          JSON.stringify({
-            ok: false,
-            error: alreadyConnected(Number(ownLink.telegram_chat_id), "self"),
-            link: { telegram_chat_id: Number(ownLink.telegram_chat_id) },
-          }),
-          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      const { data: chatOwner } = await supabaseAdmin
-        .from("telegram_links")
-        .select("user_id, profiles:user_id(email)")
-        .eq("telegram_chat_id", chatId)
-        .neq("user_id", user.id)
-        .maybeSingle();
-      if (chatOwner) {
-        return new Response(
-          JSON.stringify({
-            ok: false,
-            error: alreadyConnected(chatId, "chat", chatOwner.profiles?.email ?? null),
-          }),
-          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      // Upsert telegram_links. The unique constraints (user_id AND
-      // telegram_chat_id) are the last line of defence — if a concurrent
-      // request won the race, answer with the same friendly refusal.
-      const { error: linkError } = await supabaseAdmin.from("telegram_links").upsert({
-        user_id: user.id,
-        telegram_chat_id: chatId,
-        telegram_username: tgUser,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: "user_id" });
-      if (linkError) {
-        const taken = linkError.code === "23505";
-        return new Response(
-          JSON.stringify({
-            ok: false,
-            error: taken
-              ? alreadyConnected(chatId, "chat", null)
-              : `Could not save Telegram link: ${linkError.message}`,
-          }),
-          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-
-      // Update profile
-      await supabaseAdmin.from("profiles").update({
-        telegram_chat_id: chatId,
-        telegram_username: tgUser,
-      }).eq("id", user.id);
-
-      // Also update any pending alerts of this user with missing chat ID
-      await supabaseAdmin.from("alerts").update({
-        telegram_chat_id: chatId,
-      }).eq("user_id", user.id).is("telegram_chat_id", null);
-
       return new Response(
-        JSON.stringify({
-          ok: true,
-          connected: true,
-          link: { telegram_chat_id: chatId, telegram_username: tgUser },
-        }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ ok: false, error: "Connecting by chat ID is no longer available. Generate a code and send it to the bot." }),
+        { status: 410, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 

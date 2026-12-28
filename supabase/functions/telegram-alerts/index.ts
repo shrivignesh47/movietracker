@@ -1,67 +1,50 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
+const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: cors });
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+const testMessage =
+  `🔔 *MovieTracker Test Alert* 🔔\n\n` +
+  `✅ Your Telegram account is successfully connected to *MovieTracker*!\n\n` +
+  `Whenever tickets open for your tracked movies at your chosen theaters, you will receive an instant alert right here! 🎬🍿`;
+
+// Sends one fixed test message to the caller's own linked chat. The recipient
+// and the text never come from the request: anything else would let any account
+// send messages to other people as our bot.
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405);
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const { telegram_chat_id, movie, city, source, theater, bookableUrl, is_test } = body;
+    const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+    if (!token) return json({ ok: false, error: "Sign in required" }, 401);
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data: { user } } = await admin.auth.getUser(token);
+    if (!user) return json({ ok: false, error: "Sign in required" }, 401);
+
+    const { data: link, error } = await admin.from("telegram_links")
+      .select("telegram_chat_id").eq("user_id", user.id).maybeSingle();
+    if (error) throw error;
+    if (!link?.telegram_chat_id) {
+      return json({ ok: false, error: "Connect Telegram before sending a test alert" }, 409);
+    }
 
     const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
-    if (!botToken) {
-      throw new Error("TELEGRAM_BOT_TOKEN not configured in Edge Function environment variables");
-    }
-
-    if (!telegram_chat_id) {
-      throw new Error("telegram_chat_id is required");
-    }
-
-    let text = "";
-    if (is_test) {
-      text =
-        `🔔 *MovieTracker Test Alert* 🔔\n\n` +
-        `✅ Your Telegram account is successfully connected to **MovieTracker**!\n\n` +
-        `Whenever tickets open for your tracked movies at your chosen theaters, you will receive an instant alert right here! 🎬🍿`;
-    } else {
-      text =
-        `🚨 *Movie Tickets Open!* 🚨\n\n` +
-        `🎬 *${movie || "Movie"}*\n` +
-        `🎭 Theater: *${theater || "All theaters"}*\n` +
-        `📍 City: *${city || "Your City"}*\n` +
-        `🎟️ Platform: *${source === "district" ? "District" : "BookMyShow"}*\n\n` +
-        `👉 *Book now:* ${bookableUrl || "Open BookMyShow / District"}`;
-    }
-
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    if (!botToken) return json({ ok: false, error: "Telegram is not configured" }, 503);
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: telegram_chat_id,
-        text,
-        parse_mode: "Markdown",
-      }),
+      body: JSON.stringify({ chat_id: link.telegram_chat_id, text: testMessage, parse_mode: "Markdown" }),
+      signal: AbortSignal.timeout(10000),
     });
-
-    const result = await res.json();
-    if (!result.ok) {
-      throw new Error(result.description || "Telegram API failed to send message");
-    }
-
-    return new Response(
-      JSON.stringify({ ok: true, messageId: result.result?.message_id }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (err: any) {
-    return new Response(
-      JSON.stringify({ ok: false, error: err.message || "Failed to send alert" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    const result = await response.json();
+    if (!result.ok) return json({ ok: false, error: result.description || "Telegram could not send the message" }, 502);
+    return json({ ok: true, messageId: result.result?.message_id });
+  } catch (error) {
+    console.error("Test alert failed", (error as { code?: string })?.code);
+    return json({ ok: false, error: "Could not send the test alert" }, 500);
   }
 });

@@ -322,8 +322,8 @@ never npm-build inside the container.
    a profile-only chat id counts only when no *other* account owns that chat)
    and only asks the edge function for the bot username (cached 10 min). So a
    function hiccup or an expired token can never flash **Disconnected** for a
-   linked account; if one of the two rows is missing it is rebuilt on read
-   (self-heal). While `/alerts` or `/telegram` is open, `telegram.watchStatus`
+   linked account; if one of the two rows is missing, `telegram-otp` rebuilds it
+   on a `status` call (self-heal). While `/alerts` or `/telegram` is open, `telegram.watchStatus`
    re-reads that state every 10 s (and immediately on tab focus) — a
    `/disconnect` sent in Telegram flips the banner and shows a toast
    *"Disconnected in Telegram — this page updated automatically."* within
@@ -506,9 +506,10 @@ only one scanner run regardless of how many instances you deploy.
 | Function | Method / auth | Purpose |
 |---|---|---|
 | `check-alerts` | POST · `x-cron-secret` **or** user JWT | Takes the `scanner_state` heartbeat lock (skips when a run is active), then scans all `is_active` alerts in a **pool of 6**; BMS region resolver + buytickets date-chip walk + venue session parsing + theater match + language/date filter; District cinema/session check with Language-bucket filter; second pass on the other platform (stored `alt_source_movie_id` or live resolve from the District city listing) before giving up; sends Telegram on first open. Returns `{ok, checked, notified, tookMs, results:[{id, movie, theater, status: watching\|triggered\|already_triggered, note}]}` |
+| `verify-payment` | POST · user JWT | Confirms a Razorpay payment from the browser. If the browser never reports back, `check-alerts` asks Razorpay about unfinished orders (2 minutes to 7 days old) and activates paid ones |
 | `telegram-webhook` | POST · `x-telegram-bot-api-secret-token` must equal `CRON_SECRET` | Telegram updates: `/start <otp>` linking, `/status`, `/alerts`, `/cancel [id\|all]` (sets `is_active=false`), `/help`, `/disconnect`, bare OTP. **1:1 enforced before the OTP is consumed** (`chat_taken` / `account_taken` refusals, same code reusable after `/disconnect`); `/disconnect` clears link + profile + `alerts.telegram_chat_id`. Commands are **chat-scoped** |
-| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect` \| `connect_manual`. `generate` → **409** when already connected; `connect_manual` refuses with `Already connected…` when either side is taken (23505 → same message); `status` answers from the DB (link row authoritative, self-healing) and enriches `bot_username` + `bot_display_name` |
-| `telegram-alerts` | POST | Sends a message (incl. `is_test:true`) to a given `telegram_chat_id` |
+| `telegram-otp` | POST · user JWT | `action`: `generate` \| `status` \| `disconnect`. `generate` → **409** when already connected; linking happens only when the chat sends its code to the bot (`connect_manual` was removed and answers **410**); `status` answers from the DB (link row authoritative, self-healing) and enriches `bot_username` + `bot_display_name` |
+| `telegram-alerts` | POST · user JWT | Sends a fixed test message to the caller's own linked chat. The request cannot choose the recipient or text |
 | `scrape-movies` | POST | `{source: 'bookmyshow'\|'district'\|'both', city_code}` → live movie listings (ET ids, posters, language, genre, slug, `release_status`, `release_date`). BookMyShow reads **two lists** — `discover/movies` (→ `now_showing`) and `discover/upcoming-movies-<slug>` (→ `upcoming`, region-slug pattern verified across regions) — with `discover/home` as fallback; District parses grid cards + inline links + JSON-LD and `MovieData` `release_date` epochs (future date → `upcoming`). `both` merges both platforms into one card per movie with `sources[]` + `alt_movie_id`/`alt_slug` (cross-platform id), statuses folded (`upcoming` wins when platforms disagree) and a `counts` breakdown (`now_showing`/`upcoming`/`untagged`). Honest `{blocked, notListed, note}` states · **60 s response cache** (`x-cache: hit`) |
 | `scrape-theaters` | POST | `{source, movie_id, city_code, date?, slug?, language?, alt_id?, alt_slug?}` → show dates (date chips), venue cards with sessions/price tiers, `languages[]`, `suggestions[]` (every known theatre incl. 0-session ones), `source_used`. `language` filters sessions; `alt_id` cross-platform fallback when the requested platform has nothing · **60 s response cache** (`x-cache: hit`) |
 | `scrape-cities` | POST | `{q}` → city suggestions (free text, any Indian city) · **60 s cache** on live lookups (`x-cache: hit`) |
@@ -527,7 +528,9 @@ only one scanner run regardless of how many instances you deploy.
 | `scanner_state` | Single-row heartbeat: `locked_at`/`locked_by` (5-min self-expiring scanner lock), `last_run_at`, `last_run_ms` |
 | `cities` / `movies` / `theaters` / `movie_theaters` | Scraping caches |
 
-**RLS:** owner-only CRUD on `alerts` / `telegram_links` / `telegram_otps`;
+**RLS:** owners can read and remove their `telegram_links` and read their
+`telegram_otps`, but only the server creates either (a browser may clear a
+`telegram_chat_id`, never set one); `alerts` are owner-only;
 superadmin access via `public.is_superadmin()` (SECURITY DEFINER — never inline
 a `profiles` subquery in a `profiles` policy).
 
@@ -540,7 +543,7 @@ a `profiles` subquery in a `profiles` policy).
 | `/`, `/movies`, `/dashboard` | `Home` | Tracker: free-text city search → **merged BookMyShow + District** movie grid — upcoming and now-showing listed together, each card tagged with its platform(s) and an **UPCOMING / NOW SHOWING** badge, plus All / Now showing / Upcoming filter pills |
 | `/movies/:source/:movieId` | `MovieDetail` | **Language chooser** for multi-language movies (Ramayana → Telugu/Hindi) with an "All languages" escape, date chips, suggested-theatre combobox (`TheaterSelect`), showtimes, and a "Missing your theatre? … Click here to set an alert" panel when nothing is on sale |
 | `/alerts` | `AlertsPage` | Alert list with language/date/**both-platform** badges, **structured Add Alert modal** (`AlertModal`: movie → city → theatre → date → Telegram — *no platform picker, every alert scans BookMyShow + District*), Check Now, Telegram banner |
-| `/telegram` | `Telegram` | OTP generation, deep link, status polling, test alert, disconnect, manual connect |
+| `/telegram` | `Telegram` | OTP generation, deep link, status polling, test alert, disconnect |
 | `/webuildin/admin` | `AdminPage` | Superadmin only. Manage movie prices, coupons, users and alerts |
 | `/login` | `Login` | Optional sign in / sign up (`?mode=signup`) |
 

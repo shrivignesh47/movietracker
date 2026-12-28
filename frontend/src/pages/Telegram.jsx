@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase, telegram } from '../api';
 import { toast } from 'react-hot-toast';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 
 export default function Telegram() {
   const navigate = useNavigate();
@@ -16,14 +16,10 @@ export default function Telegram() {
   const [user, setUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [status, setStatus] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [generatingOtp, setGeneratingOtp] = useState(false);
   const [otpData, setOtpData] = useState(null);
   const [copied, setCopied] = useState(false);
   const [testSending, setTestSending] = useState(false);
-  const [showManual, setShowManual] = useState(false);
-  const [manualChatId, setManualChatId] = useState('');
-  const [manualUsername, setManualUsername] = useState('');
 
   const pollIntervalRef = useRef(null);
 
@@ -90,11 +86,10 @@ export default function Telegram() {
   };
 
   const handleSendTestAlert = async () => {
-    const chatId = status?.link?.telegram_chat_id;
-    if (!chatId) return;
+    if (!status?.connected) return;
     setTestSending(true);
     try {
-      await telegram.sendTestAlert(chatId);
+      await telegram.sendTestAlert();
       toast.success('🔔 Test alert sent! Check your Telegram.');
     } catch (err) {
       toast.error(err.response?.data?.error || err.message || 'Failed to send test alert');
@@ -112,27 +107,6 @@ export default function Telegram() {
       toast.success('Telegram disconnected');
     } catch (err) {
       toast.error('Failed to disconnect');
-    }
-  };
-
-  const handleManualConnect = async (e) => {
-    e.preventDefault();
-    if (!manualChatId) {
-      toast.error('Please enter your numeric Telegram Chat ID');
-      return;
-    }
-    setLoading(true);
-    try {
-      await telegram.connect({
-        telegram_chat_id: manualChatId,
-        telegram_username: manualUsername,
-      });
-      toast.success('Connected successfully!');
-      checkStatus();
-    } catch (err) {
-      toast.error(err.message || 'Failed to connect');
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -409,58 +383,6 @@ export default function Telegram() {
                   </div>
                 </motion.div>
               )}
-
-              {/* Manual Chat ID Fallback Option */}
-              <div className="pt-4 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setShowManual(!showManual)}
-                  className="text-xs text-white/40 hover:text-white transition-colors flex items-center gap-1.5 mx-auto"
-                >
-                  {showManual ? 'Hide manual options' : 'Advanced: Connect manually using Chat ID'}
-                </button>
-
-                <AnimatePresence>
-                  {showManual && (
-                    <motion.form
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      onSubmit={handleManualConnect}
-                      className="space-y-4 pt-4 max-w-md mx-auto"
-                    >
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-white/40 uppercase tracking-wider">Telegram Chat ID</label>
-                        <input
-                          type="number"
-                          value={manualChatId}
-                          onChange={(e) => setManualChatId(e.target.value)}
-                          placeholder="e.g. 123456789"
-                          className="glass-input"
-                        />
-                        <p className="text-[11px] text-white/40">
-                          Message <a href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer" className="text-accent-400 hover:underline">@userinfobot</a> to find your numeric ID.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-white/40 uppercase tracking-wider">Telegram Username (optional)</label>
-                        <input
-                          type="text"
-                          value={manualUsername}
-                          onChange={(e) => setManualUsername(e.target.value)}
-                          placeholder="username"
-                          className="glass-input"
-                        />
-                      </div>
-
-                      <button type="submit" disabled={loading} className="btn-outline w-full text-sm">
-                        {loading ? <RefreshCw size={16} className="animate-spin" /> : 'Connect with Chat ID'}
-                      </button>
-                    </motion.form>
-                  )}
-                </AnimatePresence>
-              </div>
             </motion.div>
           )}
         </>

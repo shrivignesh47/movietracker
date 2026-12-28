@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createProviderCache } from "./workload.ts";
 import { drainTelegramQueue } from "./delivery.ts";
 import { drainBookingEmails } from "./email.ts";
+import { recoverRazorpayPayments } from "./payments.ts";
 import { bookingEmailConfig } from "../_shared/booking-email.ts";
 import { siteOrigin } from "../_shared/payu.ts";
 import { bmsBookingLinks, bmsSeatRedirectMatches, bmsSessionMatches, bmsShowtimesDate, districtShowMoment, matchesTimeWindow } from "./show-match.ts";
@@ -697,6 +698,11 @@ serve(async (req) => {
         return { notified: 0, throttled: 0, error: true };
       });
 
+    const paymentRecovery = scheduled
+      ? recoverRazorpayPayments(supabaseAdmin)
+        .catch((error) => { console.error("Razorpay recovery could not run", error?.code); return 0; })
+      : Promise.resolve(0);
+
     const checks: { id: number; note: string | null }[] = [];
     const processAlert = async (alert: any) => {
       const primaryIsDistrict = alert.source === "district";
@@ -907,7 +913,7 @@ serve(async (req) => {
       }
     } finally {
       scanning = false;
-      await Promise.all([delivery, emailDelivery]);
+      await Promise.all([delivery, emailDelivery, paymentRecovery]);
     }
     const deliveryStats = await delivery;
     const currentMetrics = providerCache.metrics();
@@ -919,6 +925,7 @@ serve(async (req) => {
         notified: deliveryStats.notified,
         emails_accepted: await emailDelivery,
         queued: queuedCount,
+        payments_recovered: await paymentRecovery,
         delivery_throttled: deliveryStats.throttled,
         delivery_error: deliveryStats.error,
         scan_errors: scanErrors,

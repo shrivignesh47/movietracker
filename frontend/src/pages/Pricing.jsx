@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import { formatPlanPrice, refundPolicyPath, refundPolicySummary } from '../trackerOffers';
 
 const DOOMSDAY_POINTS = [
-  'First-day-first-show monitoring for Avengers: Doomsday',
+  'Watches for new Avengers: Doomsday shows',
   'Scans both BookMyShow and District',
   'Theatre + language targeting',
   'Instant Telegram alert when bookings open',
@@ -38,14 +38,14 @@ export default function Pricing() {
         {/* plan cards */}
         <div className="grid md:grid-cols-2 gap-5 mb-8 items-start">
           {/* Card A — highlighted */}
-          <motion.div
+          {!freeAccess && doomsday && <motion.div
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
             className="glass-panel border-accent-500/40 p-6 md:p-8 rounded-3xl relative"
           >
             <span className="badge bg-accent-500/15 text-accent-400 border-accent-500/40 absolute -top-3 left-6 md:left-8">
-              HYPE PICK
+              SINGLE MOVIE
             </span>
             <div className="w-11 h-11 rounded-2xl bg-accent-500/15 text-accent-400 border border-accent-500/30 flex items-center justify-center mb-4 mt-2">
               <Rocket size={20} />
@@ -53,11 +53,9 @@ export default function Pricing() {
             <h2 className="text-lg font-bold font-display text-white mb-1">
               Avengers: Doomsday alert
             </h2>
-            <p className="text-sm text-white/50 mb-4">Promotional price during the first-day hype</p>
+            <p className="text-sm text-white/50 mb-4">For fans tracking one release</p>
             <p className="text-4xl font-black font-display text-white mb-1">
-              {doomsday
-                ? <>{doomsdayOriginal && <del className="mr-2 text-xl text-white/50">{doomsdayOriginal}</del>}{doomsday} <span className="text-sm font-bold text-white/50">one-time</span></>
-                : <span className="text-base">See price at checkout</span>}
+              {doomsdayOriginal && <del className="mr-2 text-xl text-white/50">{doomsdayOriginal}</del>}{doomsday} <span className="text-sm font-bold text-white/50">one-time</span>
             </p>
             <p className="text-xs text-white/40 mb-5">Pay once. Your tracker runs until it fires.</p>
             <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed mb-6">
@@ -66,9 +64,13 @@ export default function Pricing() {
               ))}
             </ul>
             <Link to="/?alert=doomsday" className="btn-primary w-full">Set my Doomsday alert</Link>
-          </motion.div>
+          </motion.div>}
 
-          {freeAccess && <p className="glass-panel p-6 text-emerald-300">Tracking is currently free for everyone.</p>}
+          {freeAccess && <div className="glass-panel p-6 md:p-8 rounded-3xl">
+            <h2 className="text-lg font-bold font-display text-emerald-300 mb-1">Tracking is currently free for everyone</h2>
+            <p className="text-sm text-white/60 mb-5">Pick any movie and theatre. There is nothing to pay.</p>
+            <Link to="/#tracker" className="btn-primary w-full">Set a free alert</Link>
+          </div>}
           {!freeAccess && !planVisible && (loading || failed) && <p role="status" className="glass-panel p-6 text-white/65">
             {loading ? 'Loading published plans…' : 'Published plans are temporarily unavailable.'}
           </p>}

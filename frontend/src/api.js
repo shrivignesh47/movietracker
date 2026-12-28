@@ -76,51 +76,16 @@ export const telegram = {
       );
     }
 
-    let efRefusal = null;
+    // Codes are issued by the server only; the database refuses browser writes.
     try {
       const res = await EF.post('/telegram-otp', { action: 'generate' });
-      if (res.data?.ok) {
-        return { ...res.data, bot_display_name: res.data.bot_display_name || BOT_DISPLAY_NAME };
-      }
-      efRefusal = res.data?.error || 'Could not generate an OTP';
+      if (!res.data?.ok) throw new Error(res.data?.error || 'Could not generate an OTP');
+      return { ...res.data, bot_display_name: res.data.bot_display_name || BOT_DISPLAY_NAME };
     } catch (err) {
-      // A response means the function deliberately refused (409 already
-      // connected, 401 not signed in) — never fall back past a refusal.
-      if (err?.response) efRefusal = err.response.data?.error || 'Could not generate an OTP';
-      // No response at all → function unreachable → use the fallback below.
+      if (err?.response) throw new Error(err.response.data?.error || 'Could not generate an OTP');
+      if (err?.request) throw new Error('Could not reach the server. Try again shortly.');
+      throw err;
     }
-    if (efRefusal) throw new Error(efRefusal);
-
-    // Fallback: direct Supabase insert if Edge Function is offline
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Please sign in to connect Telegram');
-
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    await supabase
-      .from('telegram_otps')
-      .update({ is_used: true })
-      .eq('user_id', user.id)
-      .eq('is_used', false);
-
-    const { error } = await supabase.from('telegram_otps').insert({
-      user_id: user.id,
-      otp_code: otpCode,
-      expires_at: expiresAt,
-      is_used: false,
-    });
-
-    if (error) throw error;
-
-    return {
-      ok: true,
-      otp: otpCode,
-      expires_at: expiresAt,
-      bot_username: DEFAULT_BOT_NAME,
-      bot_display_name: BOT_DISPLAY_NAME,
-      telegram_url: `https://t.me/${DEFAULT_BOT_NAME}?start=${otpCode}`,
-    };
   },
 
   // Check connection status.
@@ -169,26 +134,6 @@ export const telegram = {
         if (!foreign) {
           chatId = profile.telegram_chat_id;
           tgUsername = profile.telegram_username;
-        }
-      }
-
-      // Self-heal: linking writes BOTH rows — rebuild whichever is missing so
-      // the account can never look disconnected while the chat still receives
-      // its alerts.
-      if (chatId) {
-        if (!link?.telegram_chat_id) {
-          await supabase.from('telegram_links').upsert({
-            user_id: user.id,
-            telegram_chat_id: chatId,
-            telegram_username: tgUsername,
-            updated_at: new Date().toISOString(),
-          }, { onConflict: 'user_id' });
-        }
-        if (!profile?.telegram_chat_id) {
-          await supabase.from('profiles').update({
-            telegram_chat_id: chatId,
-            telegram_username: tgUsername,
-          }).eq('id', user.id);
         }
       }
 
@@ -262,62 +207,8 @@ export const telegram = {
     return { data: { ok: true } };
   },
 
-  // Manual chat ID connection — the backend's 1:1 rules are surfaced as-is.
-  connect: async (data) => {
-    try {
-      const res = await EF.post('/telegram-otp', { action: 'connect_manual', ...data });
-      if (res.data) return res;
-    } catch (err) {
-      // Deliberate refusal (already connected here / there) — show it.
-      if (err?.response) throw new Error(err.response.data?.error || 'Could not connect Telegram');
-      // Function unreachable → direct fallback below.
-    }
-
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Sign in required');
-
-    const chatId = Number(data.telegram_chat_id);
-    const username = data.telegram_username ? String(data.telegram_username).replace('@', '') : null;
-
-    // Same 1:1 rules as the edge function (it may be offline).
-    const { data: ownLink } = await supabase
-      .from('telegram_links').select('telegram_chat_id').eq('user_id', user.id).maybeSingle();
-    if (ownLink?.telegram_chat_id && Number(ownLink.telegram_chat_id) !== chatId) {
-      throw new Error(`Already connected to chat ${ownLink.telegram_chat_id} — disconnect first to connect a different chat.`);
-    }
-    const { data: owner } = await supabase
-      .from('telegram_links').select('user_id').eq('telegram_chat_id', chatId).neq('user_id', user.id).maybeSingle();
-    if (owner) throw new Error('This chat is already connected to another MovieTracker account — ask them to send /disconnect first.');
-
-    const { error } = await supabase.from('telegram_links').upsert({
-      user_id: user.id,
-      telegram_chat_id: chatId,
-      telegram_username: username,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' });
-    if (error) {
-      throw new Error(
-        error.code === '23505'
-          ? 'This chat is already connected to another MovieTracker account — ask them to send /disconnect first.'
-          : error.message
-      );
-    }
-
-    await supabase.from('profiles').update({
-      telegram_chat_id: chatId,
-      telegram_username: username,
-    }).eq('id', user.id);
-    await supabase.from('alerts').update({ telegram_chat_id: chatId })
-      .eq('user_id', user.id).is('telegram_chat_id', null);
-
-    return { data: { ok: true, connected: true } };
-  },
-
-  // Send a test alert
-  sendTestAlert: (telegram_chat_id) =>
-    EF.post('/telegram-alerts', { telegram_chat_id, is_test: true }),
-
-  sendAlert: (data) => EF.post('/telegram-alerts', data),
+  // Sends a test message to the signed-in user's own linked chat.
+  sendTestAlert: () => EF.post('/telegram-alerts', { is_test: true }),
 };
 
 // ============================================

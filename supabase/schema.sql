@@ -255,7 +255,7 @@ drop policy if exists "Superadmin can manage all alerts" on public.alerts;
 create policy "Superadmin can manage all alerts"
   on public.alerts for all using ( public.is_superadmin() );
 
--- RLS on telegram_links
+-- RLS on telegram_links: browsers may read or remove a link, never create one
 alter table public.telegram_links enable row level security;
 
 drop policy if exists "Users can view own telegram link" on public.telegram_links;
@@ -263,12 +263,8 @@ create policy "Users can view own telegram link"
   on public.telegram_links for select using ( auth.uid() = user_id );
 
 drop policy if exists "Users can insert own telegram link" on public.telegram_links;
-create policy "Users can insert own telegram link"
-  on public.telegram_links for insert with check ( auth.uid() = user_id );
 
 drop policy if exists "Users can update own telegram link" on public.telegram_links;
-create policy "Users can update own telegram link"
-  on public.telegram_links for update using ( auth.uid() = user_id );
 
 drop policy if exists "Users can delete own telegram link" on public.telegram_links;
 create policy "Users can delete own telegram link"
@@ -278,7 +274,7 @@ drop policy if exists "Superadmin can manage all telegram links" on public.teleg
 create policy "Superadmin can manage all telegram links"
   on public.telegram_links for all using ( public.is_superadmin() );
 
--- RLS on telegram_otps
+-- RLS on telegram_otps: codes are issued and claimed by the server only
 alter table public.telegram_otps enable row level security;
 
 drop policy if exists "Users can view own otps" on public.telegram_otps;
@@ -286,12 +282,8 @@ create policy "Users can view own otps"
   on public.telegram_otps for select using ( auth.uid() = user_id );
 
 drop policy if exists "Users can insert own otps" on public.telegram_otps;
-create policy "Users can insert own otps"
-  on public.telegram_otps for insert with check ( auth.uid() = user_id );
 
 drop policy if exists "Users can update own otps" on public.telegram_otps;
-create policy "Users can update own otps"
-  on public.telegram_otps for update using ( auth.uid() = user_id );
 
 -- ============================================
 -- 9) Create the first superadmin
