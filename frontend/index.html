@@ -18,7 +18,31 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <title>MovieTracker — Book Tickets Before They Sell Out</title>
-  </head>
+    <script>
+    // During a release a script can briefly come back as a web page, and browsers keep that copy
+    // for hours. Fetch fresh copies and reload, at most once a minute.
+    (function () {
+      function recover() {
+        try {
+          if (Date.now() - Number(sessionStorage.getItem('asset-retry') || 0) < 60000) return;
+          sessionStorage.setItem('asset-retry', String(Date.now()));
+        } catch (error) { return; }
+        setTimeout(function () {
+          var urls = performance.getEntriesByType('resource').map(function (entry) { return entry.name; });
+          document.querySelectorAll('script[src], link[href]').forEach(function (tag) { urls.push(tag.src || tag.href); });
+          urls = Array.from(new Set(urls)).filter(function (url) { return url.indexOf(location.origin + '/assets/') === 0; });
+          Promise.all(urls.map(function (url) { return fetch(url, { cache: 'reload' }).catch(function () {}); }))
+            .then(function () { location.reload(); });
+        }, 2000);
+      }
+      window.addEventListener('error', function (event) {
+        var tag = event.target;
+        if (tag && tag !== window && String(tag.src || tag.href || '').indexOf(location.origin + '/assets/') === 0) recover();
+      }, true);
+      window.addEventListener('vite:preloadError', recover);
+    })();
+  </script>
+</head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
