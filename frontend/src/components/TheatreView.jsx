@@ -4,6 +4,7 @@ import { Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import TheatreYouTubePlayer from './TheatreYouTubePlayer';
+import SeatPreview from './SeatPreview';
 
 const priceFormat = new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', minimumFractionDigits: 0,

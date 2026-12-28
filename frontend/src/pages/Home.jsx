@@ -12,9 +12,10 @@ import AlertModal from '../components/AlertModal';
 import usePublicPricing from '../usePublicPricing';
 import { telegram } from '../api';
 
-import { featuredMovies } from '../trackerOffers';
 import { regionalFeatures } from '../regionalFeatures';
 import { matchMovie, movieSlug, openMovie } from '../movieNavigation';
+
+const noFeaturedMovies = [];
 
 function ReleaseCountdown({ releaseAt }) {
   const [now, setNow] = useState(Date.now);
@@ -74,7 +75,8 @@ const FEATURES = [
 
 export default function Home() {
   const navigate = useNavigate();
-  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible, featured: manual = featuredMovies, featureMode, freeAccess } = usePublicPricing();
+  const { doomsday, doomsdayOriginal, plan, planTrackers, planDays, planVisible, featured: manual = noFeaturedMovies,
+    featureMode, freeAccess, loading: featureLoading } = usePublicPricing();
   const [params, setParams] = useSearchParams();
   const [slide, setSlide] = useState(0);
   const [catalogue, setCatalogue] = useState(null);
@@ -135,6 +137,8 @@ export default function Home() {
         <div className="absolute -top-20 right-0 w-[420px] h-[420px] bg-cinema-600/20 blur-[130px] rounded-full pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 relative">
+          {featureLoading && <div role="status" aria-label="Loading featured movies"
+            className="min-h-[18rem] animate-pulse rounded-3xl border border-white/10 bg-white/5 motion-reduce:animate-none sm:min-h-[24rem]" />}
           {feature && <article key={feature.id} aria-labelledby="movie-feature" className="grid items-center gap-7 rounded-3xl border border-rose-400/20 bg-gradient-to-br from-[#261119] via-[#131016] to-[#101217] p-5 sm:p-8 md:grid-cols-[minmax(0,320px)_1fr] md:gap-12 lg:p-10">
             <div className="relative mx-auto flex aspect-[2/3] w-full max-w-[240px] items-center justify-center overflow-hidden rounded-2xl bg-black/40 shadow-2xl md:max-w-none">
               <Film aria-hidden="true" className="text-white/30" size={38} />
@@ -301,7 +305,7 @@ export default function Home() {
               <p className="text-xs text-white/40 mt-6 flex items-center justify-center gap-1.5">
                 <CheckCircle2 size={14} className="text-green-400" />{' '}
                 <Link to="/pricing" className="hover:text-white/60 transition-colors">
-                  {freeAccess ? 'Free booking alerts' : doomsday && `${doomsday} Doomsday alert · `}
+                  {freeAccess ? 'Free booking alerts' : feature && movieSlug(feature.title) === 'avengers-doomsday' && doomsday && `${doomsday} Doomsday alert · `}
                   {planVisible && `${plan} for ${planTrackers} movies over ${planDays} days · `}
                   Missed-alert refunds available
                 </Link>

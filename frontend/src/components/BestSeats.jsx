@@ -176,12 +176,17 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
       // Try another provider only when its listing was grouped into this timing.
       const alternate = pickSeatSession(options.filter((option) => option.platform !== preferred.platform));
       const candidates = [preferred, alternate, ...options.filter((option) => option !== preferred && option !== alternate)];
+      let summaryResult;
       for (const candidate of candidates) {
         if (!candidate?.sid) continue;
         const cached = layoutCache.get(showtimeKey(candidate));
         if (cached?.expires > Date.now()) {
-          setResult({ identity, session: candidate, layout: cached.layout });
-          return;
+          const match = { identity, session: candidate, layout: cached.layout };
+          if (cached.layout.rows?.length) {
+            setResult(match);
+            return;
+          }
+          summaryResult ??= match;
         }
       }
       for (const candidate of candidates) {
@@ -199,12 +204,13 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
           }
         }
         if (controller.signal.aborted) return;
-        if (next) {
+        if (next?.rows?.length) {
           setResult({ identity, session: candidate, layout: next });
           return;
         }
+        if (next?.summary) summaryResult ??= { identity, session: candidate, layout: next };
       }
-      if (!controller.signal.aborted) setResult({ identity, layout: null });
+      if (!controller.signal.aborted) setResult(summaryResult ?? { identity, layout: null });
     }
     load();
     return () => { controller.abort(); };
@@ -326,7 +332,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
         className="flex items-center gap-1 text-sm font-bold text-[#ff5a4e] hover:text-[#ff7a70]">
         Check on {session.platformLabel} <ExternalLink size={15} />
       </a>}
-      {session.sid && <button type="button" onClick={() => openSeats(true)}
+      {session.sid && readyLayout?.rows?.length > 0 && <button type="button" onClick={() => openSeats(true)}
         aria-label={`3D theatre for ${session.theatre} at ${session.time}`}
         className="flex items-center gap-1.5 rounded-lg border border-accent-400/35 bg-accent-500/10 px-2.5 py-1.5 text-xs font-bold text-accent-200 hover:bg-accent-500/20">
         <Box size={14} aria-hidden="true" /> 3D theatre

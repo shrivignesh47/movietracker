@@ -486,11 +486,11 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           <button type="button" onClick={onClose} className="btn-outline px-3 py-2 text-sm">
             <ArrowLeft size={15} aria-hidden="true" /> Back to showtimes
           </button>
-          <button ref={modeButton} type="button"
+          {rows.length > 0 && <button ref={modeButton} type="button"
             onClick={() => { setPopup(null); setShowTheatre(true); }}
             className="btn-primary px-3 py-2 text-sm">
             <Box size={16} aria-hidden="true" /> Explore theatre in 3D
-          </button>
+          </button>}
         </div>}
         {showTheatre && rows.length > 0 && <Suspense fallback={<div className="theatre-load-preview" role="status">
           <SeatPreview rows={rows} best={recommended} screenSide={layout?.screen_side}
