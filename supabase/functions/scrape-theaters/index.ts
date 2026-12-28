@@ -716,6 +716,12 @@ function bmsLanguageOf(fmtStr: string): string {
   return bits[0] ?? "";
 }
 
+/** The cinema's own icon file, when BookMyShow's venue card names one. */
+export function bmsIconOf(card: any): string | null {
+  const head = JSON.stringify([card?.header ?? null, card?.additionalData ?? null]);
+  return head.match(/https:\/\/assets-in\.bmscdn\.com\/[\w\/.-]*\/cinema-icon\/[\w-]+\.(?:png|webp|jpg)/i)?.[0] ?? null;
+}
+
 function bmsTheatersOf(data: any, language: string | null) {
   const cards: any[] = [];
   for (const w of data?.showtimeWidgets ?? []) {
@@ -800,6 +806,7 @@ function bmsTheatersOf(data: any, language: string | null) {
         chain: bmsChainOf(String(name)),
         city: null,
         distance: null,
+        icon: bmsIconOf(c),
         sessions,
       };
     })

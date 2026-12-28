@@ -5,6 +5,7 @@ import {
   Send, Film, Ticket, CheckCircle2, Star, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import AlertShowcase from '../components/AlertShowcase';
 import TrackerSection, { getBrowseCity } from '../components/TrackerSection';
 import HypeMeter from '../components/HypeMeter';
 import { PromotionCards } from '../components/SitePromotions';
@@ -48,13 +49,13 @@ const STATS = [
   { icon: <Zap size={20} />, value: 'Live', label: 'Showtimes fetched on demand' },
   { icon: <Languages size={20} />, value: 'All', label: 'Indian languages covered' },
   { icon: <MapPin size={20} />, value: '8', label: 'Cities · District listings' },
-  { icon: <Timer size={20} />, value: 'Instant', label: 'Telegram alert when shows open' },
+  { icon: <Timer size={20} />, value: 'Telegram + email', label: 'Alerts when shows open' },
 ];
 
 const STEPS = [
   { n: '1', title: 'Pick movie & city', desc: 'Choose your city and movie. Add a specific theatre if you want.' },
   { n: '2', title: 'We monitor listings', desc: 'We check public showtime listings every few minutes for new shows at your theatres.' },
-  { n: '3', title: 'Instant Telegram alert', desc: 'Theatre, show time, prices and a direct booking link land in your Telegram the second tickets open.' },
+  { n: '3', title: 'Telegram and email alert', desc: 'Theatre, show time, prices and a direct booking link reach you on Telegram, and by email if you switch it on.' },
   { n: '4', title: 'You book & pay', desc: 'Tap the link and book yourself on the official platform. You pay for your tickets on the booking platform.' },
 ];
 
@@ -63,7 +64,7 @@ const FEATURES = [
   { icon: <Film size={22} />, title: 'Every language', desc: 'Telugu, Hindi, Tamil, Malayalam, Kannada, English and more, all in one tracker.' },
   { icon: <Shield size={22} />, title: 'Safe & transparent', desc: 'We never ask for your BookMyShow login or card. You book and pay on the official platform.' },
   { icon: <Ticket size={22} />, title: 'Theatre-level tracking', desc: 'Follow one specific theatre, or any theatre in your city — your choice.' },
-  { icon: <Send size={22} />, title: 'Telegram first', desc: 'Alerts delivered to Telegram in seconds, built for first-day-first-show fans.' },
+  { icon: <Send size={22} />, title: 'Telegram and email', desc: 'Get booking alerts on Telegram, and add email so you don’t miss one.' },
   { icon: <IndianRupee size={22} />, title: 'Simple pricing', desc: 'See the current price before you pay for a tracker or subscription.' },
 ];
 
@@ -103,7 +104,16 @@ export default function Home() {
     .find((movie) => movie.id === params.get('alert'));
   const promoListing = promoMovie && (matchMovie(catalogue?.list ?? [], promoMovie.slug || movieSlug(promoMovie.title),
     promoMovie.source_movie_id) || (promoMovie.source_movie_id ? promoMovie : null));
-  const promoOpen = Boolean(promoMovie);
+  // The top section shows films that aren't on sale yet; they may not be featured ones.
+  const showcase = useMemo(() => {
+    const list = (catalogue?.list ?? []).filter((movie) => movie.poster_url);
+    const upcoming = list.filter((movie) => movie.release_status === 'upcoming');
+    return (upcoming.length ? upcoming : list).slice(0, 5);
+  }, [catalogue]);
+  const [chosen, setChosen] = useState(null);
+  const alertMovie = promoMovie ?? chosen;
+  const alertListing = promoMovie ? promoListing : chosen;
+  const promoOpen = Boolean(alertMovie);
   useEffect(() => {
     if (featured.length < 2 || promoOpen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => setSlide((value) => value + 1), 7000);
@@ -129,6 +139,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen">
+      <AlertShowcase films={showcase} city={city} paused={promoOpen} onAlert={setChosen} onTelegram={() => navigate('/telegram')} />
       <TrackerSection onCatalogue={setCatalogue}>
         {featureLoading && <div role="status" aria-label="Loading featured movies"
           className="h-32 animate-pulse rounded-2xl border border-white/10 bg-white/5 motion-reduce:animate-none sm:h-52" />}
@@ -153,8 +164,8 @@ export default function Home() {
               {[feature.rating && `★ ${feature.rating.toFixed(1)}/10`, feature.busy > 0 && 'Seats filling at select shows'].filter(Boolean).join(' · ')}
             </p>}
             <p className="mt-1.5 hidden max-w-lg text-sm text-white/65 sm:block">
-              {featureReleased ? 'Compare seats and prices at every theatre, or get a Telegram message when more shows open.'
-                : 'Pick your theatre and get a Telegram alert when tickets open on BookMyShow or District.'}
+              {featureReleased ? 'Compare seats and prices at every theatre, or get a Telegram message and email when more shows open.'
+                : 'Pick your theatre and get a Telegram and email alert when tickets open on BookMyShow or District.'}
             </p>
             {!freeAccess && movieSlug(feature.title) === 'avengers-doomsday' && doomsday && <p className="mt-1.5 flex items-baseline gap-2 text-sm" aria-label={`One-time alert price ${doomsday}`}>
               {doomsdayOriginal && <del className="text-white/55">{doomsdayOriginal}</del>}
@@ -168,6 +179,7 @@ export default function Home() {
                 className={(featureReleased ? 'btn-outline' : 'btn-primary') + ' px-3.5 py-2 text-sm'}>
                 <Bell size={15} aria-hidden="true" /> Set alert
               </button>
+              <span className="text-xs text-white/65">Telegram + email</span>
             </div>
           </div>
         </article>}
@@ -296,10 +308,10 @@ export default function Home() {
       {/* Doomsday promo → alert flow (alert activates after verified payment) */}
       <AlertModal
         open={promoOpen}
-        onClose={() => setPromoOpen(false)}
-        initial={{ movieTitle: promoMovie?.title || '', cityCode: city.code, cityName: city.name,
-          source: promoListing?.source, sourceMovieId: promoListing?.source_movie_id, slug: promoListing?.slug,
-          altSourceMovieId: promoListing?.alt_movie_id, altSlug: promoListing?.alt_slug }}
+        onClose={() => { setChosen(null); setPromoOpen(false); }}
+        initial={{ movieTitle: alertMovie?.title || '', cityCode: city.code, cityName: city.name,
+          source: alertListing?.source, sourceMovieId: alertListing?.source_movie_id, slug: alertListing?.slug,
+          altSourceMovieId: alertListing?.alt_movie_id, altSlug: alertListing?.alt_slug }}
         showCity
         prebooking
         tgStatus={tgStatus}

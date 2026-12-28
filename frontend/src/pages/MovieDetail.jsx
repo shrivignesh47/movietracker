@@ -40,7 +40,7 @@ const doomsdayBooking = (variant, date, singleFormat) =>
 
 function showDetails(session, theater, bookingLinks) {
   return {
-    ...session, theatre: theater.name, platformLabel: PLATFORM_LABEL[session.platform],
+    ...session, theatre: theater.name, theatreIcon: theater.icon, platformLabel: PLATFORM_LABEL[session.platform],
     url: session.bookingUrl || bookingLinks.find((item) => item.source === session.platform)?.url || PLATFORM_HOME[session.platform],
   };
 }
@@ -123,6 +123,7 @@ export function mergePlatformPayloads(entries, city, selectedDate) {
         existing.sessions.push(...taggedSessions);
         if (!existing.address && t.address) existing.address = t.address;
         if (!existing.chain && t.chain) existing.chain = t.chain;
+        if (!existing.icon && t.icon) existing.icon = t.icon;
         if (existing.distance == null && t.distance != null) existing.distance = t.distance;
       } else {
         const entry = {
@@ -619,6 +620,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
             <button type="button" onClick={openAlertModal} className="btn-outline rounded-full px-3.5 py-1.5 text-sm">
               <Bell size={14} aria-hidden="true" /> Set alert
             </button>
+            <span className="-ml-1 text-xs text-white/65">Telegram + email</span>
             {bookingLinks.map((booking) => (
               <a key={booking.source} href={booking.source === 'bookmyshow' && chosenVariant ? doomsdayBooking(chosenVariant, activeDate, Boolean(format)) : booking.url}
                 target="_blank" rel="noopener noreferrer" className="hidden items-center gap-1 text-white/65 hover:text-white sm:inline-flex">

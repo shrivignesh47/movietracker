@@ -4,8 +4,9 @@ import { Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { seatMapRows, seatName } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, theatreHue, theatreInitials, ticketPriceBands } from '../showtimeFilters';
+import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import { hallView, viewScore } from '../viewScore';
+import CinemaLogo from './CinemaLogo';
 import SeatViewer from './SeatViewer';
 import SeatPreview from './SeatPreview';
 
@@ -281,10 +282,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
   return <article ref={card} aria-busy={loading} style={minHeight ? { minHeight } : undefined}
     className="flex flex-col gap-3 overflow-hidden rounded-2xl border border-white/10 bg-[#121317] p-4">
     <header className="flex items-center gap-3">
-      <span aria-hidden="true" style={{ backgroundColor: `hsl(${theatreHue(session.theatre)} 45% 27%)` }}
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-xs font-extrabold tracking-wide text-white">
-        {theatreInitials(session.theatre)}
-      </span>
+      <CinemaLogo name={session.theatre} city={session.city} icon={session.theatreIcon} />
       <div className="min-w-0 flex-1">
         <h3 className="truncate font-bold leading-tight" title={session.theatre}>{session.theatre}</h3>
         {meta && <p className="mt-0.5 truncate text-xs text-white/60" title={meta}>{meta}</p>}
