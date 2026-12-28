@@ -475,7 +475,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
               {showTheatre && movie?.title ? movie.title : show.theatre}
             </h2>
             <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
-              {[showTheatre && movie?.title && show.theatre, show.date, show.time, show.platformLabel].filter(Boolean).map((item) => (
+              {[showTheatre && movie?.title && show.theatre, show.date, show.time, show.platformLabel,
+                layout?.map_source === 'district' && 'Seats from District'].filter(Boolean).map((item) => (
                 <span key={item} className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-white/60">{item}</span>
               ))}
             </div>
@@ -545,6 +546,9 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
         </section>}
 
         {rows.length > 0 && <>
+          {layout.map_source === 'district' && <p className="mt-4 text-xs text-white/65">
+            We couldn’t load BookMyShow’s seat map, so these seats come from District. Check prices and availability on BookMyShow before you pay.
+          </p>}
           {/* Compact status bar */}
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
             <span className="flex items-center gap-1.5 font-semibold text-white/80">

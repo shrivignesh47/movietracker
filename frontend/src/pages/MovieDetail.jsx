@@ -5,6 +5,7 @@ import {
   ExternalLink, SlidersHorizontal, ChevronDown, X, Search
 } from 'lucide-react';
 import { movies, theaters, telegram } from '../api';
+import { districtMatch, formatKey } from '../districtSeatFallback';
 import { matchMovie, openMovie, venueKey } from '../movieNavigation';
 import TheaterSelect from '../components/TheaterSelect';
 import AlertModal from '../components/AlertModal';
@@ -36,8 +37,6 @@ const doomsdayBooking = (variant, date, singleFormat) =>
   'https://in.bookmyshow.com/movies/coimbatore/avengers-doomsday/buytickets/' +
   variant.id + '/' + date.replaceAll('-', '') + '?etCodes=' + (singleFormat ? variant.id : '*') +
   '&language=' + variant.language.toLowerCase() + '&refEventCode=' + variant.id;
-const formatKey = (value) => String(value || '').toLowerCase().replace(/ms[\s-]*inf(?:inity)?[\s-]*(?:vsn|vision)/g, 'msinfinityvision')
-  .replace(/\bvsn\b/g, 'vision').replace(/[^a-z0-9]/g, '');
 
 function showDetails(session, theater, bookingLinks) {
   return {
@@ -46,7 +45,7 @@ function showDetails(session, theater, bookingLinks) {
   };
 }
 
-function mergePlatformPayloads(entries, city, selectedDate) {
+export function mergePlatformPayloads(entries, city, selectedDate) {
   const valid = entries.filter((e) => e.data && (e.data.movie || (e.data.theaters || []).length));
   if (!valid.length) {
     const first = entries[0]?.data || {};
@@ -136,6 +135,13 @@ function mergePlatformPayloads(entries, city, selectedDate) {
         mergedTheaters.push(entry);
       }
     }
+  }
+
+  for (const theater of mergedTheaters) {
+    theater.sessions = theater.sessions.map((session) => {
+      const match = districtMatch(session, theater.sessions);
+      return match ? { ...session, districtMatch: match } : session;
+    });
   }
 
   // Merge suggestions by normalized name

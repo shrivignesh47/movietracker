@@ -11,7 +11,7 @@ import ResetPassword from './pages/ResetPassword';
 import Home from './pages/Home';
 import Telegram from './pages/Telegram';
 import MoviesPage from './pages/Movies';
-import MovieDetail from './pages/MovieDetail';
+import MovieDetail, { mergePlatformPayloads } from './pages/MovieDetail';
 import AlertsPage from './pages/Alerts';
 import AdminPage from './pages/Admin';
 import PaymentResult from './pages/PaymentResult';
@@ -29,6 +29,21 @@ import HowItWorks from './pages/HowItWorks';
 import Features from './pages/Features';
 import Pricing from './pages/Pricing';
 import Subscription from './pages/Subscription';
+
+/** Look up District's listing of a shared BookMyShow show, only when its own seat map is missing. */
+async function findDistrictMatch(identity, bmsData) {
+  const { city, slug, eventCode, date, sid, venueCode } = identity;
+  const { data: catalogue } = await movies('both', city);
+  const listed = matchMovie(catalogue?.movies ?? [], slug, eventCode);
+  const [id, districtSlug] = listed?.source === 'district'
+    ? [listed.source_movie_id, listed.slug] : [listed?.alt_movie_id, listed?.alt_slug];
+  if (!/^MV\d+$/.test(id ?? '')) return null;
+  const { data } = await theaters('district', id, city, { date, slug: districtSlug });
+  return mergePlatformPayloads([{ source: 'bookmyshow', data: bmsData }, { source: 'district', data }], city, date)
+    .theaters.flatMap(({ sessions }) => sessions)
+    .find((session) => session.platform === 'bookmyshow' && String(session.sid) === sid && String(session.venueCode) === venueCode)
+    ?.districtMatch ?? null;
+}
 
 // No login wall: browsing the tracker is open to everyone.
 // Sign-in is required to CREATE an alert (and to manage one).
@@ -63,6 +78,7 @@ function SharedTheatre({ search }) {
         if (!session) continue;
         const preview = { movie: { ...movie, slug }, theatreFrom: back, show: {
           ...session, ...identity, url: session.bookingUrl || movie?.bookable_url,
+          ...(platform === 'bookmyshow' && { findDistrictMatch: () => findDistrictMatch(identity, data) }),
           movieTitle: movie?.title, theatre: venue.name, platformLabel: platform === 'district' ? 'District' : 'BookMyShow',
         } };
         setResult({ identity, preview });

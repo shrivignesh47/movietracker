@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { loadWithDistrictFallback } from './districtSeatFallback';
 import { hasInterleavedSections } from './seatMapGeometry';
 import axios from 'axios';
 
@@ -239,7 +240,10 @@ export async function theaters(source, movieId, cityCode, opts = {}) {
   return EF.post('/scrape-theaters', request);
 }
 
-export async function seatLayout(show, preferences, { signal } = {}) {
+export const seatLayout = (show, preferences, { signal } = {}) =>
+  loadWithDistrictFallback(show, (listing) => requestSeatLayout(listing, preferences, { signal }), signal);
+
+async function requestSeatLayout(show, preferences, { signal } = {}) {
   const hasAmbiguousGeometry = (data) => show.platform === 'bookmyshow' &&
     Array.isArray(data?.rows) && hasInterleavedSections(data.rows);
   const request = {

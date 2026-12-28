@@ -222,7 +222,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
     ? (summary.seats?.length === count ? {} : null)
     : rows.length ? recommendSeats(rows, count, { screenSide: layout.screen_side }) : null;
 
-  const meta = [session.language, session.format, session.audi].filter(Boolean).join(' · ');
+  const meta = [session.language, session.format, session.audi, layout?.map_source === 'district' && 'Seats from District'].filter(Boolean).join(' · ');
 
   const seats = rows.flatMap((row) => row.seats);
   const mapped = mappedSeatCounts(seats);
