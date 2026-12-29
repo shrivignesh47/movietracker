@@ -55,11 +55,11 @@ export function districtRows(payload: any, session: any) {
         const label = String(seat?.displaySeatNumber ?? seat?.StrSeatNumber ?? seat?.seatNumber ?? '').trim();
         if (column === null || !label || seen.has(column)) return [];
         seen.add(column);
-        // SeatStatus is district's per-seat state: "0" = held/blocked (not bookable),
-        // "1" = free. Session-level counts (districtAvailability) stay the summary.
+        // District's SeatStatus: "0" is free, "1" is taken, "1000" to "1002" are seats it
+        // does not sell. Checked seat by seat against BookMyShow's maps of the same shows.
         const statusCode = String(seat?.SeatStatus ?? "");
-        const status = sectionSoldOut || statusCode === "0" ? "unavailable"
-          : statusCode === "1" ? "available" : "unknown";
+        const status = sectionSoldOut || ["1", "1000", "1001", "1002"].includes(statusCode) ? "unavailable"
+          : statusCode === "0" ? "available" : "unknown";
         return [{ label: label.slice(0, 20), column, block: String(section), section: areaName, price: areaPrice,
           status }];
       }).sort((a: { column: number }, b: { column: number }) => a.column - b.column);

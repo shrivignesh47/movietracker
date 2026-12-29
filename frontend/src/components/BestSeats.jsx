@@ -298,7 +298,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
       <div className="min-w-0">
         <p className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-xl font-extrabold leading-none tabular-nums">{session.time}</span>
-          {availability && <span className="text-xs font-semibold text-emerald-400">{availability}</span>}
+          {availability && <span className={'text-xs font-semibold ' + (availability === 'Sold out' ? 'text-accent-300' : 'text-emerald-400')}>{availability}</span>}
         </p>
         <p className="mt-2.5 text-sm font-bold text-white">
           {best && <span className="font-normal text-white/60">Best seats </span>}
