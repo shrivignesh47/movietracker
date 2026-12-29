@@ -37,6 +37,9 @@ export function theatreSeats(rows, screenSide) {
   const { first, last } = seatMapScreenBounds(rows);
   const centre = (first + last) / 2;
   const { screenWidth } = theatreWidth(rows);
+  // Maps are drawn from above. With the screen at the bottom of the map, someone facing
+  // it has the map's right-hand seats on their left.
+  const facing = screenSide === 'bottom' ? -1 : 1;
   const front = Math.max(0, screenWidth * FRONT_GAP + THEATRE_SCREEN_Z);
   // Very deep halls slope more gently, so the last row never looks down over the screen.
   const step = Math.min(ROW_STEP, Math.max(2, screenWidth * SCREEN_RATIO) / Math.max(1, ...depths));
@@ -47,7 +50,7 @@ export function theatreSeats(rows, screenSide) {
       id: `${rowIndex}:${seat.column}`,
       row: row.label,
       rowIndex,
-      x: (seat.column - centre) * COLUMN_PITCH,
+      x: (seat.column - centre) * COLUMN_PITCH * facing,
       y: distance * step,
       z: front + distance * ROW_DEPTH,
     }));

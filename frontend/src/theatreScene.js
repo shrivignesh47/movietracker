@@ -508,7 +508,26 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     heads.setColorAt(i, color.set(['#9e7469', '#77554b', '#69473e', '#856052'][i % 4]));
   });
   hall.add(heads, hair, bodies, legs);
-  return { hall, sides, chairs, edge, front, back, rise, ceiling, screenWidth, screenHeight, screenY, screenFace, wallLighting };
+  // Looking out from a taken seat must not show the inside of the person in it.
+  let restoreSeated;
+  const hideSeated = (id) => {
+    restoreSeated?.();
+    restoreSeated = undefined;
+    const i = occupied.findIndex((seat) => seat.id === id);
+    if (i < 0) return;
+    const parts = [[heads, i], [hair, i], [bodies, i], [legs, i * 2], [legs, i * 2 + 1]].map(([mesh, at]) => {
+      const matrix = new THREE.Matrix4();
+      mesh.getMatrixAt(at, matrix);
+      return [mesh, at, matrix];
+    });
+    const place = (hidden) => parts.forEach(([mesh, at, matrix]) => {
+      mesh.setMatrixAt(at, hidden ? new THREE.Matrix4().makeScale(0, 0, 0) : matrix);
+      mesh.instanceMatrix.needsUpdate = true;
+    });
+    place(true);
+    restoreSeated = () => place(false);
+  };
+  return { hall, hideSeated, sides, chairs, edge, front, back, rise, ceiling, screenWidth, screenHeight, screenY, screenFace, wallLighting };
 }
 
 export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady, onLookAway, onTour) {
@@ -963,6 +982,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       renderer.setPixelRatio(pixelRatio);
       world = buildHall(seats, dimensions, lightweight);
       scene.add(world.hall);
+      world.hideSeated(focusedId);
       showArtwork();
       screenSpill.forEach((light, index) => {
         light.position.set((index ? 1 : -1) * world.screenWidth * 0.33, world.screenY * 0.62, screenZ + 1.8);
@@ -976,6 +996,7 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
       if (id !== focusedId) flyToView();
       focusedId = id;
       focusedSeat = seats.find((seat) => seat.id === id);
+      world?.hideSeated(id);
       faceScreen();
     },
     setSeatPopup(element, id) {
