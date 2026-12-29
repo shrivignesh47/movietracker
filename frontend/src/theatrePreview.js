@@ -2,6 +2,12 @@ import { seatMapColumnCount, seatMapScreenBounds, seatRowDepths } from './seatMa
 
 export const THEATRE_SCREEN_Z = -4;
 const COLUMN_PITCH = 0.68;
+const ROW_DEPTH = 1.05;
+// Usual multiplex stadium seating: each row sits about 30 cm above the one in front.
+const ROW_STEP = 0.3;
+// The front row normally starts a little under half a screen-width from the screen.
+const FRONT_GAP = 0.45;
+const SCREEN_RATIO = 402 / 960;
 const featuredTrailers = { 'avengers-doomsday': 'iUmHyeNfcXo' };
 
 export function theatreWidth(rows) {
@@ -30,6 +36,10 @@ export function theatreSeats(rows, screenSide) {
   const depths = seatRowDepths(rows, screenSide);
   const { first, last } = seatMapScreenBounds(rows);
   const centre = (first + last) / 2;
+  const { screenWidth } = theatreWidth(rows);
+  const front = Math.max(0, screenWidth * FRONT_GAP + THEATRE_SCREEN_Z);
+  // Very deep halls slope more gently, so the last row never looks down over the screen.
+  const step = Math.min(ROW_STEP, Math.max(2, screenWidth * SCREEN_RATIO) / Math.max(1, ...depths));
   return rows.flatMap((row, rowIndex) => {
     const distance = depths[rowIndex];
     return row.seats.map((seat) => ({
@@ -38,8 +48,8 @@ export function theatreSeats(rows, screenSide) {
       row: row.label,
       rowIndex,
       x: (seat.column - centre) * COLUMN_PITCH,
-      y: distance * 0.19,
-      z: distance * 1.05,
+      y: distance * step,
+      z: front + distance * ROW_DEPTH,
     }));
   });
 }

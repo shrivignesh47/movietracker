@@ -274,10 +274,12 @@ function buildSeatLabels(seats) {
 function buildHall(seats, { edge, screenWidth }, lightweight) {
   const hall = new THREE.Group();
   // Each side of the room can be hidden on its own, so the hall can be seen from any direction.
-  const sides = Object.fromEntries(['room', 'left', 'right', 'front', 'rear', 'roof'].map((name) => [name, new THREE.Group()]));
+  const sides = Object.fromEntries(['room', 'left', 'right', 'front', 'rear', 'roof', 'beam'].map((name) => [name, new THREE.Group()]));
   hall.add(...Object.values(sides));
   const back = Math.max(0, ...seats.map(({ z }) => z));
   const rise = Math.max(0, ...seats.map(({ y }) => y));
+  const front = Math.min(back, ...seats.map(({ z }) => z));
+  const slope = rise / Math.max(1, back - front);
   // A broad cinema screen follows the width inferred from the actual seat grid.
   // The provider feed does not include measured physical screen dimensions.
   const screenHeight = screenWidth * SCREEN_PIXEL_HEIGHT / SCREEN_PIXEL_WIDTH;
@@ -305,7 +307,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
   };
   const length = back - screenZ + 2;
   const mid = (back + screenZ + 2) / 2;
-  const ceiling = Math.max(screenHeight + 2, rise + Math.max(3.4, edge * 0.59) + 1.75);
+  const ceiling = Math.max(screenHeight + 2.4, rise + THREE.MathUtils.clamp(edge * 0.36, 3.6, 5) + 1);
   addBox(edge * 2 + 1, 0.22, length, 0, -0.16, mid, carpet);
   addBox(screenWidth + 0.5, 0.23, 1.1, 0, 0.04, screenZ + 0.42, panels);
   addBox(screenWidth + 0.5, 0.02, 0.03, 0, 0.14, screenZ + 0.98, cove);
@@ -353,7 +355,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     sides[wall].add(halo);
     for (let index = 0; index < lampsPerSide; index++) {
       const z = screenZ + (index + 0.75) * length / lampsPerSide;
-      const y = 3.25 + Math.max(0, z) * 0.17;
+      const y = 3.25 + Math.max(0, Math.min(back, z) - front) * slope;
       const lightX = x - side * 0.29;
       addBox(0.11, 0.39, 0.14, lightX, y, z, trim, wall);
       addBox(0.06, 0.29, 0.053, lightX - side * 0.064, y, z, aisleLight, wall);
@@ -405,7 +407,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
     exit.rotation.y = Math.PI;
     sides.rear.add(exit);
   }
-  sides.rear.add(projectorBeam(new THREE.Vector3(0, boothY, rearZ - 0.16),
+  sides.beam.add(projectorBeam(new THREE.Vector3(0, boothY, rearZ - 0.16),
     new THREE.Vector3(0, screenY + (boothY - screenY) * 0.35, screenZ + length * 0.3), screenWidth * 0.2, screenHeight * 0.2));
   const rowDepths = [...new Map(seats.map(({ z, y }) => [z, y])).entries()].sort(([a], [b]) => a - b);
   rowDepths.forEach(([z, y], index) => {
@@ -501,12 +503,12 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
       sample.position.set(seat.x + (leg ? 0.075 : -0.075), seat.y + 0.48, seat.z - 0.16);
       sample.updateMatrix();
       legs.setMatrixAt(i * 2 + leg, sample.matrix);
-      legs.setColorAt(i * 2 + leg, color.set('#44405c'));
+      legs.setColorAt(i * 2 + leg, color.set('#26222a'));
     }
     heads.setColorAt(i, color.set(['#9e7469', '#77554b', '#69473e', '#856052'][i % 4]));
   });
   hall.add(heads, hair, bodies, legs);
-  return { hall, sides, chairs, edge, back, rise, ceiling, screenWidth, screenHeight, screenY, screenFace, wallLighting };
+  return { hall, sides, chairs, edge, front, back, rise, ceiling, screenWidth, screenHeight, screenY, screenFace, wallLighting };
 }
 
 export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onReady, onLookAway, onTour) {
@@ -579,13 +581,13 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
 
   function positionCamera(output = targetCamera, pose = { focusedId, cinemaFraming, yaw, pitch, zoom }) {
     if (!world) return;
-    const { edge, back, rise, screenY, screenWidth, screenHeight } = world;
+    const { edge, front, back, rise, screenY, screenWidth, screenHeight } = world;
     const seat = pose.focusedId === focusedId ? focusedSeat : seats.find(({ id }) => id === pose.focusedId);
     if (seat) {
       output.position.set(seat.x, seat.y + 1.10, seat.z + 0.02);
       output.lookAt(0, screenY, screenZ);
     } else if (pose.cinemaFraming) {
-      output.position.set(0, rise * 0.58 + 1.25, back * 0.58 + 0.65);
+      output.position.set(0, rise * 0.58 + 1.25, front + (back - front) * 0.58 + 0.65);
       output.lookAt(0, screenY, screenZ);
     } else {
       const fit = edge / Math.max(camera.aspect, 0.5);
@@ -648,6 +650,8 @@ export function createTheatreScene(stage, videoLayer, screenElement, onSeat, onR
     sides.front.visible = z > screenZ + 0.2;
     sides.rear.visible = z < back + 1.7;
     sides.roof.visible = y < ceiling - 0.45;
+    // From a seat the beam passes right overhead, where it would look like a solid block.
+    sides.beam.visible = !focusedId && !cinemaFraming;
   }
 
   /** A phone that can't keep up draws fewer pixels, so turning stays smooth. */
