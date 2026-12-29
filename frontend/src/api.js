@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { loadWithDistrictFallback } from './districtSeatFallback';
 import { hasInterleavedSections } from './seatMapGeometry';
+import { closeOffSaleSeats } from './showtimeFilters';
 import axios from 'axios';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://nnctxsaqjrmpxswhxxbn.supabase.co';
@@ -260,7 +261,9 @@ async function requestSeatLayout(show, preferences, { signal } = {}) {
   if (import.meta.env.DEV && show.platform === 'bookmyshow') {
     try {
       const local = await axios.post('/local-seatfinder', request, { timeout: 23000, signal });
-      if (local.data?.available && !hasAmbiguousGeometry(local.data)) return local;
+      if (local.data?.available && !hasAmbiguousGeometry(local.data)) {
+        return { ...local, data: closeOffSaleSeats(show, local.data) };
+      }
     } catch (error) {
       if (signal?.aborted) throw error;
       /* The hosted feed handles cases without a running local service. */
@@ -271,7 +274,7 @@ async function requestSeatLayout(show, preferences, { signal } = {}) {
   const response = await EF.post(path, request, { timeout: show.platform === 'bookmyshow' ? 16000 : 7000, signal });
   return hasAmbiguousGeometry(response.data)
     ? { ...response, data: { available: false, reason: 'ambiguous_geometry' } }
-    : response;
+    : { ...response, data: closeOffSaleSeats(show, response.data) };
 }
 
 // ============================================

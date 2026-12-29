@@ -480,7 +480,7 @@ function buildHall(seats, { edge, screenWidth }, lightweight) {
 
   hall.add(buildSeatLabels(seats));
 
-  const occupied = seats.filter(({ status }) => status === 'unavailable');
+  const occupied = seats.filter(({ status, offSale }) => status === 'unavailable' && !offSale);
   const round = lightweight ? [10, 8] : [16, 12];
   const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.112, ...round), fabric, occupied.length);
   // Hair over the top and back of each head, which is what the rows behind see.

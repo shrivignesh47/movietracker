@@ -59,19 +59,43 @@ function listedTiers(session) {
   });
 }
 
+const sectionKey = (name) => String(name ?? '').trim().toLowerCase()
+  .replace(/\s*\+\s*3d$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Some halls keep a section off BookMyShow, but its map still draws those seats as free.
+ * Such a section has no price and is missing from the show's ticket types. Names alone
+ * are not enough: "SLIDER" on a map can be "XLSLIDER" in the ticket types.
+ */
+export function closeOffSaleSeats(show, layout) {
+  if (show.platform !== 'bookmyshow' || !layout?.rows?.length) return layout;
+  const listed = new Set(String(show.tiers ?? '').split(' · ')
+    .map((tier) => sectionKey(tier.replace(/\s*₹.*$/, ''))).filter(Boolean));
+  const priced = (seat) => Number.isFinite(seat.price) && seat.price > 0;
+  const seats = layout.rows.flatMap((row) => row.seats ?? []);
+  if (!listed.size || !seats.some(priced)) return layout;
+  const pricedSections = new Set(seats.filter(priced).map((seat) => sectionKey(seat.section)));
+  const offSale = (seat) => {
+    const section = sectionKey(seat.section);
+    return Boolean(section) && !pricedSections.has(section) && !listed.has(section);
+  };
+  if (!seats.some(offSale)) return layout;
+  return { ...layout, rows: layout.rows.map((row) => ({
+    ...row, seats: (row.seats ?? []).map((seat) => offSale(seat) ? { ...seat, status: 'unavailable', offSale: true } : seat),
+  })) };
+}
+
 export function seatPricesForShow(show, layout) {
-  const key = (name) => String(name ?? '').trim().toLowerCase()
-    .replace(/\s*\+\s*3d$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const candidates = new Map();
   for (const tier of [...(layout?.availability?.sections ?? []), ...listedTiers(show)]) {
-    const label = key(tier.label);
+    const label = sectionKey(tier.label);
     if (!label || !Number.isFinite(tier.price) || tier.price < 0) continue;
     if (!candidates.has(label)) candidates.set(label, new Set());
     candidates.get(label).add(tier.price);
   }
   return (seat) => {
     if (Number.isFinite(seat.price) && seat.price >= 0) return seat.price;
-    const matching = candidates.get(key(seat.section));
+    const matching = candidates.get(sectionKey(seat.section));
     return matching?.size === 1 ? matching.values().next().value : null;
   };
 }

@@ -625,7 +625,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                       const suggested = recommended?.rowIndex === actual && recommended.seats.some((item) => item.column === seat.column);
                       const chosen = selected?.rowIndex === actual && selected.column === seat.column;
                       const details = [`Row ${row.label}, seat ${seat.label}`, seat.section,
-                        Number.isFinite(seat.price) ? seatPrice.format(seat.price) : null, seat.status].filter(Boolean).join(', ');
+                        Number.isFinite(seat.price) ? seatPrice.format(seat.price) : null,
+                        seat.offSale ? 'not sold online' : seat.status].filter(Boolean).join(', ');
                       const seatType = chosen ? 'selected' : suggested ? 'best'
                         : seat.status === 'unavailable' ? 'occupied' : seat.status;
                       const color = seatLegend.find(({ id }) => id === seatType)?.style
@@ -667,7 +668,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
                   const metrics = seatMetrics(depths[popup.rowIndex], columns, popup.column);
                   const view = viewScore(hall, popup.rowIndex, popup.column);
                   const zoneName = zoneNameFor(seat.section);
-                  const status = { available: 'Available', unavailable: 'Sold', unknown: 'Unverified' }[seat.status];
+                  const status = seat.offSale ? 'Not sold online'
+                    : { available: 'Available', unavailable: 'Sold', unknown: 'Unverified' }[seat.status];
                   return <div key={`${popup.rowIndex}:${popup.column}`} role="status"
                     className="seat-details-popup pointer-events-none fixed z-20 overflow-hidden rounded-xl border border-white/15 bg-[#17141b] shadow-xl shadow-black/60"
                     style={{ left: popupPos.left, top: popupPos.top, width: popupPos.width,
@@ -737,7 +739,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           <p className="truncate font-bold leading-tight">{picked ? picked.label : show.platformLabel}</p>
           <p className="mt-0.5 truncate text-xs text-white/65">
             {picked ? [Number.isFinite(picked.price) && seatPrice.format(picked.price), picked.view && `View ${picked.view.score}/100`]
-              .filter(Boolean).join(' · ') : layout === null ? 'Loading seats…' : layoutOnly || !rows.length ? 'Choose seats on the booking site' : 'No seats together. Try fewer seats.'}
+              .filter(Boolean).join(' · ') : layout === null ? 'Loading seats…' : layoutOnly || !rows.length ? 'Choose seats on the booking site'
+                : !mapped.available && !mapped.unknown ? 'Sold out' : 'No seats together. Try fewer seats.'}
           </p>
         </div>
         {rows.length > 0 && <button ref={modeButton} type="button" aria-label="Explore theatre in 3D"

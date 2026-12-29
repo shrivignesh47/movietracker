@@ -12,6 +12,7 @@ const priceFormat = new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', trailingZeroDisplay: 'stripIfInteger',
 });
 const seatStates = { available: 'Available', unavailable: 'Already filled', unknown: 'Unverified' };
+const seatState = (seat) => seat.offSale ? 'Not sold online' : seatStates[seat.status];
 const displaySeat = ({ label, row }) => seatLabel(row, label);
 
 export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack,
@@ -184,7 +185,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           <select id="theatre-view-seat" value={focused?.id || ''} onChange={(event) => viewSeat(event.target.value)} disabled={unavailable}>
             <option value="">Choose a seat viewpoint</option>
             {seats.map((seat) => (
-              <option key={seat.id} value={seat.id}>{displaySeat(seat)} · {seatStates[seat.status]}</option>
+              <option key={seat.id} value={seat.id}>{displaySeat(seat)} · {seatState(seat)}</option>
             ))}
           </select>
           <button className="theatre-tool" type="button" aria-pressed={cinemaFraming} disabled={unavailable}
@@ -219,8 +220,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         {!unavailable && focused && <aside ref={seatPopup} className="theatre-seat-overlay" aria-label="Selected seat details">
           <div className="theatre-seat-overlay-heading">
             <strong>Seat {seatName}</strong>
-            {seatStates[focused.status] && <span className={`theatre-seat-state theatre-seat-state-${focused.status}`}>
-              {seatStates[focused.status]}
+            {seatState(focused) && <span className={`theatre-seat-state theatre-seat-state-${focused.status}`}>
+              {seatState(focused)}
             </span>}
           </div>
           <div className="theatre-seat-ticket">
@@ -270,7 +271,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         <div className="theatre-booking-seat" aria-live="polite">
           <strong>{seatName ? `Seat ${seatName}` : 'Choose a seat'}</strong>
           <p>{focused ? [Number.isFinite(focused.price) && priceFormat.format(focused.price),
-            focused.status === 'unavailable' ? 'Already filled' : `${view.score}/100 · ${view.quality}`].filter(Boolean).join(' · ')
+            focused.status === 'unavailable' ? seatState(focused) : `${view.score}/100 · ${view.quality}`].filter(Boolean).join(' · ')
             : 'Tap a seat to see its view'}</p>
         </div>
         {bookingUrl && <a className="btn-primary" href={bookingUrl} target="_blank" rel="noopener noreferrer"
@@ -305,7 +306,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
               {image && <img src={image} alt={`Auditorium view from seat ${name}`} />}
               <div className="theatre-compare-details">
                 <strong>Seat {name}</strong>
-                <p>{[seatStates[seat.status], sectionName(seat.section), Number.isFinite(seat.price)
+                <p>{[seatState(seat), sectionName(seat.section), Number.isFinite(seat.price)
                   ? priceFormat.format(seat.price) : null].filter(Boolean).join(' · ')}</p>
                 <p>{view.screenAngle}° screen span · {view.offCentre}° off-centre · ≈{view.distance} m</p>
                 <div className="flex flex-wrap gap-2">
