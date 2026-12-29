@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { movies, theaters, telegram } from '../api';
 import { districtMatch, formatKey } from '../districtSeatFallback';
+import useFilmInfo, { districtFilm } from '../filmInfo';
+import FilmReviews, { FilmRating } from '../components/FilmReviews';
 import { matchMovie, openMovie, venueKey } from '../movieNavigation';
 import TheaterSelect from '../components/TheaterSelect';
 import AlertModal from '../components/AlertModal';
@@ -256,6 +258,9 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
   const [loading, setLoading] = useState(true);
   const [tgStatus, setTgStatus] = useState(null);
   const [showAlertModal, setShowAlertModal] = useState(false);
+  const listed = { source_movie_id: movieId, slug, alt_movie_id: altId, alt_slug: altSlug };
+  const film = districtFilm(listed);
+  const info = useFilmInfo([listed])(listed);
   const [alertTheater, setAlertTheater] = useState('');
   const [daypart, setDaypart] = useState(listingWindow);
   const [platform, setPlatform] = useState('');
@@ -616,6 +621,9 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
         <div className="min-w-0">
           <h1 className="text-2xl font-extrabold leading-tight tracking-tight sm:text-4xl">{movie.title}</h1>
           <p className="mt-1 text-sm text-white/65">{[movie.censor, movie.duration, movie.genre].filter(Boolean).join(' · ')}</p>
+          {info?.rating && <a href="#reviews" className="mt-1.5 inline-flex items-center gap-2 text-sm text-white/70 hover:text-white">
+            <FilmRating info={info} /> from {info.critics} {info.critics === 1 ? 'critic' : 'critics'}
+          </a>}
           <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <button type="button" onClick={openAlertModal} className="btn-outline rounded-full px-3.5 py-1.5 text-sm">
               <Bell size={14} aria-hidden="true" /> Set alert
@@ -727,9 +735,11 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
                 </button>
               </div>
 
-            ) : <BestSeats shows={filters.seatShows} onAlert={openAlertModal} movie={movie} />}
+            ) : <BestSeats shows={filters.seatShows} onAlert={openAlertModal} movie={info?.trailer ? { ...movie, fallback_trailer: info.trailer } : movie} />}
 
             </motion.div>
+
+            <FilmReviews info={info} film={film} />
 
             {/* Alert Button */}
             <button
@@ -737,7 +747,7 @@ function MovieListings({ catalog, cityCode, listingDate, listingLanguage, listin
               className="btn-outline w-full py-4 text-base justify-center mt-2"
             >
               <Bell size={20} />
-              Alert me on Telegram for {movie.title}
+              Alert me on Telegram and email for {movie.title}
               {selectedTheater ? ` @ ${selectedTheater}` : ''}
             </button>
           </motion.div>

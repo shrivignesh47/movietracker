@@ -27,13 +27,20 @@ function loadIframeApi() {
   return iframeApi;
 }
 
-export default function TheatreYouTubePlayer({ src, title, onEnd, onError }) {
+/**
+ * Phones refuse to start a trailer with sound inside another site's frame, so
+ * there it starts silent and reports 'muted'. If even that is refused it
+ * reports 'tap', and the viewer presses YouTube's own play button.
+ */
+export default function TheatreYouTubePlayer({ src, title, control, onStatus, onEnd, onError }) {
   const host = useRef(null);
 
   useEffect(() => {
     const container = host.current;
     const frame = document.createElement('iframe');
     const url = new URL(src);
+    let muted = window.matchMedia('(pointer: coarse)').matches;
+    if (muted) url.searchParams.set('mute', '1');
     url.searchParams.set('enablejsapi', '1');
     url.searchParams.set('origin', window.location.origin);
     frame.src = url.href;
@@ -47,12 +54,55 @@ export default function TheatreYouTubePlayer({ src, title, onEnd, onError }) {
 
     let player;
     let disposed = false;
+    let started = false;
+    const timers = [];
+    const later = (run, wait) => timers.push(window.setTimeout(() => { if (!disposed) run(); }, wait));
+    const askForTap = () => {
+      if (started) return;
+      frame.style.pointerEvents = 'auto';
+      onStatus('tap');
+    };
+    const playSilently = () => {
+      muted = true;
+      player.mute();
+      player.playVideo();
+    };
+    control.current = {
+      unmute() {
+        if (!player?.unMute) return;
+        muted = false;
+        player.unMute();
+        player.setVolume(100);
+        player.playVideo();
+        onStatus('playing');
+        // Some phones pause a trailer that is given sound this way.
+        later(() => {
+          if (player.getPlayerState() === window.YT.PlayerState.PAUSED) {
+            playSilently();
+            onStatus('silent-only');
+          }
+        }, 900);
+      },
+    };
+    later(askForTap, 9000);
     loadIframeApi().then((youtube) => {
       if (disposed) return;
       player = new youtube.Player(frame, {
         events: {
+          onReady: () => {
+            if (disposed) return;
+            player.playVideo();
+            later(() => { if (!started) playSilently(); }, 2500);
+            later(askForTap, 5500);
+          },
           onStateChange: ({ data }) => {
-            if (!disposed && data === youtube.PlayerState.ENDED) onEnd();
+            if (disposed) return;
+            if (data === youtube.PlayerState.PLAYING && !started) {
+              started = true;
+              frame.style.pointerEvents = 'none';
+              onStatus(muted ? 'muted' : 'playing');
+            }
+            if (data === youtube.PlayerState.ENDED) onEnd();
           },
           onError: () => { if (!disposed) onError(); },
         },
@@ -63,10 +113,12 @@ export default function TheatreYouTubePlayer({ src, title, onEnd, onError }) {
 
     return () => {
       disposed = true;
+      timers.forEach(window.clearTimeout);
+      control.current = null;
       player?.destroy();
       frame.remove();
     };
-  }, [src, title, onEnd, onError]);
+  }, [src, title, control, onStatus, onEnd, onError]);
 
   return <div ref={host} className="theatre-youtube-player" />;
 }

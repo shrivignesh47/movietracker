@@ -5,6 +5,7 @@ import {
   Send, Film, Ticket, CheckCircle2, Star, IndianRupee,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { cityFilms } from '../cityFilms';
 import AlertShowcase from '../components/AlertShowcase';
 import TrackerSection, { getBrowseCity } from '../components/TrackerSection';
 import HypeMeter from '../components/HypeMeter';
@@ -104,12 +105,8 @@ export default function Home() {
     .find((movie) => movie.id === params.get('alert'));
   const promoListing = promoMovie && (matchMovie(catalogue?.list ?? [], promoMovie.slug || movieSlug(promoMovie.title),
     promoMovie.source_movie_id) || (promoMovie.source_movie_id ? promoMovie : null));
-  // The top section shows films that aren't on sale yet; they may not be featured ones.
-  const showcase = useMemo(() => {
-    const list = (catalogue?.list ?? []).filter((movie) => movie.poster_url);
-    const upcoming = list.filter((movie) => movie.release_status === 'upcoming');
-    return (upcoming.length ? upcoming : list).slice(0, 5);
-  }, [catalogue]);
+  // The top section shows films that suit the chosen city and aren't on sale yet.
+  const showcase = useMemo(() => cityFilms(city.code, catalogue?.list ?? []), [city.code, catalogue]);
   const [chosen, setChosen] = useState(null);
   const alertMovie = promoMovie ?? chosen;
   const alertListing = promoMovie ? promoListing : chosen;

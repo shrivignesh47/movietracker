@@ -221,6 +221,9 @@ export const cities = (source, q) =>
 export const movies = (source, cityCode) =>
   EF.post('/scrape-movies', { source, city_code: cityCode });
 
+/** Critics' ratings and trailers for up to 12 films, as [{ id: 'MV…', slug }]. */
+export const filmInfo = (films) => EF.post('/film-info', { films });
+
 export async function theaters(source, movieId, cityCode, opts = {}) {
   const request = {
     source,

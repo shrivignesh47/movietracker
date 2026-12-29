@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Film, LocateFixed, Search, SlidersHorizontal } from 'lucide-react';
 import { movies } from '../api';
+import useFilmInfo from '../filmInfo';
 import CitySearch from './CitySearch';
+import { FilmRating } from './FilmReviews';
 
 const cityKey = 'movietracker:browse-city';
 const defaultCity = { code: 'coimbatore', name: 'Coimbatore' };
@@ -147,6 +149,9 @@ export default function TrackerSection({ onCatalogue, children }) {
     .some((tag) => tag.toLowerCase() === value.toLowerCase())) &&
     (!search || movie.title?.toLowerCase().includes(search)));
 
+  const shown = visible.slice(0, limit);
+  const infoOf = useFilmInfo(shown);
+
   return (
     <section id="tracker" className="mx-auto max-w-7xl scroll-mt-24 pb-10 sm:px-4 pt-5 md:pt-10" aria-labelledby="browse-movies-heading">
       <div className="relative flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -203,7 +208,7 @@ export default function TrackerSection({ onCatalogue, children }) {
         current.failed ? <div className="glass-panel p-7 text-sm">Movie listings are temporarily unavailable. <button type="button" onClick={() => setRetry(retry + 1)} className="ml-2 text-accent-300 underline">Retry</button></div> :
         !visible.length ? <p className="glass-panel p-7 text-sm text-white/65">{search || selections.length ? 'No movies match your search.' : 'No movies listed for this selection.'}</p> :
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 md:gap-4 xl:grid-cols-5">
-          {visible.slice(0, limit).map((movie) => <BrowseCard key={city.code + ':' + movie.source + ':' + movie.source_movie_id} movie={movie}
+          {shown.map((movie) => <BrowseCard key={city.code + ':' + movie.source + ':' + movie.source_movie_id} movie={movie} info={infoOf(movie)}
             onSelect={() => navigate(moviePath(city.code, movie))} />)}
         </div>}
       {visible.length > limit && <div className="mt-5 flex justify-center">
@@ -213,7 +218,9 @@ export default function TrackerSection({ onCatalogue, children }) {
   );
 }
 
-function BrowseCard({ movie, onSelect }) {
+function BrowseCard({ movie, info, onSelect }) {
+  // A publication's own unsigned review usually opens with the plot, so a named critic comes first.
+  const review = info?.reviews?.find(({ critic, publication }) => critic && !critic.startsWith(publication)) ?? info?.reviews?.[0];
   const featured = [movie.source_movie_id, movie.alt_movie_id].some((id) => String(id).toUpperCase() === 'ET00519986');
   const poster = featured ? portrait : movie.poster_url;
   return <button type="button" className="group min-w-0 rounded-2xl text-left focus-visible:outline focus-visible:outline-accent-300" onClick={onSelect}>
@@ -222,10 +229,15 @@ function BrowseCard({ movie, onSelect }) {
       {poster && <img src={poster} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }}
         className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none" />}
       {movie.censor && <span className="absolute left-2 top-2 rounded-md bg-black/85 px-2 py-1 text-[10px] font-bold">{movie.censor}</span>}
+      <FilmRating info={info} className="absolute bottom-2 left-2 rounded-lg bg-black/85 px-2 py-1" />
     </div>
     <div className="px-0.5 pb-2 pt-2.5">
       <h3 className="truncate text-[0.95rem] font-bold" title={movie.title}>{movie.title}</h3>
       <p className="mt-1 truncate text-xs text-white/60">{[movie.language, movie.genre].filter(Boolean).join(' · ') || (movie.release_status === 'upcoming' ? 'Upcoming' : 'View showtimes')}</p>
+      {review && <>
+        <p className="mt-1.5 line-clamp-3 text-xs leading-snug text-white/75">“{review.quote}”</p>
+        <p className="mt-1 truncate text-xs text-white/55">{review.publication}</p>
+      </>}
     </div>
   </button>;
 }

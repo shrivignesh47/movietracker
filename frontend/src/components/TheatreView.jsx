@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square } from 'lucide-react';
+import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square, VolumeX } from 'lucide-react';
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import { seatName as seatLabel } from '../seatMapGeometry';
@@ -37,6 +37,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [lookingAway, setLookingAway] = useState(false);
   const [cinemaFraming, setCinemaFraming] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [sound, setSound] = useState('');
+  const trailerControl = useRef(null);
   const [comparison, setComparison] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
   const seats = useMemo(() => theatreSeats(rows, screenSide), [rows, screenSide]);
@@ -141,9 +143,16 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     setHallView(!focused);
     setCinemaFraming(true);
     setVideoError(false);
+    setSound('');
     setPlaying(true);
   }
 
+  // A film file that may not start with sound starts silent instead.
+  const playVideoFile = useCallback((video) => {
+    if (!video) { trailerControl.current = null; return; }
+    trailerControl.current = { unmute() { video.muted = false; video.play().catch(() => {}); setSound('playing'); } };
+    video.play().catch(() => { video.muted = true; setSound('muted'); video.play().catch(() => {}); });
+  }, []);
   const stopTrailer = useCallback(() => setPlaying(false), []);
   const markTrailerError = useCallback(() => {
     setVideoError(true);
@@ -162,7 +171,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   }
 
   return (
-    <section className={`theatre-preview mt-3${cinemaFraming ? ' theatre-cinema' : ''}${playing ? ' theatre-projecting' : ''}`} aria-label="3D theatre preview">
+    <section className={`theatre-preview mt-3${cinemaFraming ? ' theatre-cinema' : ''}${playing ? ' theatre-projecting' : ''}${playing && sound === 'tap' ? ' theatre-tap-video' : ''}`} aria-label="3D theatre preview">
       <div className="theatre-toolbar">
         <div className="theatre-mode" aria-live="polite">
           <Armchair size={17} aria-hidden="true" />
@@ -241,6 +250,11 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         {playing && <button type="button" className="theatre-playback-stop" aria-label="Stop movie preview" title="Stop preview" onClick={stopTrailer}>
           <Square size={14} aria-hidden="true" />
         </button>}
+        {playing && sound === 'muted' && <button type="button" className="theatre-sound" onClick={() => trailerControl.current?.unmute()}>
+          <VolumeX size={15} aria-hidden="true" /> Turn on sound</button>}
+        {playing && sound === 'tap' && <p className="theatre-sound theatre-sound-hint" role="status">Tap the screen to play</p>}
+        {playing && sound === 'silent-only' && trailer?.externalUrl && <a className="theatre-sound" href={trailer.externalUrl}
+          target="_blank" rel="noopener noreferrer">Watch with sound on YouTube</a>}
         {fullscreenError && <p className="theatre-stage-notice" role="status">This browser couldn’t open fullscreen.</p>}
         {unavailable && <div className="theatre-no-webgl" role="status">
           <p>3D preview is unavailable on this device.</p>
@@ -317,8 +331,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
 
       {!unavailable && createPortal(
         playing && trailer ? (trailer.type === 'youtube'
-          ? <TheatreYouTubePlayer title={`${title} trailer`} src={trailer.src} onEnd={stopTrailer} onError={markTrailerError} />
-          : <video aria-label={`${title} trailer`} src={trailer.src} autoPlay playsInline
+          ? <TheatreYouTubePlayer title={`${title} trailer`} src={trailer.src} control={trailerControl} onStatus={setSound} onEnd={stopTrailer} onError={markTrailerError} />
+          : <video ref={playVideoFile} aria-label={`${title} trailer`} src={trailer.src} autoPlay playsInline
             onEnded={stopTrailer} onError={markTrailerError} />)
           : <div className="theatre-screen-idle">
             {trailer && <button type="button" className="theatre-screen-play-icon" aria-label={`Play ${title} preview`}

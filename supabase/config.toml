@@ -54,3 +54,6 @@ verify_jwt = false
 
 [functions.seat-alerts]
 verify_jwt = false
+
+[functions.film-info]
+verify_jwt = false

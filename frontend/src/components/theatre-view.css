@@ -100,6 +100,25 @@
   background: #121925;
 }
 .theatre-playback-stop:hover { background: #29384f; }
+.theatre-sound {
+  position: absolute;
+  z-index: 3;
+  left: 0.65rem;
+  bottom: 0.65rem;
+  display: inline-flex;
+  min-height: 2.75rem;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  background: #fff;
+  color: #131418;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+@media (max-width: 374px) { .theatre-sound { bottom: 4.4rem; } }
+.theatre-sound-hint { background: #121317e6; color: #fff; pointer-events: none; }
+.theatre-tap-video .theatre-video-layer { z-index: 2; }
 .theatre-face-screen, .theatre-stage-hint {
   position: absolute;
   z-index: 3;
@@ -235,6 +254,13 @@
   box-shadow: 0 0 22px #e12b594d;
   pointer-events: auto;
   cursor: pointer;
+}
+
+/* The screen is drawn small on a phone, so the button needs to be larger there to be tapped. */
+@media (pointer: coarse) {
+  .theatre-screen-play-icon { position: relative; width: 8.5rem; height: 8.5rem; }
+  .theatre-screen-play-icon svg { width: 3rem; height: 3rem; }
+  .theatre-screen-play-icon::after { content: ''; position: absolute; inset: -3rem; border-radius: 50%; }
 }
 
 .theatre-screen-play-icon:hover, .theatre-screen-play-icon:focus-visible { background: #fa3e6c; }

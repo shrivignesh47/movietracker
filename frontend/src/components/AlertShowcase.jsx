@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import useFilmInfo from '../filmInfo';
+import { FilmRating } from './FilmReviews';
 import { Bell, Film, Mail, Send } from 'lucide-react';
 
 /** Top of the home page: a film's tickets open and the news reaches Telegram and email, one film after another. */
@@ -6,6 +8,7 @@ export default function AlertShowcase({ films, city, paused, onAlert, onTelegram
   const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState(false);
   const film = films[turn % films.length];
+  const info = useFilmInfo(films)(film);
   useEffect(() => {
     if (films.length < 2 || paused || held || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = window.setInterval(() => { if (!document.hidden) setTurn((value) => value + 1); }, 6000);
@@ -40,6 +43,7 @@ export default function AlertShowcase({ films, city, paused, onAlert, onTelegram
           <Film size={28} className="text-white/25" />
           {film?.poster_url && <img src={film.poster_url} alt="" className="absolute inset-0 h-full w-full object-cover"
             onError={(event) => { event.currentTarget.hidden = true; }} />}
+          <FilmRating info={info} className="absolute left-2 top-2 rounded-lg bg-black/85 px-2 py-1" />
           <span className="alert-open absolute inset-x-0 bottom-0 bg-accent-600 py-1 text-center text-[0.65rem] font-bold text-white md:py-1.5 md:text-sm">Tickets open</span>
         </div>
       </div>
@@ -47,7 +51,7 @@ export default function AlertShowcase({ films, city, paused, onAlert, onTelegram
         <div className="alert-note rounded-2xl rounded-bl-md bg-[#1d2733] p-3 shadow-xl shadow-black/40 md:p-4 [--wait:1s]">
           <p className="flex items-center gap-1.5 text-xs font-semibold text-[#6cc7f5]"><Send size={13} /> Telegram</p>
           <p className="mt-1 truncate text-sm font-bold md:text-base">{title}</p>
-          <p className="truncate text-xs text-white/70 md:text-sm">Tickets are open in {city.name}</p>
+          <p className="truncate text-xs text-white/70 md:text-sm">{film?.language ? film.language + ' · ' : ''}Tickets are open in {city.name}</p>
           <p className="mt-2 hidden rounded-lg bg-white/10 py-2 text-center text-sm font-semibold text-[#9bdafa] sm:block">Book tickets</p>
         </div>
         <div className="alert-note rounded-2xl bg-white p-3 text-[#16171c] shadow-xl shadow-black/40 sm:ml-8 md:ml-10 md:p-4 [--wait:1.35s]">
