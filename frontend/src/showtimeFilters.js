@@ -107,6 +107,12 @@ export function ticketPriceBands(session, layout) {
   return [...counts].sort(([a], [b]) => a - b).map(([price, available]) => ({ price, available }));
 }
 
+/** The cheapest price that may still have seats: null when every price is sold out, undefined when none is listed. */
+export function lowestOpenPrice(bands) {
+  if (!bands.length) return undefined;
+  return bands.find(({ available }) => available !== 0)?.price ?? null;
+}
+
 export function showtimeKey(show) {
   return JSON.stringify([show.platform, show.city, show.date, show.venueCode, show.eventCode, show.sid]);
 }

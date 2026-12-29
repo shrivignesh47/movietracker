@@ -4,7 +4,7 @@ import { Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { seatMapRows, seatName } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, groupSeatTimings, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, ticketPriceBands } from '../showtimeFilters';
+import { bookMyShowSeatUrl, groupSeatTimings, lowestOpenPrice, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import { hallView, viewScore } from '../viewScore';
 import CinemaLogo from './CinemaLogo';
 import SeatViewer from './SeatViewer';
@@ -245,9 +245,10 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
     : available === 0 ? 'Sold out' : Number.isInteger(available) && available > 0
     ? (Number.isInteger(total) && total >= available ? available + ' of ' + total + ' free' : available + ' seats free')
     : null;
-  const listedPrice = showPrice(session);
   const waiting = loading || Boolean(session.sid && !revealPreviews);
   const priceBands = ticketPriceBands(session, readyLayout);
+  const openPrice = lowestOpenPrice(priceBands);
+  const fromPrice = openPrice === undefined ? showPrice(session) : openPrice;
 
   // Hold the card's height so the timing buttons stay put while new seats load.
   useEffect(() => {
@@ -302,7 +303,8 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
         </p>
         <p className="mt-2.5 text-sm font-bold text-white">
           {best && <span className="font-normal text-white/60">Best seats </span>}
-          {seatText || (Number.isFinite(listedPrice) ? 'From ₹' + listedPrice : 'Cinema booking')}
+          {seatText || (openPrice === null || available === 0 ? 'No seats left'
+            : Number.isFinite(fromPrice) ? 'From ' + ticketPrice.format(fromPrice) : 'Cinema booking')}
         </p>
         <p className="mt-0.5 text-xs text-white/60">
           {[zone, Number.isFinite(price) && `₹${Math.round(price * count).toLocaleString('en-IN')} for ${count}`]
