@@ -39,7 +39,7 @@ const FEATURES = [
   {
     icon: Eye,
     title: 'Honest status notes',
-    text: 'We report exactly what we see — not on sale yet, pre-booking not started, rate-limited — instead of guessing.',
+    text: 'We report exactly what we see — not on sale yet, pre-booking not started, temporarily busy — instead of guessing.',
   },
   {
     icon: PauseCircle,

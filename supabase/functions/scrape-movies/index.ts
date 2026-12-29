@@ -412,10 +412,10 @@ async function scrapeBookMyShow(cityCode: string) {
 
   if (!out.length) {
     if (rateLimited) {
-      return { movies: [], blocked: true, note: "BookMyShow returned 403 (Cloudflare rate-limit)" };
+      return { movies: [], blocked: true, note: hidden("BookMyShow refused the request") };
     }
     if (!responded) {
-      return { movies: [], blocked: true, note: "BookMyShow did not respond" };
+      return { movies: [], blocked: true, note: hidden("BookMyShow did not respond") };
     }
     return {
       movies: [],
@@ -455,6 +455,12 @@ function cacheSet(key: string, body: string) {
   responseCache.set(key, { at: Date.now(), body });
 }
 
+/** Technical causes go to the function logs; visitors get one plain sentence. */
+function hidden(cause: string): string {
+  console.error("Movie listing failed:", cause);
+  return "Movies are busy right now. Please try again in a minute.";
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -489,14 +495,14 @@ serve(async (req) => {
       ]);
       const bms = bmsRes.status === "fulfilled"
         ? bmsRes.value
-        : { movies: [], blocked: true, note: "BookMyShow failed" };
+        : { movies: [], blocked: true, note: hidden("BookMyShow failed") };
       const dist = distRes.status === "fulfilled"
         ? distRes.value
-        : { movies: [], blocked: true, note: "District failed" };
+        : { movies: [], blocked: true, note: hidden("District failed") };
 
       const { movies, folded } = mergeMovieLists(bms.movies ?? [], dist.movies ?? []);
       const blocked = !!bms.blocked && !!dist.blocked;
-      const notes = [bms.note, dist.note].filter(Boolean).join(" · ");
+      const notes = [...new Set([bms.note, dist.note].filter(Boolean))].join(" · ");
 
       return respond({
         ok: true,
@@ -537,7 +543,7 @@ serve(async (req) => {
     });
   } catch (err) {
     return new Response(
-      JSON.stringify({ ok: false, error: err?.message ?? "unknown error", movies: [] }),
+      JSON.stringify({ ok: false, error: hidden(err?.message ?? "unknown error"), movies: [] }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
@@ -558,12 +564,12 @@ async function scrapeDistrict(cityCode: string): Promise<{ movies: any[]; blocke
       },
       signal: AbortSignal.timeout(20000),
     });
-    if (!res.ok) return { movies: [], blocked: true, note: `District HTTP ${res.status}` };
+    if (!res.ok) return { movies: [], blocked: true, note: hidden(`District HTTP ${res.status}`) };
     const movies = parseDistrictMovies(await res.text(), cityCode);
-    if (!movies.length) return { movies: [], blocked: false, note: "District listing not found for this city" };
+    if (!movies.length) return { movies: [], blocked: false, note: "No movies listed for this city right now." };
     return { movies };
   } catch {
-    return { movies: [], blocked: true, note: "District did not respond" };
+    return { movies: [], blocked: true, note: hidden("District did not respond") };
   }
 }
 

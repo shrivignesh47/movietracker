@@ -57,7 +57,7 @@ const FAQS = [
   },
   {
     q: 'What if the listing says something odd?',
-    a: 'We show the exact status instead of guessing: pre-booking not started, rate-limited, not on sale yet, or on sale. Honest status notes mean you always know what the platforms are actually saying.',
+    a: 'We show the exact status instead of guessing: pre-booking not started, temporarily busy, not on sale yet, or on sale. Honest status notes mean you always know what the platforms are actually saying.',
   },
   {
     q: 'I have another question — how do I reach you?',

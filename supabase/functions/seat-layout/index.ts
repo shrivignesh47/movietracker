@@ -9,7 +9,11 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: cors });
-const unavailable = (reason: string) => json({ available: false, reason });
+/** The exact reason is for the function logs; visitors only learn that there is no map. */
+const unavailable = (reason: string) => {
+  console.warn("Seat map unavailable:", reason);
+  return json({ available: false });
+};
 const districtLayoutUrl = "https://www.district.in/gw/consumer/movies/v1/select-seat?version=3&site_id=1&channel=web&child_site_id=1&platform=district";
 
 // District accepts any guest token in this format on select-seat (verified live:

@@ -235,8 +235,9 @@ serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err: any) {
+    console.error("telegram-otp failed:", err);
     return new Response(
-      JSON.stringify({ ok: false, error: err?.message || "Internal error" }),
+      JSON.stringify({ ok: false, error: "Something went wrong. Please try again." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

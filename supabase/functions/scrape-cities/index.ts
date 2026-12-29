@@ -240,8 +240,9 @@ serve(async (req) => {
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err) {
+    console.error("City search failed:", err);
     return new Response(
-      JSON.stringify({ ok: false, error: err?.message ?? "unknown error", cities: CITIES }),
+      JSON.stringify({ ok: false, error: "City search is unavailable.", cities: CITIES }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

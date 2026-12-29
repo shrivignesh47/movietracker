@@ -84,7 +84,7 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
   const count = rows.reduce((total, row) => total + row.seats.length, 0);
   if (!count || (Number.isInteger(map.counts?.total) && map.counts.total !== count)) return null;
   return {
-    ...show, available: true, platform: "bookmyshow", source: "seats.movie",
+    ...show, available: true, platform: "bookmyshow",
     snapshot_at: new Date(sampledAt).toISOString(),
     screen_side: map.screen_side === "top" ? "top" : "bottom", rows,
   };

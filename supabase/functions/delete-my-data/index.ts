@@ -31,11 +31,11 @@ serve(async (req) => {
     if (!user) return json({ error: "Sign in required" }, 401);
 
     const { error } = await admin.auth.admin.deleteUser(user.id);
-    if (error) return json({ error: error.message }, 500);
+    if (error) throw error;
 
     return json({ ok: true, message: "Account and all associated data deleted." });
   } catch (err) {
     console.error("delete-my-data error:", err);
-    return json({ error: String(err?.message || err) }, 500);
+    return json({ error: "Your account could not be deleted. Please try again." }, 500);
   }
 });

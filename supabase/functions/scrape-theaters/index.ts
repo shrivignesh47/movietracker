@@ -260,6 +260,12 @@ function movieMeta(data: any, contentId: string, slug: string | null, cityCode: 
   };
 }
 
+/** Technical causes go to the function logs; visitors get one plain sentence. */
+function hidden(cause: string): string {
+  console.error("Theatre listing failed:", cause);
+  return "Showtimes are busy right now. Please try again in a minute.";
+}
+
 type TheatersParams = {
   movie_id: any;
   city_code: any;
@@ -341,7 +347,7 @@ async function districtPayload(p: TheatersParams): Promise<any> {
   if (result.status !== 200 || !result.data) {
     return {
       ...base,
-      ok: false, status: 502, error: `District HTTP ${result.status}`,
+      ok: false, status: 502, error: hidden(`District HTTP ${result.status}`),
       movie: null, theaters: [], showDates: [],
     };
   }
@@ -860,7 +866,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   if (!/^ET\d+$/.test(et)) {
     return {
       ...base, ok: false, status: 400,
-      error: "movie_id must be a BookMyShow event code (ET…)",
+      error: "Invalid movie",
       movie: null, theaters: [], showDates: [],
     };
   }
@@ -869,7 +875,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   if (!regions) {
     return {
       ...base, ok: false, status: 502,
-      error: "BookMyShow regions endpoint unavailable",
+      error: hidden("BookMyShow regions unavailable"),
       movie: null, theaters: [], showDates: [],
     };
   }
@@ -903,7 +909,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   if (page.status === 403 || page.status === 401) {
     return {
       ...base, ok: true, blocked: true,
-      note: `BookMyShow returned ${page.status} (Cloudflare rate-limit). Try again in a minute.`,
+      note: hidden(`BookMyShow HTTP ${page.status}`),
       movie: null, theaters: [], showDates: [],
     };
   }
@@ -921,7 +927,7 @@ async function bmsPayload(p: TheatersParams): Promise<any> {
   }
   if (page.status !== 200) {
     return {
-      ...base, ok: false, status: 502, error: `BookMyShow HTTP ${page.status}`,
+      ...base, ok: false, status: 502, error: hidden(`BookMyShow HTTP ${page.status}`),
       movie: null, theaters: [], showDates: [],
     };
   }
@@ -1162,7 +1168,7 @@ export async function handleTheaters(req: Request) {
     return jsonResponse(
       {
         ok: false,
-        error: err?.message ?? "unknown error",
+        error: hidden(err?.message ?? "unknown error"),
         movie: null,
         theaters: [],
         showDates: [],

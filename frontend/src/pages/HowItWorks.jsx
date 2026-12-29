@@ -123,7 +123,7 @@ export default function HowItWorks() {
           </p>
           <div className="flex flex-wrap gap-2 mb-3">
             <span className="badge bg-white/5 text-white/60 border-white/10">pre-booking not started</span>
-            <span className="badge bg-white/5 text-white/60 border-white/10">rate-limited</span>
+            <span className="badge bg-white/5 text-white/60 border-white/10">temporarily busy</span>
             <span className="badge bg-white/5 text-white/60 border-white/10">not on sale yet</span>
             <span className="badge bg-accent-500/10 text-accent-400 border-accent-500/30">on sale</span>
           </div>

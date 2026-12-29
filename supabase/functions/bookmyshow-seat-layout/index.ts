@@ -68,7 +68,11 @@ Deno.serve(async (request) => {
         if (error instanceof FeedRefusedError) await pauseFeed(error.retryAfter);
         throw error;
       }));
-    if (layout) return json(layout);
+    if (layout) {
+      // Maps saved before this change still carry the supplier's name.
+      const { source: _source, ...publicLayout } = layout as Record<string, unknown>;
+      return json(publicLayout);
+    }
   } catch {
     // The frontend retains the exact provider booking page for this show.
   }

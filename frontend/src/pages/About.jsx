@@ -65,7 +65,7 @@ export default function About() {
           <ul className="list-disc list-outside pl-5 text-white/60 text-sm space-y-2 leading-relaxed">
             <li>
               <strong className="text-white">Honest status.</strong> We say exactly what we see —
-              &ldquo;not on sale yet&rdquo;, &ldquo;pre-booking not started&rdquo;, &ldquo;rate-limited&rdquo; —
+              &ldquo;not on sale yet&rdquo;, &ldquo;pre-booking not started&rdquo;, &ldquo;temporarily busy&rdquo; —
               instead of guessing or pretending.
             </li>
             <li>

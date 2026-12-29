@@ -81,7 +81,7 @@ serve(async (req) => {
     );
   } catch (err) {
     console.error("hype-stats error:", err);
-    return new Response(JSON.stringify({ error: String(err?.message || err) }), {
+    return new Response(JSON.stringify({ error: "Stats are unavailable." }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

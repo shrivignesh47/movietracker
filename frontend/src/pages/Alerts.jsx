@@ -101,7 +101,7 @@ export default function AlertsPage() {
       if (err?.response?.status === 401) {
         toast.error('Sign in to run a manual check — the scanner runs every minute automatically.');
       } else {
-        toast.error('Alert check failed or Edge Function not deployed');
+        toast.error('Alert check failed. Please try again.');
       }
     } finally {
       setCheckingNow(false);

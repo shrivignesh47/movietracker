@@ -725,7 +725,6 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           </ul>
           <p className="mt-2 text-xs text-white/50">
             Updated {new Date(layout.snapshot_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.
-            {layout.source === 'seats.movie' ? ' Seat data via seats.movie.' : ''}
             {refreshFailed ? ` New seats could not be loaded, so this is the last map (${seatMapAge(layout)}).` : ' Availability can change before booking.'}{' '}
             <button type="button" onClick={refreshSeats} className="font-semibold text-white/75 underline hover:text-white">Refresh</button>
           </p>
