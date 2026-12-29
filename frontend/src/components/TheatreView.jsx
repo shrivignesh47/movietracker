@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Square, VolumeX } from 'lucide-react';
+import { ArrowUpRight, Armchair, Focus, Maximize, Minimize, Minus, Monitor, Play, Plus, Rotate3d, Square, VolumeX } from 'lucide-react';
 import { theatreSeats, theatreSightline, movieTheatreTrailer, theatreWidth } from '../theatrePreview';
 import { createTheatreScene } from '../theatreScene';
 import { seatName as seatLabel } from '../seatMapGeometry';
@@ -35,6 +35,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
   const [fullscreenError, setFullscreenError] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [lookingAway, setLookingAway] = useState(false);
+  const [touring, setTouring] = useState(false);
   const [cinemaFraming, setCinemaFraming] = useState(false);
   const [videoError, setVideoError] = useState(false);
   const [sound, setSound] = useState('');
@@ -68,7 +69,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
     const loseContext = () => setUnavailable(true);
     let scene;
     try {
-      scene = createTheatreScene(element, videoLayer.current, screen, viewSeat, () => setSceneReady(true), setLookingAway);
+      scene = createTheatreScene(element, videoLayer.current, screen, viewSeat, () => setSceneReady(true), setLookingAway, setTouring);
       engine.current = scene;
     } catch {
       setUnavailable(true);
@@ -141,6 +142,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
 
   function startTrailer() {
     setHallView(!focused);
+    engine.current?.setTour(false);
     setCinemaFraming(true);
     setVideoError(false);
     setSound('');
@@ -232,6 +234,8 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           </dl>
         </aside>}
         {!unavailable && <div className="theatre-stage-controls theatre-stage-tools" role="group" aria-label="View controls">
+          {!playing && <button type="button" className="theatre-tool" aria-label="Turn all the way round" title="360° tour" aria-pressed={touring}
+            onClick={() => engine.current?.setTour(!touring)}><Rotate3d size={16} aria-hidden="true" /></button>}
           <button type="button" className="theatre-tool" aria-label="Reset view" title="Reset view"
             onClick={() => engine.current?.faceScreen()}><Focus size={16} aria-hidden="true" /></button>
           <button type="button" className="theatre-tool" aria-label="Zoom out"
@@ -246,7 +250,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         {!unavailable && sceneReady && (lookingAway && !hallView
           ? <button type="button" className="theatre-face-screen" onClick={() => engine.current?.faceScreen()}>
             <Monitor size={15} aria-hidden="true" /> Face the screen</button>
-          : hallView && !cinemaFraming && !playing && <p className="theatre-stage-hint">Tap a seat to see its view</p>)}
+          : hallView && !cinemaFraming && !playing && <p className="theatre-stage-hint">Drag to turn 360° · Tap a seat</p>)}
         {playing && <button type="button" className="theatre-playback-stop" aria-label="Stop movie preview" title="Stop preview" onClick={stopTrailer}>
           <Square size={14} aria-hidden="true" />
         </button>}
@@ -319,7 +323,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
         </div>
       </section>}
       {!unavailable && <div className="theatre-footer">
-        <p className="text-xs text-white/65">Tap a seat to see its view · Drag to look around · Scroll or pinch to zoom</p>
+        <p className="text-xs text-white/65">Tap a seat to see its view · Drag to turn 360° · Scroll or pinch to zoom</p>
         <div className="theatre-key">
           <span><i className="theatre-swatch theatre-swatch-free" /> Available</span>
           <span><i className="theatre-swatch theatre-swatch-taken" /> Occupied</span>

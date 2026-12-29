@@ -116,7 +116,7 @@
   font-size: 0.82rem;
   font-weight: 700;
 }
-@media (max-width: 374px) { .theatre-sound { bottom: 4.4rem; } }
+@media (max-width: 420px) { .theatre-sound { bottom: 4.4rem; } }
 .theatre-sound-hint { background: #121317e6; color: #fff; pointer-events: none; }
 .theatre-tap-video .theatre-video-layer { z-index: 2; }
 .theatre-face-screen, .theatre-stage-hint {
@@ -135,7 +135,7 @@
 }
 .theatre-face-screen { background: #fff; color: #17121a; font-weight: 700; }
 .theatre-face-screen:hover { background: #ffe4ef; }
-.theatre-stage-hint { top: auto; bottom: 0.85rem; left: 0.65rem; background: #110d13cc; color: #e9d4e3; pointer-events: none; transform: none; }
+.theatre-stage-hint { top: auto; bottom: 4.3rem; left: 0.65rem; background: #110d13cc; color: #e9d4e3; pointer-events: none; transform: none; }
 .theatre-stage-notice {
   position: absolute;
   z-index: 3;
@@ -311,8 +311,8 @@
 .theatre-key { gap: 0.85rem; flex-wrap: wrap; }
 .theatre-key span { display: inline-flex; gap: 0.35rem; align-items: center; }
 .theatre-swatch { width: 0.65rem; height: 0.65rem; border-radius: 0.22rem; border: 1px solid currentColor; }
-.theatre-swatch-free { background: #293a61; color: #65d5a2; }
-.theatre-swatch-taken { background: #222940; color: #be526b; }
+.theatre-swatch-free { background: #b3202e; color: #ff8a93; }
+.theatre-swatch-taken { background: #3a2a2b; color: #8d7b7c; }
 .theatre-swatch-unknown { background: #393448; color: #a29ab4; }
 .theatre-preview { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0.65rem; }
 
@@ -361,3 +361,6 @@
   .theatre-actions .theatre-tool { flex: none; }
   .theatre-stage { flex-basis: max(20rem, 52dvh); }
 }
+
+/* Clear of the view controls. */
+@media (max-width: 480px) { .theatre-stage .theatre-stage-hint { bottom: 4.3rem; } }
