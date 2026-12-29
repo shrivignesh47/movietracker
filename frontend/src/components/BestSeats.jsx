@@ -4,7 +4,7 @@ import { Bell, Box, ExternalLink } from 'lucide-react';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { seatMapRows, seatName } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, groupSeatTimings, lowestOpenPrice, mappedSeatCounts, pickSeatSession, showMinutes, showPrice, showtimeKey, ticketPriceBands } from '../showtimeFilters';
+import { bookMyShowSeatUrl, groupSeatTimings, lowestOpenPrice, mappedSeatCounts, pickSeatSession, seatMapAge, showMinutes, showPrice, showtimeKey, ticketPriceBands } from '../showtimeFilters';
 import { hallView, viewScore } from '../viewScore';
 import CinemaLogo from './CinemaLogo';
 import SeatViewer from './SeatViewer';
@@ -246,6 +246,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
     ? (Number.isInteger(total) && total >= available ? available + ' of ' + total + ' free' : available + ' seats free')
     : null;
   const waiting = loading || Boolean(session.sid && !revealPreviews);
+  const oldMap = layout?.stale ? seatMapAge(layout) : '';
   const priceBands = ticketPriceBands(session, readyLayout);
   const openPrice = lowestOpenPrice(priceBands);
   const fromPrice = openPrice === undefined ? showPrice(session) : openPrice;
@@ -310,6 +311,7 @@ function ShowtimeCard({ theatre, timings, reducedMotion, revealPreviews, onAlert
           {[zone, Number.isFinite(price) && `₹${Math.round(price * count).toLocaleString('en-IN')} for ${count}`]
             .filter(Boolean).join(' · ') || (waiting ? 'Checking seats…' : session.platformLabel)}
         </p>
+        {oldMap && <p className="mt-1 text-xs text-white/60">Seats {oldMap}</p>}
         {view && <p className="mt-1 text-xs font-semibold text-emerald-400"><span className="tabular-nums">{view.score}</span>/100 · {view.quality}</p>}
       </div>
       {hasPreview

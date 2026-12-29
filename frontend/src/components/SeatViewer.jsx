@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import { seatLayout } from '../api';
 import { recommendSeats } from '../seatRecommendations';
 import { seatMapColumnCount, seatMapRows, seatMapScreenBounds, seatMapScreenSpan, seatName, seatRowDepths, shortRow } from '../seatMapGeometry';
-import { bookMyShowSeatUrl, mappedSeatCounts, seatPricesForShow, showtimeKey, ticketPriceBands, todayISO } from '../showtimeFilters';
+import { bookMyShowSeatUrl, mappedSeatCounts, seatMapAge, seatPricesForShow, showtimeKey, ticketPriceBands, todayISO } from '../showtimeFilters';
 import { GOOD_VIEW_SCORE, hallView, scoreFromCost, viewScore } from '../viewScore';
 import SeatAlertButton from './SeatAlertButton';
 import SeatPreview from './SeatPreview';
@@ -99,7 +99,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
     initialPartySize, preferences?.centreOnly, preferences?.skipFront]);
   const [snapshot, setSnapshot] = useState(() => initialLayout ? { key: requestKey, layout: initialLayout } : null);
   const layout = snapshot?.key === requestKey ? snapshot.layout : null;
-  const refreshFailed = snapshot?.key === requestKey && snapshot.refreshFailed;
+  const refreshFailed = snapshot?.key === requestKey && (snapshot.refreshFailed || Boolean(layout?.stale));
   const bmsBookingUrl = bookMyShowSeatUrl(show);
   const bookingUrl = bmsBookingUrl || show.url;
 
@@ -511,7 +511,8 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           <TheatreView rows={rows} screenSide={layout?.screen_side} movie={movie} initialSeat={inspected || selected}
             recommended={recommended ?? recommendSeats(rows, 1, { ...preferences, screenSide: layout.screen_side })}
             sectionName={zoneNameFor} onBack={backToMap} onSeatChange={inspectTheatreSeat}
-            bookingUrl={bookingUrl} platformLabel={show.platformLabel} />
+            bookingUrl={bookingUrl} platformLabel={show.platformLabel}
+            oldMap={refreshFailed ? seatMapAge(layout) : ''} />
         </Suspense>}
         {showTheatre && rows.length === 0 && (layout === null
           ? <SeatMapLoading theatre={show.theatre} immersive />
@@ -725,7 +726,7 @@ export default function SeatViewer({ show, movie, onClose, initialSeat = null, i
           <p className="mt-2 text-xs text-white/50">
             Updated {new Date(layout.snapshot_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.
             {layout.source === 'seats.movie' ? ' Seat data via seats.movie.' : ''}
-            {refreshFailed ? ' Refresh failed. Showing the last successful update.' : ' Availability can change before booking.'}{' '}
+            {refreshFailed ? ` New seats could not be loaded, so this is the last map (${seatMapAge(layout)}).` : ' Availability can change before booking.'}{' '}
             <button type="button" onClick={refreshSeats} className="font-semibold text-white/75 underline hover:text-white">Refresh</button>
           </p>
         </>}

@@ -15,7 +15,7 @@ const seatStates = { available: 'Available', unavailable: 'Already filled', unkn
 const displaySeat = ({ label, row }) => seatLabel(row, label);
 
 export default function TheatreView({ rows, screenSide, movie, initialSeat, recommended, sectionName, onBack,
-  onSeatChange, bookingUrl, platformLabel }) {
+  onSeatChange, bookingUrl, platformLabel, oldMap = '' }) {
   const stage = useRef(null);
   const videoLayer = useRef(null);
   const seatPopup = useRef(null);
@@ -329,7 +329,7 @@ export default function TheatreView({ rows, screenSide, movie, initialSeat, reco
           <span><i className="theatre-swatch theatre-swatch-taken" /> Occupied</span>
           <span><i className="theatre-swatch theatre-swatch-unknown" /> Unverified</span>
         </div>
-        <p className="text-xs text-white/55">Seat layout from the map. Screen size and sightlines are estimated.</p>
+        <p className="text-xs text-white/55">{oldMap ? `Seats ${oldMap}; check them before booking. ` : ''}Seat layout from the map. Screen size and sightlines are estimated.</p>
         {videoError && <p role="status" className="text-xs text-white/60">Preview playback is unavailable.</p>}
       </div>}
 

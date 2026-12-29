@@ -199,3 +199,11 @@ export function groupShowtimes(sessions) {
   }
   return [...groups.values()];
 }
+
+/** How long ago a seat map was read, such as "updated 3 min ago". */
+export function seatMapAge(layout, now = Date.now()) {
+  const minutes = Math.floor((now - Date.parse(layout?.snapshot_at)) / 60_000);
+  if (!Number.isFinite(minutes)) return 'from an earlier check';
+  if (minutes < 1) return 'updated just now';
+  return minutes < 60 ? `updated ${minutes} min ago` : `updated ${Math.floor(minutes / 60)} hr ago`;
+}

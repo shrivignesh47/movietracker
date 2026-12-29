@@ -90,6 +90,15 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
   };
 }
 
+/** The feed asked us to slow down; asking again straight away only makes it worse. */
+export class FeedRefusedError extends Error {
+  retryAfter: number;
+  constructor(status: number, retryAfter: number) {
+    super(`Seat map feed refused the request (${status})`);
+    this.retryAfter = retryAfter;
+  }
+}
+
 /**
  * Fetch a live layout with one bounded retry. The upstream can respond before
  * its per-show snapshot is warm; a single retry avoids turning that transient
@@ -97,15 +106,22 @@ export function normalizeSeatsMovieLayout(payload: any, show: Show, now = Date.n
  */
 export async function fetchSeatsMovieLayout(url: URL, show: Show, fetcher = fetch) {
   for (let attempt = 0; attempt < 2; attempt++) {
+    let refused: FeedRefusedError | undefined;
     try {
       const reply = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(6500) });
       if (reply.ok) {
         const layout = normalizeSeatsMovieLayout(await reply.json(), show);
         if (layout) return layout;
+      } else {
+        console.warn("Seat map feed answered", reply.status);
+        if (reply.status === 429 || reply.status === 403) {
+          refused = new FeedRefusedError(reply.status, Number(reply.headers.get("retry-after")) || 60);
+        }
       }
     } catch {
       // Retry one upstream timeout or transient error, then fail closed.
     }
+    if (refused) throw refused;
     if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   return null;

@@ -39,7 +39,8 @@ export async function loadWithDistrictFallback(show, load, signal) {
   } catch (error) {
     failure = error;
   }
-  const usable = response?.data?.available && response.data.rows?.length;
+  // A saved older map still helps, but District's live one is better when it exists.
+  const usable = response?.data?.available && response.data.rows?.length && !response.data.stale;
   if (show.platform === 'bookmyshow' && !usable && !signal?.aborted) {
     try {
       const match = show.districtMatch ?? await show.findDistrictMatch?.();
